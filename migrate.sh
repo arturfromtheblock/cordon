@@ -1,0 +1,117 @@
+#!/bin/sh
+# ─────────────────────────────────────────────────────────────
+# Small, repeatable data migrations – run by deploy.sh right after the code switch (from the NEW version),
+# before any container is recreated. Every step must be safe to run again.
+# ─────────────────────────────────────────────────────────────
+set -eu
+cd "$(dirname "$0")"
+# a failing mkdir/chown/chmod/mv stops the update with a message (deploy.sh rolls back) – never a "created" after it
+fail() { echo "migrate: $1 – stopped"; exit 1; }
+
+# v0.3.4: block list for the threat lists (nginx includes it, so it has to exist)
+# (created in a root-only folder and renamed into place – data/blocklist is writable by the Fail2Ban container)
+if [ -d data/blocklist ] && [ ! -e data/blocklist/threat.conf ] && [ ! -L data/blocklist/threat.conf ]; then
+  { mkdir -p data/.cordon-work && chmod 700 data/.cordon-work; } || fail "data/.cordon-work could not be prepared"
+  t=$(mktemp data/.cordon-work/new.XXXXXX) || fail "no temporary file"
+  { printf '# no threat lists (managed by Cordon)\n' > "$t" && chmod 644 "$t"; } || fail "data/blocklist/threat.conf could not be written"
+  mv -f "$t" data/blocklist/threat.conf || fail "data/blocklist/threat.conf could not be written"
+  echo "migrate: data/blocklist/threat.conf created"
+fi
+
+# v0.7.1: allowlist files (nginx includes allowlist.conf, ModSecurity reads the WAF files – they must exist before
+# nginx is recreated; empty = no entries). Same as setup.sh: created in a root-only folder and renamed into place,
+# world-readable, only where nothing exists yet.
+if [ -d data/control ]; then
+  for spec in "data/control/allowlist.conf|# no allowlist entries (managed by Cordon)" \
+              "data/control/allow-waf-off.txt|" "data/control/allow-waf-detect.txt|" \
+              'data/control/allowlist.json|{"version":1,"entries":[]}' \
+              "fail2ban/jail.d/zz-allowlist.local|# allowlist – written by Cordon (control agent), do not edit by hand\n[DEFAULT]"; do
+    path=${spec%%|*}; text=${spec#*|}
+    [ -e "$path" ] || [ -L "$path" ] && continue
+    { mkdir -p data/.cordon-work && chmod 700 data/.cordon-work; } || fail "data/.cordon-work could not be prepared"
+    t=$(mktemp data/.cordon-work/new.XXXXXX) || fail "no temporary file"
+    if [ -n "$text" ]; then printf '%b\n' "$text" > "$t" || fail "$path could not be written"; fi
+    chmod 644 "$t" || fail "$path could not be written"
+    mv -f "$t" "$path" || fail "$path could not be written"
+    echo "migrate: $path created"
+  done
+fi
+
+# v0.8.0: sites from the dashboard – rendered site files (data/control/sites), own certificates per site
+# (data/sitecerts), ingest hosts per site (data/ingest/<id>/ – keys and proxy tokens: root and group nginx only;
+# setgid 2750, so the per-site folders the control agent creates inherit group nginx), and the control agent's own
+# folder (data/agent, root only, mounted into the agent alone: pending stack settings incl. DESEC_TOKEN, certificate
+# jobs, acme.sh state per site).
+# Only the folders themselves are created or corrected, never their contents (legacy ingest files stay as they are).
+# A link or a file in their place stops the update (compose would mount whatever a link points to); so does a
+# mkdir/chown/chmod that fails.
+for spec in "data/control/sites|0:0|755|root:root" "data/sitecerts|0:0|755|root:root" "data/ingest|0:101|2750|root:101" "data/agent|0:0|700|root:root"; do
+  d=${spec%%|*}; rest=${spec#*|}; want=${rest%%|*}; rest=${rest#*|}; mode=${rest%%|*}; own=${rest#*|}
+  [ -d data ] || continue
+  [ "$d" = data/control/sites ] && [ ! -d data/control ] && continue
+  if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then echo "migrate: $d is not a plain folder – please check it"; exit 1; fi
+  if [ ! -d "$d" ]; then
+    mkdir -m 700 "$d" || fail "$d could not be created"
+    chown -h "$own" "$d" || fail "$d: owner could not be set"
+    chmod "$mode" "$d" || fail "$d: mode could not be set"
+    echo "migrate: $d created ($own, $mode)"
+  elif [ "$(stat -c '%u:%g %a' "$d")" != "$want $mode" ]; then
+    chown -h "$own" "$d" || fail "$d: owner could not be set"
+    chmod "$mode" "$d" || fail "$d: mode could not be set"
+    echo "migrate: $d now $own, mode $mode"
+  fi
+done
+# v0.8.0: pending stack settings (DESEC_TOKEN!) and the certificate job list move out of data/control (which the
+# monitor and nginx mount) into data/agent. Regular files only (a link stays where it is and is reported); a copy
+# that already exists in data/agent is newer – the old one is removed.
+if [ -d data/agent ] && [ ! -L data/agent ] && [ -d data/control ]; then
+  for f in stack.env cert-jobs.json; do
+    src=data/control/$f; dst=data/agent/$f
+    [ -e "$src" ] || [ -L "$src" ] || continue
+    if [ -L "$src" ] || [ ! -f "$src" ]; then echo "migrate: $src is not a regular file – left in place, please check it"; continue; fi
+    if [ -e "$dst" ] || [ -L "$dst" ]; then
+      rm -f "$src" || fail "$src could not be removed"
+      echo "migrate: $src removed (data/agent/$f is newer)"
+    else
+      mv "$src" "$dst" || fail "$src could not be moved"
+      chown -h root:root "$dst" && chmod 600 "$dst" || fail "$dst: owner/mode could not be set"
+      echo "migrate: $src moved to data/agent/ (root, 0600)"
+    fi
+  done
+fi
+
+# v0.22.0: log of the ban paths (Fail2Ban's jail "cordon-trap" reads it and does not start without it; nginx creates it
+# only once a rendered site refers to it). Created like setup.sh does: in the root-only data/.cordon-work, handed to nginx
+# (uid 101, it writes data/logs) and renamed into place – rename replaces a planted link instead of following it.
+if [ -d data/logs ] && [ ! -L data/logs ] && [ ! -e data/logs/cordon.trap.log ] && [ ! -L data/logs/cordon.trap.log ]; then
+  { mkdir -p data/.cordon-work && chmod 700 data/.cordon-work; } || fail "data/.cordon-work could not be prepared"
+  t=$(mktemp data/.cordon-work/new.XXXXXX) || fail "no temporary file"
+  { chmod 644 "$t" && chown 101:101 "$t"; } || fail "data/logs/cordon.trap.log could not be prepared"
+  mv -f "$t" data/logs/cordon.trap.log || fail "data/logs/cordon.trap.log could not be written"
+  echo "migrate: data/logs/cordon.trap.log created"
+fi
+
+# v0.3.4: folder the monitor prepares threat lists in (the control agent reads it)
+if [ -d monitor ] && [ ! -d monitor/data/threat ]; then
+  mkdir -p monitor/data/threat || fail "monitor/data/threat could not be created"
+  echo "migrate: monitor/data/threat created"
+fi
+# v0.4.0: data/certs belongs to root (group nginx, sticky) instead of nginx – otherwise the internet-facing nginx
+# container could rename data/certs/monitor and get the dashboard key handed over by the next setup.sh run
+if [ -d data/certs ] && [ ! -L data/certs ] && [ "$(stat -c '%u:%a' data/certs)" != "0:1770" ]; then
+  { chown root:101 data/certs && chmod 1770 data/certs; } || fail "data/certs: owner/mode could not be set"
+  echo "migrate: data/certs now root:101, mode 1770"
+  if [ -d data/certs/monitor ] && [ "$(stat -c %u data/certs/monitor)" != 0 ]; then
+    echo "migrate: WARNING – data/certs/monitor is not owned by root; check it and run sudo ./cert.sh --monitor again"
+  fi
+fi
+
+# v0.7.1: key that seals the stored SMTP password (setup.sh creates it on new installs)
+if [ -f monitor/.env ] && ! grep -q '^MONITOR_SECRET=..*' monitor/.env; then
+  secret=$(openssl rand -base64 32)
+  if grep -q '^MONITOR_SECRET=' monitor/.env; then sed -i "s|^MONITOR_SECRET=.*|MONITOR_SECRET=${secret}|" monitor/.env
+  else printf '\nMONITOR_SECRET=%s\n' "$secret" >> monitor/.env; fi
+  chmod 600 monitor/.env
+  echo "migrate: MONITOR_SECRET added to monitor/.env"
+fi
+exit 0

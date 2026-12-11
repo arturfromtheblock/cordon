@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="10">
+<meta name="robots" content="noindex">
+<title>Back in a moment</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fff; --text: #262626; --muted: #686868; --line: #ededed; --ink: #262626; --on-ink: #fff; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #121212; --text: #ededed; --muted: #a3a3a3; --line: #2a2a2a; --ink: #ededed; --on-ink: #121212; } }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--text);
+    font: 15px/1.5 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { flex: 1; display: flex; align-items: center; justify-content: center; padding: 32px 20px; }
+  .box { width: 100%; max-width: 30rem; }
+  .mark { width: 44px; height: 44px; display: block; }
+  .tile { fill: var(--ink); } .ring { stroke: var(--on-ink); } .core { fill: var(--on-ink); }
+  .code { margin: 28px 0 6px; font-size: 13px; font-weight: 500; letter-spacing: .02em; color: var(--muted); font-variant-numeric: tabular-nums; }
+  h1 { margin: 0; font-size: 34px; line-height: 1.15; font-weight: 600; letter-spacing: -.02em; }
+  .msg { margin: 14px 0 0; color: var(--muted); max-width: 26rem; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 28px; }
+  .btn { height: 40px; padding: 0 18px; border-radius: 8px; font-family: inherit; font-size: 14px; font-weight: 500; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
+    text-decoration: none; cursor: pointer; border: 1px solid var(--line); background: transparent; color: var(--text); }
+  .btn.primary { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+  .btn:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  .wait { display: inline-flex; align-items: center; gap: 10px; margin-top: 28px; font-size: 13px; color: var(--muted); }
+  .wait svg { width: 16px; height: 16px; animation: turn 1.6s linear infinite; }
+  @keyframes turn { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .wait svg { animation: none; } }
+  footer { padding: 20px; text-align: center; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
+  @media (max-width: 420px) { h1 { font-size: 28px; } .actions .btn { flex: 1; } }
+</style>
+</head>
+<body>
+  <main>
+    <div class="box">
+      <svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><rect x="1" y="1" width="46" height="46" rx="8" class="tile"/><g transform="translate(9.75 9.75) scale(0.594)"><circle cx="24" cy="24" r="16" fill="none" stroke-width="5" stroke-linecap="round" stroke-dasharray="14.1 6.0" transform="rotate(-80 24 24)" class="ring"/><circle cx="24" cy="24" r="6" class="core"/></g></svg>
+      <p class="code" data-de="Wartung · 503">Maintenance · 503</p>
+      <h1 data-de="Gleich wieder da">Back in a moment</h1>
+      <p class="msg" data-de="Diese Seite wird gerade aktualisiert. Das dauert meist nur einen Moment – die Seite lädt sich von selbst neu.">This site is being updated. That usually takes only a moment – the page reloads by itself.</p>
+      <p class="wait"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="7 3" stroke-linecap="round"/></svg><span data-de="Lädt neu …">Reloading …</span></p>
+    </div>
+  </main>
+  <footer data-de="Geschützt durch Cordon">Protected by Cordon</footer>
+  <script>
+    // German for browsers set to German, English otherwise – the page has no other script and loads nothing
+    if (/^de\b/i.test(navigator.language || '')) {
+      document.documentElement.lang = 'de';
+      document.querySelectorAll('[data-de]').forEach(function (el) { el.textContent = el.getAttribute('data-de'); });
+      document.title = document.querySelector('h1').textContent;
+    }
+  </script>
+</body>
+</html>

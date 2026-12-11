@@ -1,0 +1,196 @@
+# ─────────────────────────────────────────────────────────────
+# Fallback site from .env (DOMAIN → UPSTREAM) – used while no site has been rendered from the dashboard
+# (stack without Cordon, or before its control agent wrote /etc/nginx/control/sites/*.conf).
+#
+# entrypoint/90-cordon.sh renders this file to /etc/nginx/conf.d/zz-env-site.conf with envsubst (only ${DOMAIN} and
+# ${UPSTREAM}, both checked first) and only when DOMAIN is set and no rendered site exists; otherwise it removes it.
+#
+# Keep in step with renderSite() in monitor/control/sites.mjs: this is the same server block as a site
+# { profile: nextjs, waf: on, cert: shared, maxBodyMB: 25, authPaths: [/login, /api/auth],
+#   authFail: [401, 403], hiddenPaths: [/api/health, /api/ingest], special: [], WAF exceptions as before v0.11.0 } – monitor/control/test/env-fallback.test.mjs fails
+# when the two drift apart. Not under /etc/nginx/templates: the image would render it unconditionally.
+# ─────────────────────────────────────────────────────────────
+# user-agent rules (Cordon → Bans → User agents): never for LAN/VPN or allowlisted addresses, and only recorded
+# when no block list, country filter or mode refuses the request anyway. That is decided first and is part of the key
+# the rules are matched against (every entry of the rule file is anchored at "1:"), so no expression runs over the
+# User-Agent of a request the rules do not apply to. The rule file is written by the control agent; a glob, so a
+# missing file is no error.
+map "$cordon_internal:$cordon_allow:$cordon_block:$cordon_geo_ok:$cordon_lock" $cordon_ua_ok_env {
+    default 0;
+    "0::0:1:0" 1;
+}
+map "$cordon_ua_ok_env:$http_user_agent" $cordon_ua_rule_env {
+    default 0;
+    include /etc/nginx/control/ua-rules*.conf;
+}
+map $cordon_ua_rule_env $cordon_uar_env {
+    default 0;
+    1 1;
+}
+# ban paths (Cordon → Bans → Ban paths): never for LAN/VPN, allowlisted or already banned addresses – decided first
+# and part of the key the rules are matched against (every entry is anchored at "1:"). A hit is closed with 444 and
+# written to cordon.trap.log, which Fail2Ban's jail "cordon-trap" reads (ban on the first line). A glob, so a missing rule
+# file is no error.
+map "$cordon_internal:$cordon_allow:$cordon_block" $cordon_trap_ok_env {
+    default 0;
+    "0::0" 1;
+}
+map "$cordon_trap_ok_env:$uri" $cordon_trap_env {
+    default 0;
+    include /etc/nginx/control/ban-paths*.conf;
+}
+# the site's access log: the format "cordon" of default.conf.template plus the user-agent rule that applied (uar=) and the
+# mark of the bot check (bot=, never set here: the fallback site has no bot check)
+log_format cordon_site_env '$remote_addr - [$time_local] "$request_method $request_uri $server_protocol" '
+                '$status $body_bytes_sent rt=$request_time geo=$geo_ok ban=$cordon_banned mode=$cordon_lock '
+                'allow=$cordon_allow host="$host" ua="$http_user_agent" up="$upstream_status" uar=$cordon_uar_env bot=$sent_http_x_cordon_check';
+# failed sign-ins: the login paths log with " login=1" when the application answers a POST with 401 or 403 – Fail2Ban's
+# jail "cordon-auth" keys on that mark (same format plus the mark)
+map "$request_method:$status:$sent_http_x_cordon_check" $cordon_login_fail_env {
+    default 0;
+    "~^POST:(401|403):$" 1;
+}
+log_format cordon_login_env '$remote_addr - [$time_local] "$request_method $request_uri $server_protocol" '
+                '$status $body_bytes_sent rt=$request_time geo=$geo_ok ban=$cordon_banned mode=$cordon_lock '
+                'allow=$cordon_allow host="$host" ua="$http_user_agent" up="$upstream_status" login=$cordon_login_fail_env uar=$cordon_uar_env bot=$sent_http_x_cordon_check';
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${DOMAIN};
+
+    include /etc/nginx/cordon/base.conf;
+    # main certificate – Let's Encrypt (self-signed until the first one is issued, see 90-cordon.sh)
+    ssl_certificate     /etc/nginx/certs/fullchain.pem;
+    ssl_certificate_key /etc/nginx/certs/privkey.pem;
+    include /etc/nginx/cordon/tls.conf;
+    include /etc/nginx/cordon/headers.conf;
+
+    access_log /var/log/nginx/cordon.access.log cordon_site_env;
+    access_log /var/log/nginx/cordon.trap.log cordon_site_env if=$cordon_trap_env;
+    error_log  /var/log/nginx/cordon.error.log warn;
+
+    set $app_up http://${UPSTREAM};
+
+    # while the application restarts (update): friendly page instead of an error, reloads itself
+    error_page 502 503 504 =503 /__maintenance.html;
+    # own error pages instead of the bare nginx pages (only for errors nginx generates itself – the app's own 404 etc. stay)
+    error_page 403 /__error-403.html;
+    error_page 413 /__error-413.html;
+    error_page 429 /__error-429.html;
+    error_page 500 /__error-500.html;
+    # (an add_header in a location replaces all inherited ones – so the security headers are included again;
+    #  the edge's own pages are never shown in a frame)
+    location ~ ^/__error-(403|413|429|500)\.html$ {
+        internal;
+        modsecurity off;
+        root /etc/nginx/pages;
+        include /etc/nginx/cordon/headers.conf;
+        add_header X-Frame-Options "DENY" always;
+        add_header Content-Security-Policy "frame-ancestors 'none'" always;
+        add_header Cache-Control "no-store" always;
+    }
+    location = /__maintenance.html {
+        internal;
+        modsecurity off;
+        root /etc/nginx/pages;
+        include /etc/nginx/cordon/headers.conf;
+        add_header X-Frame-Options "DENY" always;
+        add_header Content-Security-Policy "frame-ancestors 'none'" always;
+        add_header Retry-After 15 always;
+        add_header Cache-Control "no-store" always;
+    }
+
+    # WAF: ModSecurity + OWASP CRS (rules are loaded globally by the image; MODSEC_RULE_ENGINE sets the mode)
+    modsecurity on;
+    # exclusions of this site only (the same as a site with profile nextjs saved before v0.11.0 – see wafRules in
+    # monitor/control/sites.mjs; one rule per line, quotes escaped for nginx)
+    modsecurity_rules 'SecAction "id:11000,phase:1,pass,nolog,setvar:tx.cordon_site_waf=1"
+SecRule REQUEST_FILENAME "@rx (?:^/api/c/[^/]+/imports$|^/api/c/[^/]+/dsfinvk$|^/api/c/[^/]+/documents$|^/api/c/[^/]+/packages$|^/api/c/[^/]+/exports/inspect$|^/api/feedback/[^/]+/screens$|^/api/admin/company-import$)" "id:11001,phase:1,pass,nolog,ctl:requestBodyAccess=Off"
+SecAction "id:11002,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=attack-sqli;REQUEST_COOKIES:better-auth.session_token,ctl:ruleRemoveTargetByTag=attack-sqli;REQUEST_COOKIES:__Secure-better-auth.session_token,ctl:ruleRemoveTargetByTag=attack-xss;REQUEST_COOKIES:better-auth.session_token,ctl:ruleRemoveTargetByTag=attack-xss;REQUEST_COOKIES:__Secure-better-auth.session_token,ctl:ruleRemoveTargetByTag=attack-protocol;REQUEST_COOKIES:better-auth.session_token,ctl:ruleRemoveTargetByTag=attack-protocol;REQUEST_COOKIES:__Secure-better-auth.session_token"
+SecRule REQUEST_URI "@rx ^/(login/verify|api/auth/magic-link/verify)" "id:11003,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:token"
+SecAction "id:11004,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=OWASP_CRS;REQUEST_HEADERS:Next-Router-State-Tree,ctl:ruleRemoveTargetByTag=OWASP_CRS;REQUEST_HEADERS:Next-Router-Prefetch,ctl:ruleRemoveTargetByTag=OWASP_CRS;REQUEST_HEADERS:Next-Action,ctl:ruleRemoveTargetByTag=OWASP_CRS;REQUEST_HEADERS:Next-Url,ctl:ruleRemoveTargetByTag=OWASP_CRS;REQUEST_HEADERS:RSC,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:_rsc"
+SecRule REQUEST_HEADERS:Next-Action "@rx ^[0-9a-f]{20,}$" "id:11005,phase:1,pass,nolog,chain"
+SecRule REQUEST_METHOD "@streq POST" "chain"
+SecRule REQUEST_FILENAME "!@beginsWith /api/" "t:none,t:urlDecodeUni,t:lowercase,chain"
+SecRule QUERY_STRING "@rx \A(?:[\w.,~+ /=&-]|(?<=\d):(?=\d))*\z" "t:none,t:urlDecodeUni,setvar:tx.cordon_server_action=1,ctl:ruleRemoveTargetByTag=attack-sqli;ARGS,ctl:ruleRemoveTargetByTag=attack-xss;ARGS,ctl:ruleRemoveTargetByTag=attack-rce;ARGS,ctl:ruleRemoveTargetByTag=attack-injection-generic;ARGS"
+SecRule TX:CORDON_SERVER_ACTION "@eq 1" "id:11012,phase:2,deny,status:403,log,msg:\'SQL injection in the query string of a server action\',tag:\'attack-sqli\',chain"
+SecRule ARGS_GET|ARGS_GET_NAMES "@detectSQLi" "t:none,t:urlDecodeUni"
+SecRule TX:CORDON_SERVER_ACTION "@eq 1" "id:11013,phase:2,deny,status:403,log,msg:\'XSS in the query string of a server action\',tag:\'attack-xss\',chain"
+SecRule ARGS_GET|ARGS_GET_NAMES "@detectXSS" "t:none,t:urlDecodeUni,t:htmlEntityDecode"
+SecRule REQUEST_HEADERS:Next-Action "@rx ^[0-9a-f]{20,}$" "id:11008,phase:1,pass,nolog,chain"
+SecRule REQUEST_METHOD "@streq POST" "chain"
+SecRule REQUEST_FILENAME "!@beginsWith /api/" "t:none,t:urlDecodeUni,t:lowercase,setvar:\'tx.allowed_request_content_type=|application/x-www-form-urlencoded| |multipart/form-data| |multipart/related| |text/xml| |application/xml| |application/soap+xml| |application/json| |application/cloudevents+json| |application/cloudevents-batch+json| |text/plain|\'"
+SecRule REQUEST_HEADERS:Next-Action "@rx ^[0-9a-f]{20,}$" "id:11009,phase:1,pass,nolog,chain"
+SecRule REQUEST_METHOD "@streq POST" "chain"
+SecRule REQUEST_FILENAME "!@beginsWith /api/" "t:none,t:urlDecodeUni,t:lowercase,ctl:ruleRemoveById=922130,ctl:ruleRemoveById=200003"
+SecRule MULTIPART_PART_HEADERS "@rx name=\\"\$ACTION_" "id:11010,phase:2,pass,nolog,ctl:ruleRemoveById=922130"
+SecAction "id:11011,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=attack-rce;ARGS:q,ctl:ruleRemoveTargetByTag=attack-rce;ARGS:sel,ctl:ruleRemoveTargetByTag=attack-rce;ARGS:vkn"';
+
+    # banned IPs and foreign countries: close without answer, unless an allowlist entry lifts that check
+    if ($cordon_block)      { return 444; }
+    # ban path: closed without answer; Fail2Ban (jail "cordon-trap") bans the address on this first hit
+    if ($cordon_trap_env) { return 444; }
+    if ($cordon_geo_ok = 0) { return 444; }
+    # operating mode (Cordon): lockdown → 444, maintenance → maintenance page – external clients only
+    if ($cordon_lock = 444) { return 444; }
+    if ($cordon_lock = 503) { return 503; }
+    # user-agent rule "block": closed without answer, like a ban
+    if ($cordon_uar_env = 1) { return 444; }
+    # dot segments ("/..", "%2e%2e", "%2F..", "..;") and backslashes in the raw path – no real page needs them
+    if ($request_uri ~* "^[^?]*((/|%2f)(\.|%2e)(\.|%2e)(/|%2f|;|%3b|\x5c|%5c|\?|$)|\x5c|%5c)") { return 400; }
+
+    limit_conn cordon_conn 60;
+    client_max_body_size 25m;
+
+    # proxy defaults
+    proxy_connect_timeout 10s;
+    proxy_read_timeout    120s;
+    proxy_send_timeout    120s;
+    proxy_buffer_size     32k;
+    proxy_buffers         64 32k;
+
+    # internal health check (Docker)
+    location = /nginx-health {
+        access_log off;
+        modsecurity off;
+        allow 127.0.0.1;
+        deny all;
+        return 200 "ok\n";
+    }
+    # robots.txt answered by nginx (nothing to index)
+    location = /robots.txt {
+        modsecurity off;
+        limit_req zone=cordon_general burst=20 nodelay;
+        default_type text/plain;
+        return 200 "User-agent: *\nDisallow: /\n";
+    }
+    # hidden paths (any case, also with ";…" path parameters): the application's health check; ingest paths exist only on the ingest host (client
+    # certificates) – hidden whether INGEST_DOMAIN is set or not, as before v0.8.0
+    location ~* "^/api(;[^/]*)?/health(/|;|$)" { return 404; }
+    location ~* "^/api(;[^/]*)?/ingest(/|;|$)" { return 404; }
+    # typical attack and probe paths → close right away, Fail2Ban counts them
+    include /etc/nginx/cordon/block-probes.conf;
+    # Next.js static files: long caching, no WAF, still rate limited
+    location ^~ /_next/static/ {
+        modsecurity off;
+        limit_req zone=cordon_general burst=300 nodelay;
+        proxy_pass $app_up;
+        include /etc/nginx/cordon/proxy.conf;
+        expires 365d;
+    }
+    # login: strict POST limit (any case, also with ";…" path parameters)
+    location ~* "^/(login|api(;[^/]*)?/auth)(/|;|$)" {
+        limit_req zone=cordon_auth burst=10 nodelay;
+        limit_req zone=cordon_general burst=200 nodelay;
+        access_log /var/log/nginx/cordon.access.log cordon_login_env;
+        proxy_pass $app_up;
+        include /etc/nginx/cordon/proxy.conf;
+    }
+    # everything else: pages, server actions, APIs
+    location / {
+        limit_req zone=cordon_general burst=300 nodelay;
+        proxy_pass $app_up;
+        include /etc/nginx/cordon/proxy.conf;
+    }
+}

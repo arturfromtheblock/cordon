@@ -1,0 +1,969 @@
+{
+ "_comment": "Shared cases of the user-agent rules: monitor/app/test/ua-rules.test.ts (lib/ua-rules.ts) and monitor/control/test/ua-rules.test.mjs (control/ua-rules.mjs) both run every case and expect the same outcome – for a refused case the same message. rules: one rule each (checkUaRule). sets: a whole setting (checkUaRules); \"generate\": N stands for N valid rules with the texts rule-0000, rule-0001, …",
+ "rules": [
+  {
+   "name": "plain text, block",
+   "rule": {
+    "text": "sqlmap",
+    "action": "block"
+   },
+   "ok": true,
+   "expect": {
+    "text": "sqlmap",
+    "action": "block",
+    "note": "",
+    "by": null,
+    "at": null
+   }
+  },
+  {
+   "name": "check with note, user and date",
+   "rule": {
+    "text": "HeadlessChrome",
+    "action": "check",
+    "note": "seen on the shop",
+    "by": "ops@example.com",
+    "at": "2026-11-16T09:30:00Z"
+   },
+   "ok": true,
+   "expect": {
+    "text": "HeadlessChrome",
+    "action": "check",
+    "note": "seen on the shop",
+    "by": "ops@example.com",
+    "at": "2026-11-16T09:30:00Z"
+   }
+  },
+  {
+   "name": "date with milliseconds",
+   "rule": {
+    "text": "GPTBot",
+    "action": "block",
+    "at": "2026-11-16T09:30:00.123Z"
+   },
+   "ok": true
+  },
+  {
+   "name": "two characters",
+   "rule": {
+    "text": "zg",
+    "action": "block"
+   },
+   "ok": true
+  },
+  {
+   "name": "100 characters",
+   "rule": {
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "action": "block"
+   },
+   "ok": true
+  },
+  {
+   "name": "space inside",
+   "rule": {
+    "text": "Nmap Scripting Engine",
+    "action": "block"
+   },
+   "ok": true
+  },
+  {
+   "name": "punctuation of a product token",
+   "rule": {
+    "text": "python-requests/2.",
+    "action": "block"
+   },
+   "ok": true
+  },
+  {
+   "name": "case is kept as typed",
+   "rule": {
+    "text": "GPTBot",
+    "action": "block"
+   },
+   "ok": true,
+   "expect": {
+    "text": "GPTBot",
+    "action": "block",
+    "note": "",
+    "by": null,
+    "at": null
+   }
+  },
+  {
+   "name": "nginx and regex characters are plain text",
+   "rule": {
+    "text": "a\"; } evil $x \\",
+    "action": "block"
+   },
+   "ok": true,
+   "expect": {
+    "text": "a\"; } evil $x \\",
+    "action": "block",
+    "note": "",
+    "by": null,
+    "at": null
+   }
+  },
+  {
+   "name": "regex operators are plain text",
+   "rule": {
+    "text": ".*+?^$|()[]{}",
+    "action": "block"
+   },
+   "ok": true
+  },
+  {
+   "name": "unknown keys are dropped",
+   "rule": {
+    "text": "nikto",
+    "action": "block",
+    "extra": 1,
+    "value": "1"
+   },
+   "ok": true,
+   "expect": {
+    "text": "nikto",
+    "action": "block",
+    "note": "",
+    "by": null,
+    "at": null
+   }
+  },
+  {
+   "name": "note null counts as none",
+   "rule": {
+    "text": "nuclei",
+    "action": "block",
+    "note": null
+   },
+   "ok": true,
+   "expect": {
+    "text": "nuclei",
+    "action": "block",
+    "note": "",
+    "by": null,
+    "at": null
+   }
+  },
+  {
+   "name": "note of 200 characters",
+   "rule": {
+    "text": "masscan",
+    "action": "block",
+    "note": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+   },
+   "ok": true
+  },
+  {
+   "name": "note with letters outside ASCII",
+   "rule": {
+    "text": "wpscan",
+    "action": "block",
+    "note": "Prüfung – größere Welle"
+   },
+   "ok": true
+  },
+  {
+   "name": "one character",
+   "rule": {
+    "text": "x",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: 2–100 characters"
+  },
+  {
+   "name": "empty text",
+   "rule": {
+    "text": "",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: 2–100 characters"
+  },
+  {
+   "name": "101 characters",
+   "rule": {
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: 2–100 characters"
+  },
+  {
+   "name": "text missing",
+   "rule": {
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: 2–100 characters"
+  },
+  {
+   "name": "text a number",
+   "rule": {
+    "text": 42,
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: 2–100 characters"
+  },
+  {
+   "name": "text null",
+   "rule": {
+    "text": null,
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: 2–100 characters"
+  },
+  {
+   "name": "text a list",
+   "rule": {
+    "text": [
+     "sqlmap"
+    ],
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: 2–100 characters"
+  },
+  {
+   "name": "letter outside ASCII",
+   "rule": {
+    "text": "bøt",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: letters, digits and common punctuation only"
+  },
+  {
+   "name": "Cyrillic look-alike",
+   "rule": {
+    "text": "sqlmаp",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: letters, digits and common punctuation only"
+  },
+  {
+   "name": "fullwidth characters",
+   "rule": {
+    "text": "ｓｑｌ",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: letters, digits and common punctuation only"
+  },
+  {
+   "name": "tab inside",
+   "rule": {
+    "text": "sql\tmap",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: letters, digits and common punctuation only"
+  },
+  {
+   "name": "newline inside",
+   "rule": {
+    "text": "sql\nmap",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: letters, digits and common punctuation only"
+  },
+  {
+   "name": "carriage return at the end",
+   "rule": {
+    "text": "sqlmap\r",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: letters, digits and common punctuation only"
+  },
+  {
+   "name": "NUL inside",
+   "rule": {
+    "text": "sql\u0000map",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: letters, digits and common punctuation only"
+  },
+  {
+   "name": "DEL inside",
+   "rule": {
+    "text": "sqlmap",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: letters, digits and common punctuation only"
+  },
+  {
+   "name": "zero-width space",
+   "rule": {
+    "text": "sql​map",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: letters, digits and common punctuation only"
+  },
+  {
+   "name": "no-break space",
+   "rule": {
+    "text": "sql map",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: letters, digits and common punctuation only"
+  },
+  {
+   "name": "leading space",
+   "rule": {
+    "text": " sqlmap",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: no space at the start or end"
+  },
+  {
+   "name": "trailing space",
+   "rule": {
+    "text": "sqlmap ",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: no space at the start or end"
+  },
+  {
+   "name": "spaces only",
+   "rule": {
+    "text": "   ",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "Text: no space at the start or end"
+  },
+  {
+   "name": "browser text: Mozilla",
+   "rule": {
+    "text": "Mozilla",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "This text is part of what common browsers send – it would block ordinary visitors"
+  },
+  {
+   "name": "browser text: Chrome",
+   "rule": {
+    "text": "Chrome",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "This text is part of what common browsers send – it would block ordinary visitors"
+  },
+  {
+   "name": "browser text: Safari/",
+   "rule": {
+    "text": "Safari/",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "This text is part of what common browsers send – it would block ordinary visitors"
+  },
+  {
+   "name": "browser text in other case: mobile",
+   "rule": {
+    "text": "mobile",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "This text is part of what common browsers send – it would block ordinary visitors"
+  },
+  {
+   "name": "browser text in other case: MOZILLA/5.0",
+   "rule": {
+    "text": "MOZILLA/5.0",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "This text is part of what common browsers send – it would block ordinary visitors"
+  },
+  {
+   "name": "browser text: Firefox",
+   "rule": {
+    "text": "Firefox",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "This text is part of what common browsers send – it would block ordinary visitors"
+  },
+  {
+   "name": "browser text: like Gecko",
+   "rule": {
+    "text": "like Gecko",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "This text is part of what common browsers send – it would block ordinary visitors"
+  },
+  {
+   "name": "browser text: AppleWebKit",
+   "rule": {
+    "text": "AppleWebKit",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "This text is part of what common browsers send – it would block ordinary visitors"
+  },
+  {
+   "name": "browser text: two characters every browser sends",
+   "rule": {
+    "text": "5.",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "This text is part of what common browsers send – it would block ordinary visitors"
+  },
+  {
+   "name": "browser text: Windows NT",
+   "rule": {
+    "text": "windows nt",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "This text is part of what common browsers send – it would block ordinary visitors"
+  },
+  {
+   "name": "browser text: Android",
+   "rule": {
+    "text": "Android",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "This text is part of what common browsers send – it would block ordinary visitors"
+  },
+  {
+   "name": "browser text: iPhone",
+   "rule": {
+    "text": "iPhone",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "This text is part of what common browsers send – it would block ordinary visitors"
+  },
+  {
+   "name": "browser text: Edg/",
+   "rule": {
+    "text": "Edg/",
+    "action": "block"
+   },
+   "ok": false,
+   "error": "This text is part of what common browsers send – it would block ordinary visitors"
+  },
+  {
+   "name": "action missing",
+   "rule": {
+    "text": "sqlmap"
+   },
+   "ok": false,
+   "error": "Unknown action"
+  },
+  {
+   "name": "unknown action",
+   "rule": {
+    "text": "sqlmap",
+    "action": "drop"
+   },
+   "ok": false,
+   "error": "Unknown action"
+  },
+  {
+   "name": "action in other case",
+   "rule": {
+    "text": "sqlmap",
+    "action": "Block"
+   },
+   "ok": false,
+   "error": "Unknown action"
+  },
+  {
+   "name": "action a number",
+   "rule": {
+    "text": "sqlmap",
+    "action": 1
+   },
+   "ok": false,
+   "error": "Unknown action"
+  },
+  {
+   "name": "action null",
+   "rule": {
+    "text": "sqlmap",
+    "action": null
+   },
+   "ok": false,
+   "error": "Unknown action"
+  },
+  {
+   "name": "action with nginx text",
+   "rule": {
+    "text": "sqlmap",
+    "action": "block; }"
+   },
+   "ok": false,
+   "error": "Unknown action"
+  },
+  {
+   "name": "note a number",
+   "rule": {
+    "text": "sqlmap",
+    "action": "block",
+    "note": 5
+   },
+   "ok": false,
+   "error": "Note: at most 200 characters"
+  },
+  {
+   "name": "note a list",
+   "rule": {
+    "text": "sqlmap",
+    "action": "block",
+    "note": [
+     "x"
+    ]
+   },
+   "ok": false,
+   "error": "Note: at most 200 characters"
+  },
+  {
+   "name": "note of 201 characters",
+   "rule": {
+    "text": "sqlmap",
+    "action": "block",
+    "note": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+   },
+   "ok": false,
+   "error": "Note: at most 200 characters"
+  },
+  {
+   "name": "note with newline",
+   "rule": {
+    "text": "sqlmap",
+    "action": "block",
+    "note": "a\nb"
+   },
+   "ok": false,
+   "error": "Note: at most 200 characters"
+  },
+  {
+   "name": "note with tab",
+   "rule": {
+    "text": "sqlmap",
+    "action": "block",
+    "note": "a\tb"
+   },
+   "ok": false,
+   "error": "Note: at most 200 characters"
+  },
+  {
+   "name": "note with right-to-left override",
+   "rule": {
+    "text": "sqlmap",
+    "action": "block",
+    "note": "a‮b"
+   },
+   "ok": false,
+   "error": "Note: at most 200 characters"
+  },
+  {
+   "name": "note with line separator",
+   "rule": {
+    "text": "sqlmap",
+    "action": "block",
+    "note": "a b"
+   },
+   "ok": false,
+   "error": "Note: at most 200 characters"
+  },
+  {
+   "name": "user empty",
+   "rule": {
+    "text": "sqlmap",
+    "action": "block",
+    "by": ""
+   },
+   "ok": false,
+   "error": "Invalid user"
+  },
+  {
+   "name": "user a number",
+   "rule": {
+    "text": "sqlmap",
+    "action": "block",
+    "by": 7
+   },
+   "ok": false,
+   "error": "Invalid user"
+  },
+  {
+   "name": "user with newline",
+   "rule": {
+    "text": "sqlmap",
+    "action": "block",
+    "by": "a\nb"
+   },
+   "ok": false,
+   "error": "Invalid user"
+  },
+  {
+   "name": "user longer than 200",
+   "rule": {
+    "text": "sqlmap",
+    "action": "block",
+    "by": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu"
+   },
+   "ok": false,
+   "error": "Invalid user"
+  },
+  {
+   "name": "date not ISO",
+   "rule": {
+    "text": "sqlmap",
+    "action": "block",
+    "at": "16.11.2026"
+   },
+   "ok": false,
+   "error": "Invalid date"
+  },
+  {
+   "name": "date without Z",
+   "rule": {
+    "text": "sqlmap",
+    "action": "block",
+    "at": "2026-11-16T09:30:00+01:00"
+   },
+   "ok": false,
+   "error": "Invalid date"
+  },
+  {
+   "name": "date a number",
+   "rule": {
+    "text": "sqlmap",
+    "action": "block",
+    "at": 1794821400000
+   },
+   "ok": false,
+   "error": "Invalid date"
+  },
+  {
+   "name": "rule null",
+   "rule": null,
+   "ok": false,
+   "error": "Rule missing"
+  },
+  {
+   "name": "rule a text",
+   "rule": "sqlmap",
+   "ok": false,
+   "error": "Rule missing"
+  },
+  {
+   "name": "rule a list",
+   "rule": [
+    "sqlmap",
+    "block"
+   ],
+   "ok": false,
+   "error": "Rule missing"
+  },
+  {
+   "name": "rule a number",
+   "rule": 5,
+   "ok": false,
+   "error": "Rule missing"
+  }
+ ],
+ "sets": [
+  {
+   "name": "empty set",
+   "set": {
+    "blockEmpty": false,
+    "rules": []
+   },
+   "ok": true,
+   "expect": {
+    "blockEmpty": false,
+    "rules": []
+   }
+  },
+  {
+   "name": "blockEmpty missing: off",
+   "set": {
+    "rules": []
+   },
+   "ok": true,
+   "expect": {
+    "blockEmpty": false,
+    "rules": []
+   }
+  },
+  {
+   "name": "blockEmpty null: off",
+   "set": {
+    "blockEmpty": null,
+    "rules": []
+   },
+   "ok": true,
+   "expect": {
+    "blockEmpty": false,
+    "rules": []
+   }
+  },
+  {
+   "name": "blockEmpty on, rules kept in their order",
+   "set": {
+    "blockEmpty": true,
+    "rules": [
+     {
+      "text": "HeadlessChrome",
+      "action": "check"
+     },
+     {
+      "text": "sqlmap",
+      "action": "block"
+     },
+     {
+      "text": "GPTBot",
+      "action": "block",
+      "note": "preset"
+     }
+    ]
+   },
+   "ok": true,
+   "expect": {
+    "blockEmpty": true,
+    "rules": [
+     {
+      "text": "HeadlessChrome",
+      "action": "check",
+      "note": "",
+      "by": null,
+      "at": null
+     },
+     {
+      "text": "sqlmap",
+      "action": "block",
+      "note": "",
+      "by": null,
+      "at": null
+     },
+     {
+      "text": "GPTBot",
+      "action": "block",
+      "note": "preset",
+      "by": null,
+      "at": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "one text contained in another is no duplicate",
+   "set": {
+    "rules": [
+     {
+      "text": "curl",
+      "action": "block"
+     },
+     {
+      "text": "curl/8",
+      "action": "block"
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "200 rules",
+   "generate": 200,
+   "ok": true
+  },
+  {
+   "name": "201 rules",
+   "generate": 201,
+   "ok": false,
+   "error": "At most 200 rules"
+  },
+  {
+   "name": "duplicate text",
+   "set": {
+    "rules": [
+     {
+      "text": "sqlmap",
+      "action": "block"
+     },
+     {
+      "text": "nikto",
+      "action": "block"
+     },
+     {
+      "text": "sqlmap",
+      "action": "check"
+     }
+    ]
+   },
+   "ok": false,
+   "error": "Duplicate rule"
+  },
+  {
+   "name": "duplicates differing only in case",
+   "set": {
+    "rules": [
+     {
+      "text": "GPTBot",
+      "action": "block"
+     },
+     {
+      "text": "gptbot",
+      "action": "block"
+     }
+    ]
+   },
+   "ok": false,
+   "error": "Duplicate rule"
+  },
+  {
+   "name": "blockEmpty as text",
+   "set": {
+    "blockEmpty": "yes",
+    "rules": []
+   },
+   "ok": false,
+   "error": "Invalid setting"
+  },
+  {
+   "name": "blockEmpty as number",
+   "set": {
+    "blockEmpty": 1,
+    "rules": []
+   },
+   "ok": false,
+   "error": "Invalid setting"
+  },
+  {
+   "name": "blockEmpty as list",
+   "set": {
+    "blockEmpty": [],
+    "rules": []
+   },
+   "ok": false,
+   "error": "Invalid setting"
+  },
+  {
+   "name": "rules missing",
+   "set": {
+    "blockEmpty": false
+   },
+   "ok": false,
+   "error": "Rules are not a list"
+  },
+  {
+   "name": "rules an object",
+   "set": {
+    "rules": {
+     "0": {
+      "text": "sqlmap",
+      "action": "block"
+     }
+    }
+   },
+   "ok": false,
+   "error": "Rules are not a list"
+  },
+  {
+   "name": "rules a text",
+   "set": {
+    "rules": "sqlmap"
+   },
+   "ok": false,
+   "error": "Rules are not a list"
+  },
+  {
+   "name": "set null",
+   "set": null,
+   "ok": false,
+   "error": "Rules missing"
+  },
+  {
+   "name": "set a list",
+   "set": [
+    {
+     "text": "sqlmap",
+     "action": "block"
+    }
+   ],
+   "ok": false,
+   "error": "Rules missing"
+  },
+  {
+   "name": "set a text",
+   "set": "sqlmap",
+   "ok": false,
+   "error": "Rules missing"
+  },
+  {
+   "name": "one invalid rule refuses the whole set",
+   "set": {
+    "rules": [
+     {
+      "text": "sqlmap",
+      "action": "block"
+     },
+     {
+      "text": "Mozilla",
+      "action": "block"
+     }
+    ]
+   },
+   "ok": false,
+   "error": "This text is part of what common browsers send – it would block ordinary visitors"
+  },
+  {
+   "name": "an entry that is no rule",
+   "set": {
+    "rules": [
+     {
+      "text": "sqlmap",
+      "action": "block"
+     },
+     null
+    ]
+   },
+   "ok": false,
+   "error": "Rule missing"
+  },
+  {
+   "name": "an invalid rule is reported before a duplicate after it",
+   "set": {
+    "rules": [
+     {
+      "text": "sqlmap",
+      "action": "block"
+     },
+     {
+      "text": "x",
+      "action": "block"
+     },
+     {
+      "text": "sqlmap",
+      "action": "block"
+     }
+    ]
+   },
+   "ok": false,
+   "error": "Text: 2–100 characters"
+  }
+ ]
+}

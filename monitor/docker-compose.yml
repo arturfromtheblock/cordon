@@ -1,0 +1,131 @@
+# ─────────────────────────────────────────────────────────────
+# Cordon – dashboard for nginx, ModSecurity and Fail2Ban
+#
+#   Browser (LAN) ─► cordon-monitor ${MONITOR_IP}:80 (own IP via macvlan)
+#                        │  reads the proxy stack's data read-only (${CORDON_DATA_DIR})
+#                        └► cordon-control (internal network, no LAN/internet) ─► Docker socket
+#
+#   cordon-control is the only container with Docker access and knows a fixed list only:
+#   start, stop, restart nginx / Fail2Ban / ACME; test and reload nginx;
+#   operating mode (control/mode.conf); ban and unban IPs; ban rules (fail2ban/jail.d/zz-policy.local); threat lists (blocklist/threat.conf);
+#   allowlist (control/allowlist.*, control/allow-waf-*.txt, fail2ban/jail.d/zz-allowlist.local);
+#   sites (control/sites.json → control/sites/*.conf), ingest hosts (ingest/<site>/), own certificates per site (via the
+#   ACME container), pending stack settings (agent/stack.env, applied on the host by setup.sh --apply).
+#   ${CORDON_DATA_DIR}/agent (root, 0700) is mounted into cordon-control only: it holds the pending stack settings
+#   (including DESEC_TOKEN), certificate jobs and which domains each site's certificate was issued for (cert-state.json)
+#   – the monitor never sees it. acme.sh itself keeps each site's state in data/acme/sites/<site> (the ACME container).
+#
+# Setup: README.md · Updates: ../deploy.sh
+# ─────────────────────────────────────────────────────────────
+name: cordon-monitor
+
+services:
+  monitor:
+    build: ./app
+    image: cordon-monitor:latest
+    container_name: cordon-monitor
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+      DATA_DIR: /data
+      CORDON_LOGS: /cordon/logs
+      CORDON_F2B: /cordon/fail2ban
+      CORDON_BLOCKLIST: /cordon/blocklist
+      CORDON_CONTROL: /cordon/control
+      CORDON_CERTS: /cordon/certs
+      CORDON_GEO: /cordon/geo
+      CORDON_SITECERTS: /cordon/sitecerts
+      CONTROL_URL: http://cordon-control:7070
+    volumes:
+      - ./data:/data
+      - ${CORDON_DATA_DIR:-../data}/logs:/cordon/logs:ro
+      - ${CORDON_DATA_DIR:-../data}/fail2ban:/cordon/fail2ban:ro
+      - ${CORDON_DATA_DIR:-../data}/blocklist:/cordon/blocklist:ro
+      - ${CORDON_DATA_DIR:-../data}/control:/cordon/control:ro
+      - ${CORDON_DATA_DIR:-../data}/certs:/cordon/certs:ro
+      # country lists of the nginx container – only the first line of allow.conf is read (country filter in use)
+      - ${CORDON_DATA_DIR:-../data}/geo:/cordon/geo:ro
+      # own certificates per site (expiry display; keys are readable only by nginx)
+      - ${CORDON_DATA_DIR:-../data}/sitecerts:/cordon/sitecerts:ro
+    # reads files of other containers through normal permissions (logs, block lists, Fail2Ban DB and control files are
+    # world-readable, its own certificate folder belongs to root). No DAC_READ_SEARCH: together with open_by_handle_at,
+    # which nothing filters where Docker runs without seccomp, it would reach host files outside the mounts below.
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/.next/cache
+    networks:
+      lan:
+        ipv4_address: ${MONITOR_IP}
+      internal: {}
+    depends_on: [control]
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
+
+  control:
+    build: ./control
+    image: cordon-control:latest
+    container_name: cordon-control
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+      CONTROL_TOKEN: ${CONTROL_TOKEN}
+      CONTROL_DIR: /cordon/control
+      BLOCKLIST_DIR: /cordon/blocklist
+      NGINX_CONTAINER: ${NGINX_CONTAINER:-cordon-nginx}
+      F2B_CONTAINER: ${F2B_CONTAINER:-cordon-fail2ban}
+      ACME_CONTAINER: ${ACME_CONTAINER:-cordon-acme}
+      F2B_JAIL_DIR: /cordon/f2b-jail
+      THREAT_SRC: /monitor-threat/threat.conf
+      INGEST_DIR: /cordon/ingest
+      SITECERTS_DIR: /cordon/sitecerts
+      AGENT_DIR: /cordon/agent
+      MONITOR_CONTAINER: cordon-monitor
+      MONITOR_LAN_NETWORK: ${MONITOR_LAN_NETWORK:-cordon-monitor-lan}
+      # the dashboard's own address and host name are never accepted as a site target or domain
+      MONITOR_IP: ${MONITOR_IP}
+      MONITOR_HOSTNAME: ${MONITOR_HOSTNAME:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Fail2Ban jail folder of the proxy stack – the agent writes only zz-policy.local (ban rules) and zz-allowlist.local
+      - ${CORDON_DIR:-..}/fail2ban/jail.d:/cordon/f2b-jail
+      # threat lists prepared by the monitor (read only – the agent checks every line before installing it)
+      - ./data/threat:/monitor-threat:ro
+      - ${CORDON_DATA_DIR:-../data}/control:/cordon/control
+      # the agent's own folder (root 0700, only here): pending stack settings, certificate jobs, cert-state.json (acme.sh's
+      # own state per site is in data/acme/sites/<site>, inside the ACME container)
+      - ${CORDON_DATA_DIR:-../data}/agent:/cordon/agent
+      - ${CORDON_DATA_DIR:-../data}/blocklist:/cordon/blocklist
+      # ingest hosts per site: certificates, CRL, allow list and rendered ingest.conf in ingest/<site>/
+      - ${CORDON_DATA_DIR:-../data}/ingest:/cordon/ingest
+      # own certificates per site (written by the ACME container) – only checked for presence
+      - ${CORDON_DATA_DIR:-../data}/sitecerts:/cordon/sitecerts:ro
+    security_opt: ["no-new-privileges:true"]
+    # the Docker socket needs no Linux capability; DAC_OVERRIDE only to write into the stack's folders (new
+    # ingest/<site> folders get the nginx group from the setgid bit of ingest/, set by setup.sh); CHOWN only to hand
+    # the bot check's signing key (control/botcheck.key, 0640) to the group nginx – without it the key cannot be written
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE, CHOWN]
+    read_only: true
+    networks:
+      internal: {}
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
+
+networks:
+  # own IP in the LAN (created by setup.sh)
+  lan:
+    # its own network (cordon-monitor-lan) or nginx's (cordon-lan) when both use the same parent interface – Docker allows
+    # only one macvlan network per interface (MONITOR_LAN_NETWORK in .env, written by ../setup.sh)
+    name: ${MONITOR_LAN_NETWORK:-cordon-monitor-lan}
+    external: true
+  # dashboard ↔ control agent only, no outside connection
+  internal:
+    name: cordon-monitor-internal
+    internal: true

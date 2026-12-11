@@ -1,0 +1,169 @@
+# ─────────────────────────────────────────────────────────────
+# Edge – hardened entry point (reverse proxy) for a web application
+#
+#   Internet → router (TCP 443 only) → cordon-nginx ${CORDON_IP}:443 → sites (dashboard) or ${UPSTREAM} (fallback)
+#   LAN / VPN → straight to ${CORDON_IP} (internal DNS record)
+#
+#   nginx      own LAN IP (macvlan) – the host stays invisible from outside;
+#              TLS, Geoblocking, Rate Limits, ModSecurity v3 + OWASP CRS 4
+#   acme       Let's Encrypt via DNS challenge (no open port 80) – challenge record in a
+#              subzone at deSEC (ACME_ALIAS), the main domain stays with its own DNS provider
+#   fail2ban   reads the nginx logs and bans IPs: 10 min → 1 h → 1 day → permanent
+#
+# Setup: README.md · Updates: deploy.sh · Dashboard: monitor/
+# ─────────────────────────────────────────────────────────────
+name: cordon
+
+services:
+  nginx:
+    # own image: OWASP nginx + permission to open ports 80/443 as a regular user (nginx/Dockerfile)
+    build: ./nginx
+    image: cordon-nginx:local
+    container_name: cordon-nginx
+    restart: unless-stopped
+    # The internet-facing container keeps one capability: binding ports 80/443. nginx runs as the user "nginx" and gets
+    # it through the file capability set in nginx/Dockerfile – so "no-new-privileges" cannot be used here (it would
+    # switch exactly that off), and dropping NET_BIND_SERVICE too would stop nginx from starting at all.
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    # only what the template and the start scripts need – NOT the whole .env: the internet-facing container must not
+    # hold DESEC_TOKEN (it can issue certificates for the domain)
+    environment:
+      # fallback site while the dashboard has not rendered any site (empty = none)
+      DOMAIN: ${DOMAIN:-}
+      UPSTREAM: ${UPSTREAM:-}
+      GEO_ALLOW: ${GEO_ALLOW:-DE}
+      GEO_FAIL_OPEN: ${GEO_FAIL_OPEN:-1}
+      # the LAN nginx has its own address in: every other network of this container (the ones shared with applications)
+      # is not treated as internal – nginx/scripts/app-nets.sh
+      LAN_SUBNET: ${LAN_SUBNET:-}
+      # extra networks treated like the LAN (e.g. a VPN outside the private ranges), space-separated – nginx/scripts/local-nets.sh
+      LOCAL_NETS: ${LOCAL_NETS:-}
+      # only for the OWASP image's start check (requires ports above 1024) – our template opens 80/443
+      # (allowed by a file capability in our own image, see nginx/Dockerfile)
+      PORT: "8080"
+      SSL_PORT: "8443"
+      MODSEC_RULE_ENGINE: ${MODSEC_RULE_ENGINE:-DetectionOnly}
+      BLOCKING_PARANOIA: ${MODSEC_PARANOIA:-1}
+      ANOMALY_INBOUND: ${MODSEC_ANOMALY_INBOUND:-5}
+      ANOMALY_OUTBOUND: ${MODSEC_ANOMALY_OUTBOUND:-4}
+      ALLOWED_METHODS: "GET HEAD POST OPTIONS"
+      # viele Formularfelder (z. B. Warengruppen/Kategorien in den Einstellungen) – Standard 1000 ist zu klein
+      MODSEC_ARGUMENTS_LIMIT: "5000"
+      MODSEC_REQ_BODY_LIMIT: "13107200"
+      MODSEC_REQ_BODY_NOFILES_LIMIT: "1048576"
+      MODSEC_REQ_BODY_LIMIT_ACTION: "ProcessPartial"
+      MODSEC_RESP_BODY_ACCESS: "Off"
+      MODSEC_AUDIT_ENGINE: "RelevantOnly"
+      MODSEC_AUDIT_LOG_FORMAT: "JSON"
+      MODSEC_AUDIT_LOG: "/var/log/nginx/modsec_audit.log"
+      SERVER_TOKENS: "off"
+      # HTTP/2 for the image's own http context; every HTTPS server sets it itself. Needs nginx 1.30.7 / 1.31.9 or newer
+      # (CVE-2026-123007, CVE-2026-123633) – nginx/Dockerfile refuses an older base image
+      HTTP2: "on"
+      # ingest host for POS agents (optional, see nginx/ingest/ingest.conf.template) – empty = disabled
+      INGEST_DOMAIN: ${INGEST_DOMAIN:-}
+      INGEST_PROXY_TOKEN: ${INGEST_PROXY_TOKEN:-}
+      TZ: ${TZ:-Europe/Berlin}
+    volumes:
+      - ./nginx/templates/conf.d/default.conf.template:/etc/nginx/templates/conf.d/default.conf.template:ro
+      - ./nginx/includes:/etc/nginx/cordon:ro
+      # error and maintenance pages (own design: PAGES_DIR in .env)
+      - ${PAGES_DIR:-./nginx/pages}:/etc/nginx/pages:ro
+      - ./nginx/entrypoint/90-cordon.sh:/docker-entrypoint.d/90-cordon.sh:ro
+      - ./nginx/scripts:/opt/cordon:ro
+      # bot check (script for nginx's njs module and its two snippets, enabled by the entrypoint)
+      - ./nginx/botcheck:/opt/cordon-botcheck:ro
+      - ./modsecurity/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf:/etc/modsecurity.d/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf:ro
+      - ./modsecurity/RESPONSE-999-EXCLUSION-RULES-AFTER-CRS.conf:/etc/modsecurity.d/owasp-crs/rules/RESPONSE-999-EXCLUSION-RULES-AFTER-CRS.conf:ro
+      - ./data/certs:/etc/nginx/certs
+      - ./data/logs:/var/log/nginx
+      - ./data/geo:/etc/nginx/geo
+      - ./data/blocklist:/etc/nginx/blocklist:ro
+      - ./data/control:/etc/nginx/control:ro
+      - ./nginx/ingest/ingest.conf.template:/opt/cordon-ingest/ingest.conf.template:ro
+      # ingest hosts: legacy files directly in data/ingest, per site in data/ingest/<id>/ (folder root:101 0750)
+      - ./data/ingest:/etc/nginx/ingest:ro
+      # fallback site from DOMAIN/UPSTREAM (rendered by 90-cordon.sh while the dashboard has not rendered any site)
+      - ./nginx/templates-fallback:/opt/cordon-fallback:ro
+      # own certificates per site (issued by cordon-acme into data/sitecerts/<id>/)
+      - ./data/sitecerts:/etc/nginx/sitecerts:ro
+    networks:
+      cordon: {}
+      lan:
+        ipv4_address: ${CORDON_IP}
+    dns:
+      - ${LAN_DNS_1}
+      - ${LAN_DNS_2}
+    healthcheck:
+      # via port 80 from inside – HTTPS deliberately rejects requests without SNI
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/nginx-health >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # Let's Encrypt via DNS-01: TXT record in the deSEC subzone ACME_ALIAS (_acme-challenge.<DOMAIN> points there via CNAME)
+  acme:
+    image: neilpang/acme.sh:latest
+    container_name: cordon-acme
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    command: daemon
+    environment:
+      DEDYN_TOKEN: ${DESEC_TOKEN}
+      # defaults for certificates per site (the dashboard can override both: Settings › System › Certificates)
+      LETSENCRYPT_EMAIL: ${LETSENCRYPT_EMAIL:-}
+      ACME_ALIAS: ${ACME_ALIAS:-}
+      TZ: ${TZ:-Europe/Berlin}
+    volumes:
+      # acme.sh state: the main certificate (cert.sh) in the default cert home, each site certificate of the dashboard
+      # in its own cert home /acme.sh/sites/<site id> (issued and renewed by cordon-control)
+      - ./data/acme:/acme.sh
+      - ./data/certs:/certs
+      # own certificates per site (<id>/fullchain.pem, privkey.pem) – read-only for nginx
+      - ./data/sitecerts:/sitecerts
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
+
+
+  fail2ban:
+    image: crazymax/fail2ban:latest
+    container_name: cordon-fail2ban
+    restart: unless-stopped
+    network_mode: none
+    # no network and no firewall rules (bans are lines in a file nginx reads) – root in the container only needs to
+    # read the logs and write the block lists whoever owns them
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+      F2B_LOG_TARGET: /data/fail2ban.log
+      F2B_LOG_LEVEL: INFO
+      F2B_DB_PURGE_AGE: 90d
+      F2B_IGNORE_IP: ${F2B_IGNORE_IP:-127.0.0.1/8 ::1}
+    volumes:
+      - ./data/fail2ban:/data
+      - ./fail2ban/jail.d:/data/jail.d:ro
+      - ./fail2ban/filter.d:/data/filter.d:ro
+      - ./fail2ban/action.d:/data/action.d:ro
+      - ./data/logs:/var/log/cordon:ro
+      - ./data/blocklist:/blocklist
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
+
+networks:
+  # The application is attached to this network too (UPSTREAM) – nginx reaches it only this way
+  cordon:
+    name: cordon
+    external: true
+  # own IP in the LAN (created by setup.sh)
+  lan:
+    name: cordon-lan
+    external: true

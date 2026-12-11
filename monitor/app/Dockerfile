@@ -1,0 +1,32 @@
+# Cordon (Next.js, standalone)
+# Exact Node version instead of "22-alpine": a floating tag can lag behind security releases (22.23.4 = Node.js
+# security release of 2026-10-21) and makes rebuilds/rollbacks non-reproducible. Keep in sync with monitor/control.
+ARG NODE_IMAGE=node:22.23.4-alpine3.24
+FROM ${NODE_IMAGE} AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+FROM ${NODE_IMAGE} AS build
+WORKDIR /app
+ENV NEXT_TELEMETRY_DISABLED=1
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+RUN npx next build
+
+FROM ${NODE_IMAGE}
+ARG APP_VERSION=dev
+WORKDIR /app
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    HOSTNAME=0.0.0.0 \
+    APP_VERSION=${APP_VERSION} \
+    NODE_OPTIONS=--disable-warning=ExperimentalWarning
+LABEL cordon.version=${APP_VERSION}
+COPY --from=build /app/.next/standalone ./
+COPY --from=build /app/.next/static ./.next/static
+COPY --from=build /app/launch.mjs ./launch.mjs
+# 80 = HTTP (redirects to HTTPS once a certificate is set up), 443 = HTTPS
+EXPOSE 80 443
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s CMD wget -qO- http://127.0.0.1/api/health >/dev/null 2>&1 || exit 1
+CMD ["node", "launch.mjs"]

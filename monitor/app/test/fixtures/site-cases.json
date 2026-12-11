@@ -1,0 +1,9269 @@
+{
+ "_comment": "Shared validation cases: monitor/app/test/sites.test.ts and monitor/control/test/sites.test.mjs both run every case. Each site case = base + patch (unset removes keys); others are base + patch, checked first.",
+ "base": {
+  "id": "main",
+  "enabled": true,
+  "domains": [
+   "app.example.com"
+  ],
+  "upstream": "app:3000",
+  "profile": "nextjs",
+  "waf": "on",
+  "maxBodyMB": 25,
+  "cert": "shared",
+  "authPaths": [
+   "/login",
+   "/api/auth"
+  ],
+  "hiddenPaths": [
+   "/api/health"
+  ],
+  "special": [],
+  "ingest": null
+ },
+ "baseIngest": {
+  "enabled": true,
+  "hostname": "ingest.example.com",
+  "paths": [
+   "/api/ingest/v1/batches",
+   "/api/ingest/v1/heartbeat"
+  ],
+  "bodyMB": 4,
+  "rate": 5,
+  "allow": [
+   "203.0.113.10"
+  ],
+  "tokenSet": false
+ },
+ "sites": [
+  {
+   "name": "base site",
+   "patch": {},
+   "ok": true,
+   "expect": {
+    "domains": [
+     "app.example.com"
+    ],
+    "upstream": "app:3000"
+   }
+  },
+  {
+   "name": "uppercase domain is lowercased",
+   "patch": {
+    "domains": [
+     "App.Example.COM",
+     "www.example.com"
+    ]
+   },
+   "ok": true,
+   "expect": {
+    "domains": [
+     "app.example.com",
+     "www.example.com"
+    ]
+   }
+  },
+  {
+   "name": "uppercase upstream host is lowercased",
+   "patch": {
+    "upstream": "App.internal:8080"
+   },
+   "ok": true,
+   "expect": {
+    "upstream": "app.internal:8080"
+   }
+  },
+  {
+   "name": "IPv4 upstream",
+   "patch": {
+    "upstream": "192.0.2.10:8080"
+   },
+   "ok": true
+  },
+  {
+   "name": "profile generic, waf detect, own cert",
+   "patch": {
+    "profile": "generic",
+    "waf": "detect",
+    "cert": "own"
+   },
+   "ok": true
+  },
+  {
+   "name": "waf off",
+   "patch": {
+    "waf": "off"
+   },
+   "ok": true
+  },
+  {
+   "name": "missing optional lists default to empty",
+   "patch": {},
+   "ok": true,
+   "unset": [
+    "authPaths",
+    "hiddenPaths",
+    "special",
+    "ingest"
+   ],
+   "expect": {
+    "authPaths": [],
+    "hiddenPaths": [],
+    "special": [],
+    "ingest": null
+   }
+  },
+  {
+   "name": "unknown keys are dropped",
+   "patch": {
+    "extra": "x",
+    "__x": 1
+   },
+   "ok": true,
+   "expectKeys": [
+    "authFail",
+    "authPaths",
+    "botCheck",
+    "cert",
+    "domains",
+    "enabled",
+    "headers",
+    "healthPath",
+    "hiddenPaths",
+    "id",
+    "ingest",
+    "lanOnly",
+    "maxBodyMB",
+    "profile",
+    "special",
+    "uaRules",
+    "updated",
+    "updatedBy",
+    "upstream",
+    "waf",
+    "wafExceptions",
+    "wafRawBodyPaths",
+    "wafSets",
+    "wafTextArgs"
+   ]
+  },
+  {
+   "name": "upload and download specials",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/c/*/imports",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/api/c/*/export.zip",
+      "kind": "download",
+      "timeoutS": 3600
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "ingest with defaults",
+   "patch": {
+    "ingest": {
+     "enabled": false,
+     "hostname": "Ingest.Example.com",
+     "paths": [
+      "/api/ingest/v1/batches"
+     ],
+     "allow": [
+      "203.0.113.10",
+      "2001:DB8::/48",
+      "198.51.100.7/24"
+     ]
+    }
+   },
+   "ok": true,
+   "expect": {
+    "ingest": {
+     "enabled": false,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10",
+      "2001:db8::/48",
+      "198.51.100.0/24"
+     ],
+     "tokenSet": false
+    }
+   }
+  },
+  {
+   "name": "updated and updatedBy",
+   "patch": {
+    "updated": "2026-10-27T12:00:00.000Z",
+    "updatedBy": "admin@example.com"
+   },
+   "ok": true
+  },
+  {
+   "name": "max lengths: id 31, 10 domains, 63-char label",
+   "patch": {
+    "id": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "domains": [
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example.com",
+     "d0.example.com",
+     "d1.example.com",
+     "d2.example.com",
+     "d3.example.com",
+     "d4.example.com",
+     "d5.example.com",
+     "d6.example.com",
+     "d7.example.com",
+     "d8.example.com"
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "single-label upstream",
+   "patch": {
+    "upstream": "app:1"
+   },
+   "ok": true
+  },
+  {
+   "name": "label with digits and letters",
+   "patch": {
+    "upstream": "app2.0x1z.internal:80"
+   },
+   "ok": true
+  },
+  {
+   "name": "hex-like label inside a name",
+   "patch": {
+    "upstream": "0x1.example.com:80"
+   },
+   "ok": true
+  },
+  {
+   "name": "upstream is the site's own domain",
+   "patch": {
+    "upstream": "app.example.com:443"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream is the site's own domain (case)",
+   "patch": {
+    "upstream": "APP.example.com:443"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream equals edge IP",
+   "patch": {
+    "upstream": "192.0.2.11:443"
+   },
+   "ok": false,
+   "field": "upstream",
+   "ctx": {
+    "edgeIp": "192.0.2.11"
+   }
+  },
+  {
+   "name": "port 65535",
+   "patch": {
+    "upstream": "app:65535"
+   },
+   "ok": true
+  },
+  {
+   "name": "path with allowed characters",
+   "patch": {
+    "hiddenPaths": [
+     "/a.b/c_d/e~f/g-h"
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "wildcard in auth path",
+   "patch": {
+    "authPaths": [
+     "/c/*/login"
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "200-char path",
+   "patch": {
+    "hiddenPaths": [
+     "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "domain of another site differs",
+   "patch": {},
+   "ok": true,
+   "others": [
+    {
+     "id": "two",
+     "domains": [
+      "other.example.com"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "id 'Main'",
+   "patch": {
+    "id": "Main"
+   },
+   "ok": false,
+   "field": "id"
+  },
+  {
+   "name": "id '1main'",
+   "patch": {
+    "id": "1main"
+   },
+   "ok": false,
+   "field": "id"
+  },
+  {
+   "name": "id 'main_x'",
+   "patch": {
+    "id": "main_x"
+   },
+   "ok": false,
+   "field": "id"
+  },
+  {
+   "name": "id 'main x'",
+   "patch": {
+    "id": "main x"
+   },
+   "ok": false,
+   "field": "id"
+  },
+  {
+   "name": "id 'main;'",
+   "patch": {
+    "id": "main;"
+   },
+   "ok": false,
+   "field": "id"
+  },
+  {
+   "name": "id 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'",
+   "patch": {
+    "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "ok": false,
+   "field": "id"
+  },
+  {
+   "name": "id ''",
+   "patch": {
+    "id": ""
+   },
+   "ok": false,
+   "field": "id"
+  },
+  {
+   "name": "id 'main\\n'",
+   "patch": {
+    "id": "main\n"
+   },
+   "ok": false,
+   "field": "id"
+  },
+  {
+   "name": "id 'mаin'",
+   "patch": {
+    "id": "mаin"
+   },
+   "ok": false,
+   "field": "id"
+  },
+  {
+   "name": "id not a string",
+   "patch": {
+    "id": 5
+   },
+   "ok": false,
+   "field": "id"
+  },
+  {
+   "name": "duplicate id",
+   "patch": {},
+   "ok": false,
+   "field": "id",
+   "others": [
+    {
+     "id": "main",
+     "domains": [
+      "other.example.com"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "enabled not boolean",
+   "patch": {
+    "enabled": "yes"
+   },
+   "ok": false,
+   "field": "enabled"
+  },
+  {
+   "name": "no domains",
+   "patch": {
+    "domains": []
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domains not a list",
+   "patch": {
+    "domains": "app.example.com"
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "11 domains",
+   "patch": {
+    "domains": [
+     "d0.example.com",
+     "d1.example.com",
+     "d2.example.com",
+     "d3.example.com",
+     "d4.example.com",
+     "d5.example.com",
+     "d6.example.com",
+     "d7.example.com",
+     "d8.example.com",
+     "d9.example.com",
+     "d10.example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'app.example.com;'",
+   "patch": {
+    "domains": [
+     "app.example.com;"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'app.example.com\\nserver_name evil'",
+   "patch": {
+    "domains": [
+     "app.example.com\nserver_name evil"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'app example.com'",
+   "patch": {
+    "domains": [
+     "app example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain '*.example.com'",
+   "patch": {
+    "domains": [
+     "*.example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'app.example.com.'",
+   "patch": {
+    "domains": [
+     "app.example.com."
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain '.example.com'",
+   "patch": {
+    "domains": [
+     ".example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'app..example.com'",
+   "patch": {
+    "domains": [
+     "app..example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain '-app.example.com'",
+   "patch": {
+    "domains": [
+     "-app.example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'app-.example.com'",
+   "patch": {
+    "domains": [
+     "app-.example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'app'",
+   "patch": {
+    "domains": [
+     "app"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain '192.0.2.1'",
+   "patch": {
+    "domains": [
+     "192.0.2.1"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain '1.2.3.4.5'",
+   "patch": {
+    "domains": [
+     "1.2.3.4.5"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'example.123'",
+   "patch": {
+    "domains": [
+     "example.123"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'app.exam_ple.com'",
+   "patch": {
+    "domains": [
+     "app.exam_ple.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'app.example.com{'",
+   "patch": {
+    "domains": [
+     "app.example.com{"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'app.example.com}'",
+   "patch": {
+    "domains": [
+     "app.example.com}"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'app\"x.example.com'",
+   "patch": {
+    "domains": [
+     "app\"x.example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain \"app'.example.com\"",
+   "patch": {
+    "domains": [
+     "app'.example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain '$host.example.com'",
+   "patch": {
+    "domains": [
+     "$host.example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'app\\\\.example.com'",
+   "patch": {
+    "domains": [
+     "app\\.example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'app#.example.com'",
+   "patch": {
+    "domains": [
+     "app#.example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'аpp.example.com'",
+   "patch": {
+    "domains": [
+     "аpp.example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'app.example.com\\u200b'",
+   "patch": {
+    "domains": [
+     "app.example.com​"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'Key.example.com'",
+   "patch": {
+    "domains": [
+     "Key.example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example.com'",
+   "patch": {
+    "domains": [
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com'",
+   "patch": {
+    "domains": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'app.example.com:443'",
+   "patch": {
+    "domains": [
+     "app.example.com:443"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'https://app.example.com'",
+   "patch": {
+    "domains": [
+     "https://app.example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain 'app/x.example.com'",
+   "patch": {
+    "domains": [
+     "app/x.example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain ' app.example.com'",
+   "patch": {
+    "domains": [
+     " app.example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain not a string",
+   "patch": {
+    "domains": [
+     5
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "duplicate domain in a site (after lowercasing)",
+   "patch": {
+    "domains": [
+     "app.example.com",
+     "APP.example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "domain used by another site",
+   "patch": {},
+   "ok": false,
+   "field": "domains",
+   "others": [
+    {
+     "id": "two",
+     "domains": [
+      "app.example.com"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "domain equals another site's ingest host",
+   "patch": {},
+   "ok": false,
+   "field": "domains",
+   "others": [
+    {
+     "id": "two",
+     "domains": [
+      "other.example.com"
+     ],
+     "ingest": {
+      "enabled": true,
+      "hostname": "app.example.com",
+      "paths": [
+       "/api/ingest/v1/batches",
+       "/api/ingest/v1/heartbeat"
+      ],
+      "bodyMB": 4,
+      "rate": 5,
+      "allow": [
+       "203.0.113.10"
+      ],
+      "tokenSet": false
+     }
+    }
+   ]
+  },
+  {
+   "name": "domain equals the dashboard host",
+   "patch": {},
+   "ok": false,
+   "field": "domains",
+   "ctx": {
+    "monitorHostname": "app.example.com"
+   }
+  },
+  {
+   "name": "domain equals the dashboard host (case)",
+   "patch": {},
+   "ok": false,
+   "field": "domains",
+   "ctx": {
+    "monitorHostname": "APP.example.com"
+   }
+  },
+  {
+   "name": "upstream 'localhost:80'",
+   "patch": {
+    "upstream": "localhost:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'LOCALHOST:80'",
+   "patch": {
+    "upstream": "LOCALHOST:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'monitor:3000' (compose service of the stack)",
+   "patch": {
+    "upstream": "monitor:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'control:9000' (compose service of the stack)",
+   "patch": {
+    "upstream": "control:9000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'nginx:443' (compose service of the stack)",
+   "patch": {
+    "upstream": "nginx:443"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'acme:80' (compose service of the stack)",
+   "patch": {
+    "upstream": "acme:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'fail2ban:80' (compose service of the stack)",
+   "patch": {
+    "upstream": "fail2ban:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'cordon-monitor:3000' (compose service of the stack)",
+   "patch": {
+    "upstream": "cordon-monitor:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '127.0.0.1:80'",
+   "patch": {
+    "upstream": "127.0.0.1:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '127.1.2.3:3000'",
+   "patch": {
+    "upstream": "127.1.2.3:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '0.0.0.0:80'",
+   "patch": {
+    "upstream": "0.0.0.0:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '0.1.2.3:80'",
+   "patch": {
+    "upstream": "0.1.2.3:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'cordon-control:7070'",
+   "patch": {
+    "upstream": "cordon-control:7070"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'Cordon-Control:7070'",
+   "patch": {
+    "upstream": "Cordon-Control:7070"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'cordon-monitor:3000'",
+   "patch": {
+    "upstream": "cordon-monitor:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'cordon-nginx:443'",
+   "patch": {
+    "upstream": "cordon-nginx:443"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '169.254.169.254:80'",
+   "patch": {
+    "upstream": "169.254.169.254:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '224.0.0.1:80'",
+   "patch": {
+    "upstream": "224.0.0.1:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '255.255.255.255:80'",
+   "patch": {
+    "upstream": "255.255.255.255:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '[::1]:80'",
+   "patch": {
+    "upstream": "[::1]:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '::1:80'",
+   "patch": {
+    "upstream": "::1:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream ':::80'",
+   "patch": {
+    "upstream": ":::80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '2001:db8::1:80'",
+   "patch": {
+    "upstream": "2001:db8::1:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '[2001:db8::1]:80'",
+   "patch": {
+    "upstream": "[2001:db8::1]:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'app:0'",
+   "patch": {
+    "upstream": "app:0"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'app:65536'",
+   "patch": {
+    "upstream": "app:65536"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'app:00080'",
+   "patch": {
+    "upstream": "app:00080"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'app:'",
+   "patch": {
+    "upstream": "app:"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'app'",
+   "patch": {
+    "upstream": "app"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream ':3000'",
+   "patch": {
+    "upstream": ":3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'app:3000;'",
+   "patch": {
+    "upstream": "app:3000;"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'app:3000 '",
+   "patch": {
+    "upstream": "app:3000 "
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'app:3000\\nproxy_pass x'",
+   "patch": {
+    "upstream": "app:3000\nproxy_pass x"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'app:3000/x'",
+   "patch": {
+    "upstream": "app:3000/x"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'http://app:3000'",
+   "patch": {
+    "upstream": "http://app:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'app;evil:3000'",
+   "patch": {
+    "upstream": "app;evil:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'app{:3000'",
+   "patch": {
+    "upstream": "app{:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '$host:3000'",
+   "patch": {
+    "upstream": "$host:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'app\\\\x:3000'",
+   "patch": {
+    "upstream": "app\\x:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream \"ap'p:3000\"",
+   "patch": {
+    "upstream": "ap'p:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'ap\"p:3000'",
+   "patch": {
+    "upstream": "ap\"p:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'app#:3000'",
+   "patch": {
+    "upstream": "app#:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'аpp:3000'",
+   "patch": {
+    "upstream": "аpp:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '0x7f000001:80'",
+   "patch": {
+    "upstream": "0x7f000001:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '0X7F000001:80'",
+   "patch": {
+    "upstream": "0X7F000001:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '0x7f.1:80'",
+   "patch": {
+    "upstream": "0x7f.1:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '0177.0.0.1:80'",
+   "patch": {
+    "upstream": "0177.0.0.1:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '2130706433:80'",
+   "patch": {
+    "upstream": "2130706433:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '017700000001:80'",
+   "patch": {
+    "upstream": "017700000001:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '0x:80'",
+   "patch": {
+    "upstream": "0x:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '127.1:80'",
+   "patch": {
+    "upstream": "127.1:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '3000:80'",
+   "patch": {
+    "upstream": "3000:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'app.internal.:80'",
+   "patch": {
+    "upstream": "app.internal.:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:80'",
+   "patch": {
+    "upstream": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream 'app:3000:3000'",
+   "patch": {
+    "upstream": "app:3000:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream '192.0.2.010:80'",
+   "patch": {
+    "upstream": "192.0.2.010:80"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream not a string",
+   "patch": {
+    "upstream": 3000
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream equals dashboard host",
+   "patch": {
+    "upstream": "monitor.example.com:443"
+   },
+   "ok": false,
+   "field": "upstream",
+   "ctx": {
+    "monitorHostname": "monitor.example.com"
+   }
+  },
+  {
+   "name": "upstream equals dashboard IP",
+   "patch": {
+    "upstream": "192.0.2.60:3000"
+   },
+   "ok": false,
+   "field": "upstream",
+   "ctx": {
+    "monitorIp": "192.0.2.60"
+   }
+  },
+  {
+   "name": "profile 'wordpress'",
+   "patch": {
+    "profile": "wordpress"
+   },
+   "ok": false,
+   "field": "profile"
+  },
+  {
+   "name": "profile 'NextJS'",
+   "patch": {
+    "profile": "NextJS"
+   },
+   "ok": false,
+   "field": "profile"
+  },
+  {
+   "name": "waf 'On'",
+   "patch": {
+    "waf": "On"
+   },
+   "ok": false,
+   "field": "waf"
+  },
+  {
+   "name": "waf 'detection'",
+   "patch": {
+    "waf": "detection"
+   },
+   "ok": false,
+   "field": "waf"
+  },
+  {
+   "name": "waf True",
+   "patch": {
+    "waf": true
+   },
+   "ok": false,
+   "field": "waf"
+  },
+  {
+   "name": "cert 'letsencrypt'",
+   "patch": {
+    "cert": "letsencrypt"
+   },
+   "ok": false,
+   "field": "cert"
+  },
+  {
+   "name": "cert None",
+   "patch": {
+    "cert": null
+   },
+   "ok": false,
+   "field": "cert"
+  },
+  {
+   "name": "maxBodyMB 0",
+   "patch": {
+    "maxBodyMB": 0
+   },
+   "ok": false,
+   "field": "maxBodyMB"
+  },
+  {
+   "name": "maxBodyMB 1025",
+   "patch": {
+    "maxBodyMB": 1025
+   },
+   "ok": false,
+   "field": "maxBodyMB"
+  },
+  {
+   "name": "maxBodyMB 25.5",
+   "patch": {
+    "maxBodyMB": 25.5
+   },
+   "ok": false,
+   "field": "maxBodyMB"
+  },
+  {
+   "name": "maxBodyMB '25'",
+   "patch": {
+    "maxBodyMB": "25"
+   },
+   "ok": false,
+   "field": "maxBodyMB"
+  },
+  {
+   "name": "maxBodyMB -1",
+   "patch": {
+    "maxBodyMB": -1
+   },
+   "ok": false,
+   "field": "maxBodyMB"
+  },
+  {
+   "name": "maxBodyMB None",
+   "patch": {
+    "maxBodyMB": null
+   },
+   "ok": false,
+   "field": "maxBodyMB"
+  },
+  {
+   "name": "authPath ''",
+   "patch": {
+    "authPaths": [
+     ""
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath ''",
+   "patch": {
+    "hiddenPaths": [
+     ""
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path ''",
+   "patch": {
+    "special": [
+     {
+      "path": "",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/'",
+   "patch": {
+    "authPaths": [
+     "/"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/'",
+   "patch": {
+    "hiddenPaths": [
+     "/"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/'",
+   "patch": {
+    "special": [
+     {
+      "path": "/",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath 'api'",
+   "patch": {
+    "authPaths": [
+     "api"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath 'api'",
+   "patch": {
+    "hiddenPaths": [
+     "api"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path 'api'",
+   "patch": {
+    "special": [
+     {
+      "path": "api",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/api/'",
+   "patch": {
+    "authPaths": [
+     "/api/"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/api/'",
+   "patch": {
+    "hiddenPaths": [
+     "/api/"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/api/'",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '//api'",
+   "patch": {
+    "authPaths": [
+     "//api"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '//api'",
+   "patch": {
+    "hiddenPaths": [
+     "//api"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '//api'",
+   "patch": {
+    "special": [
+     {
+      "path": "//api",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/api//x'",
+   "patch": {
+    "authPaths": [
+     "/api//x"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/api//x'",
+   "patch": {
+    "hiddenPaths": [
+     "/api//x"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/api//x'",
+   "patch": {
+    "special": [
+     {
+      "path": "/api//x",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/./x'",
+   "patch": {
+    "authPaths": [
+     "/./x"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/./x'",
+   "patch": {
+    "hiddenPaths": [
+     "/./x"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/./x'",
+   "patch": {
+    "special": [
+     {
+      "path": "/./x",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/x/..'",
+   "patch": {
+    "authPaths": [
+     "/x/.."
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/x/..'",
+   "patch": {
+    "hiddenPaths": [
+     "/x/.."
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/x/..'",
+   "patch": {
+    "special": [
+     {
+      "path": "/x/..",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/x/../y'",
+   "patch": {
+    "authPaths": [
+     "/x/../y"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/x/../y'",
+   "patch": {
+    "hiddenPaths": [
+     "/x/../y"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/x/../y'",
+   "patch": {
+    "special": [
+     {
+      "path": "/x/../y",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/x/.'",
+   "patch": {
+    "authPaths": [
+     "/x/."
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/x/.'",
+   "patch": {
+    "hiddenPaths": [
+     "/x/."
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/x/.'",
+   "patch": {
+    "special": [
+     {
+      "path": "/x/.",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a b'",
+   "patch": {
+    "authPaths": [
+     "/a b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a b'",
+   "patch": {
+    "hiddenPaths": [
+     "/a b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a b'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a;b'",
+   "patch": {
+    "authPaths": [
+     "/a;b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a;b'",
+   "patch": {
+    "hiddenPaths": [
+     "/a;b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a;b'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a;b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a{b'",
+   "patch": {
+    "authPaths": [
+     "/a{b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a{b'",
+   "patch": {
+    "hiddenPaths": [
+     "/a{b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a{b'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a{b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a}b'",
+   "patch": {
+    "authPaths": [
+     "/a}b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a}b'",
+   "patch": {
+    "hiddenPaths": [
+     "/a}b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a}b'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a}b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a\"b'",
+   "patch": {
+    "authPaths": [
+     "/a\"b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a\"b'",
+   "patch": {
+    "hiddenPaths": [
+     "/a\"b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a\"b'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a\"b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath \"/a'b\"",
+   "patch": {
+    "authPaths": [
+     "/a'b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath \"/a'b\"",
+   "patch": {
+    "hiddenPaths": [
+     "/a'b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path \"/a'b\"",
+   "patch": {
+    "special": [
+     {
+      "path": "/a'b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a$b'",
+   "patch": {
+    "authPaths": [
+     "/a$b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a$b'",
+   "patch": {
+    "hiddenPaths": [
+     "/a$b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a$b'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a$b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a\\\\b'",
+   "patch": {
+    "authPaths": [
+     "/a\\b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a\\\\b'",
+   "patch": {
+    "hiddenPaths": [
+     "/a\\b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a\\\\b'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a\\b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a#b'",
+   "patch": {
+    "authPaths": [
+     "/a#b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a#b'",
+   "patch": {
+    "hiddenPaths": [
+     "/a#b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a#b'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a#b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a?b'",
+   "patch": {
+    "authPaths": [
+     "/a?b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a?b'",
+   "patch": {
+    "hiddenPaths": [
+     "/a?b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a?b'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a?b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a%2e'",
+   "patch": {
+    "authPaths": [
+     "/a%2e"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a%2e'",
+   "patch": {
+    "hiddenPaths": [
+     "/a%2e"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a%2e'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a%2e",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a\\nb'",
+   "patch": {
+    "authPaths": [
+     "/a\nb"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a\\nb'",
+   "patch": {
+    "hiddenPaths": [
+     "/a\nb"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a\\nb'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a\nb",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/аpi'",
+   "patch": {
+    "authPaths": [
+     "/аpi"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/аpi'",
+   "patch": {
+    "hiddenPaths": [
+     "/аpi"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/аpi'",
+   "patch": {
+    "special": [
+     {
+      "path": "/аpi",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a\\u200bb'",
+   "patch": {
+    "authPaths": [
+     "/a​b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a\\u200bb'",
+   "patch": {
+    "hiddenPaths": [
+     "/a​b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a\\u200bb'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a​b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'",
+   "patch": {
+    "authPaths": [
+     "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'",
+   "patch": {
+    "hiddenPaths": [
+     "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'",
+   "patch": {
+    "special": [
+     {
+      "path": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a*'",
+   "patch": {
+    "authPaths": [
+     "/a*"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a*'",
+   "patch": {
+    "hiddenPaths": [
+     "/a*"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a*'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a*",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/*a'",
+   "patch": {
+    "authPaths": [
+     "/*a"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/*a'",
+   "patch": {
+    "hiddenPaths": [
+     "/*a"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/*a'",
+   "patch": {
+    "special": [
+     {
+      "path": "/*a",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a/**'",
+   "patch": {
+    "authPaths": [
+     "/a/**"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a/**'",
+   "patch": {
+    "hiddenPaths": [
+     "/a/**"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a/**'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a/**",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a(b)'",
+   "patch": {
+    "authPaths": [
+     "/a(b)"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a(b)'",
+   "patch": {
+    "hiddenPaths": [
+     "/a(b)"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a(b)'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a(b)",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a|b'",
+   "patch": {
+    "authPaths": [
+     "/a|b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a|b'",
+   "patch": {
+    "hiddenPaths": [
+     "/a|b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a|b'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a|b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a^b'",
+   "patch": {
+    "authPaths": [
+     "/a^b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a^b'",
+   "patch": {
+    "hiddenPaths": [
+     "/a^b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a^b'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a^b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a+b'",
+   "patch": {
+    "authPaths": [
+     "/a+b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a+b'",
+   "patch": {
+    "hiddenPaths": [
+     "/a+b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a+b'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a+b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a[b]'",
+   "patch": {
+    "authPaths": [
+     "/a[b]"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a[b]'",
+   "patch": {
+    "hiddenPaths": [
+     "/a[b]"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a[b]'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a[b]",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a=b'",
+   "patch": {
+    "authPaths": [
+     "/a=b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a=b'",
+   "patch": {
+    "hiddenPaths": [
+     "/a=b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a=b'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a=b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a,b'",
+   "patch": {
+    "authPaths": [
+     "/a,b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a,b'",
+   "patch": {
+    "hiddenPaths": [
+     "/a,b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a,b'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a,b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a:b'",
+   "patch": {
+    "authPaths": [
+     "/a:b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a:b'",
+   "patch": {
+    "hiddenPaths": [
+     "/a:b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a:b'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a:b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a@b'",
+   "patch": {
+    "authPaths": [
+     "/a@b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a@b'",
+   "patch": {
+    "hiddenPaths": [
+     "/a@b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a@b'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a@b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a&b'",
+   "patch": {
+    "authPaths": [
+     "/a&b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a&b'",
+   "patch": {
+    "hiddenPaths": [
+     "/a&b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a&b'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a&b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPath '/a!b'",
+   "patch": {
+    "authPaths": [
+     "/a!b"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "hiddenPath '/a!b'",
+   "patch": {
+    "hiddenPaths": [
+     "/a!b"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "special path '/a!b'",
+   "patch": {
+    "special": [
+     {
+      "path": "/a!b",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPaths not a list",
+   "patch": {
+    "authPaths": "/login"
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "authPath not a string",
+   "patch": {
+    "authPaths": [
+     5
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "11 auth paths",
+   "patch": {
+    "authPaths": [
+     "/a0",
+     "/a1",
+     "/a2",
+     "/a3",
+     "/a4",
+     "/a5",
+     "/a6",
+     "/a7",
+     "/a8",
+     "/a9",
+     "/a10"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "21 hidden paths",
+   "patch": {
+    "hiddenPaths": [
+     "/h0",
+     "/h1",
+     "/h2",
+     "/h3",
+     "/h4",
+     "/h5",
+     "/h6",
+     "/h7",
+     "/h8",
+     "/h9",
+     "/h10",
+     "/h11",
+     "/h12",
+     "/h13",
+     "/h14",
+     "/h15",
+     "/h16",
+     "/h17",
+     "/h18",
+     "/h19",
+     "/h20"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "duplicate auth path",
+   "patch": {
+    "authPaths": [
+     "/login",
+     "/login"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "duplicate hidden path",
+   "patch": {
+    "hiddenPaths": [
+     "/x",
+     "/x"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "21 specials",
+   "patch": {
+    "special": [
+     {
+      "path": "/u0",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u1",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u2",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u3",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u4",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u5",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u6",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u7",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u8",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u9",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u10",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u11",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u12",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u13",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u14",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u15",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u16",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u17",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u18",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u19",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/u20",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "special not an object",
+   "patch": {
+    "special": [
+     "/x"
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "special duplicate",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/c/*/imports",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/api/c/*/imports",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "special unknown kind",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/c/*/imports",
+      "kind": "stream",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "special timeout 59",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/c/*/imports",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 59
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "special timeout 3601",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/c/*/imports",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 3601
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "special timeout '900'",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/c/*/imports",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": "900"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "special timeout None",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/c/*/imports",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": null
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "special timeout 900.5",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/c/*/imports",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900.5
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "upload size 0",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/c/*/imports",
+      "kind": "upload",
+      "maxBodyMB": 0,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "upload size 16385",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/c/*/imports",
+      "kind": "upload",
+      "maxBodyMB": 16385,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "upload size '650'",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/c/*/imports",
+      "kind": "upload",
+      "maxBodyMB": "650",
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "upload size None",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/c/*/imports",
+      "kind": "upload",
+      "maxBodyMB": null,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "upload size 16384",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/c/*/imports",
+      "kind": "upload",
+      "maxBodyMB": 16384,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "download with size",
+   "patch": {
+    "special": [
+     {
+      "path": "/d",
+      "kind": "download",
+      "timeoutS": 600,
+      "maxBodyMB": 5
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "webhook special",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/hooks/ticketio",
+      "kind": "webhook",
+      "maxBodyMB": 1,
+      "timeoutS": 30
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "webhook with a wildcard",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/hooks/*",
+      "kind": "webhook",
+      "maxBodyMB": 16,
+      "timeoutS": 120
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "webhook timeout 5",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/hooks/ticketio",
+      "kind": "webhook",
+      "maxBodyMB": 1,
+      "timeoutS": 5
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "webhook timeout 4",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/hooks/ticketio",
+      "kind": "webhook",
+      "maxBodyMB": 1,
+      "timeoutS": 4
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "webhook timeout 121",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/hooks/ticketio",
+      "kind": "webhook",
+      "maxBodyMB": 1,
+      "timeoutS": 121
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "webhook size 0",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/hooks/ticketio",
+      "kind": "webhook",
+      "maxBodyMB": 0,
+      "timeoutS": 30
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "webhook size 17",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/hooks/ticketio",
+      "kind": "webhook",
+      "maxBodyMB": 17,
+      "timeoutS": 30
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "webhook size '1'",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/hooks/ticketio",
+      "kind": "webhook",
+      "maxBodyMB": "1",
+      "timeoutS": 30
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "webhook without size",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/hooks/ticketio",
+      "kind": "webhook",
+      "timeoutS": 30
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "upload timeout 30 stays invalid",
+   "patch": {
+    "special": [
+     {
+      "path": "/up",
+      "kind": "upload",
+      "maxBodyMB": 10,
+      "timeoutS": 30
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "special under an auth path",
+   "patch": {
+    "special": [
+     {
+      "path": "/login/upload",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "special under a hidden path",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/health",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "special under a wildcard auth path",
+   "patch": {
+    "authPaths": [
+     "/c/*/login"
+    ],
+    "special": [
+     {
+      "path": "/c/x/login/file",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "wildcard special under an auth path",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/*/x",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authPaths reserved /robots.txt",
+   "patch": {
+    "authPaths": [
+     "/robots.txt"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "authPaths reserved /robots.txt/x",
+   "patch": {
+    "authPaths": [
+     "/robots.txt/x"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "authPaths reserved /nginx-health",
+   "patch": {
+    "authPaths": [
+     "/nginx-health"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "authPaths reserved /nginx-health/a",
+   "patch": {
+    "authPaths": [
+     "/nginx-health/a"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "authPaths reserved /_next/static",
+   "patch": {
+    "authPaths": [
+     "/_next/static"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "authPaths reserved /_next/static/x",
+   "patch": {
+    "authPaths": [
+     "/_next/static/x"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "authPaths reserved /_next/*/x",
+   "patch": {
+    "authPaths": [
+     "/_next/*/x"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "authPaths reserved /__maintenance.html",
+   "patch": {
+    "authPaths": [
+     "/__maintenance.html"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "authPaths reserved /__error-403.html",
+   "patch": {
+    "authPaths": [
+     "/__error-403.html"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "authPaths reserved /__x/y",
+   "patch": {
+    "authPaths": [
+     "/__x/y"
+    ]
+   },
+   "ok": false,
+   "field": "authPaths"
+  },
+  {
+   "name": "authPaths /_next/static allowed for generic",
+   "patch": {
+    "authPaths": [
+     "/_next/static/x"
+    ],
+    "profile": "generic"
+   },
+   "ok": true
+  },
+  {
+   "name": "authPaths /robots.txtx allowed",
+   "patch": {
+    "authPaths": [
+     "/robots.txtx"
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "authPaths /_next/data allowed",
+   "patch": {
+    "authPaths": [
+     "/_next/data"
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "hiddenPaths reserved /robots.txt",
+   "patch": {
+    "hiddenPaths": [
+     "/robots.txt"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "hiddenPaths reserved /robots.txt/x",
+   "patch": {
+    "hiddenPaths": [
+     "/robots.txt/x"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "hiddenPaths reserved /nginx-health",
+   "patch": {
+    "hiddenPaths": [
+     "/nginx-health"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "hiddenPaths reserved /nginx-health/a",
+   "patch": {
+    "hiddenPaths": [
+     "/nginx-health/a"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "hiddenPaths reserved /_next/static",
+   "patch": {
+    "hiddenPaths": [
+     "/_next/static"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "hiddenPaths reserved /_next/static/x",
+   "patch": {
+    "hiddenPaths": [
+     "/_next/static/x"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "hiddenPaths reserved /_next/*/x",
+   "patch": {
+    "hiddenPaths": [
+     "/_next/*/x"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "hiddenPaths reserved /__maintenance.html",
+   "patch": {
+    "hiddenPaths": [
+     "/__maintenance.html"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "hiddenPaths reserved /__error-403.html",
+   "patch": {
+    "hiddenPaths": [
+     "/__error-403.html"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "hiddenPaths reserved /__x/y",
+   "patch": {
+    "hiddenPaths": [
+     "/__x/y"
+    ]
+   },
+   "ok": false,
+   "field": "hiddenPaths"
+  },
+  {
+   "name": "hiddenPaths /_next/static allowed for generic",
+   "patch": {
+    "hiddenPaths": [
+     "/_next/static/x"
+    ],
+    "profile": "generic"
+   },
+   "ok": true
+  },
+  {
+   "name": "hiddenPaths /robots.txtx allowed",
+   "patch": {
+    "hiddenPaths": [
+     "/robots.txtx"
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "hiddenPaths /_next/data allowed",
+   "patch": {
+    "hiddenPaths": [
+     "/_next/data"
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "special reserved /robots.txt",
+   "patch": {
+    "special": [
+     {
+      "path": "/robots.txt",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "special reserved /nginx-health",
+   "patch": {
+    "special": [
+     {
+      "path": "/nginx-health",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "special reserved /_next/static/a.js",
+   "patch": {
+    "special": [
+     {
+      "path": "/_next/static/a.js",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "special reserved /__x",
+   "patch": {
+    "special": [
+     {
+      "path": "/__x",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "two specials for the same path (wildcard)",
+   "patch": {
+    "special": [
+     {
+      "path": "/a/*/x",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/a/b/x",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "two specials for the same path (wildcard second)",
+   "patch": {
+    "special": [
+     {
+      "path": "/a/b/x",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/a/*/x",
+      "kind": "download",
+      "timeoutS": 600
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "two specials both wildcards",
+   "patch": {
+    "special": [
+     {
+      "path": "/a/*/x",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/*/b/x",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "two specials of different length",
+   "patch": {
+    "special": [
+     {
+      "path": "/a/*/x",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/a/b/x/y",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "two specials differing in a literal",
+   "patch": {
+    "special": [
+     {
+      "path": "/a/*/x",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     },
+     {
+      "path": "/a/*/y",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "special beside an auth path",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/authx",
+      "kind": "upload",
+      "maxBodyMB": 650,
+      "timeoutS": 900
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "full ingest",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": true
+  },
+  {
+   "name": "ingest not an object",
+   "patch": {
+    "ingest": "yes"
+   },
+   "ok": false,
+   "field": "ingest"
+  },
+  {
+   "name": "ingest enabled missing",
+   "patch": {
+    "ingest": {
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.enabled"
+  },
+  {
+   "name": "ingest host 'ingest'",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.hostname"
+  },
+  {
+   "name": "ingest host 'ingest.example.com;'",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com;",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.hostname"
+  },
+  {
+   "name": "ingest host '*.example.com'",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "*.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.hostname"
+  },
+  {
+   "name": "ingest host '192.0.2.1'",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "192.0.2.1",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.hostname"
+  },
+  {
+   "name": "ingest host 'ingest.example.com\\n'",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com\n",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.hostname"
+  },
+  {
+   "name": "ingest host None",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": null,
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.hostname"
+  },
+  {
+   "name": "ingest host 'іngest.example.com'",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "іngest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.hostname"
+  },
+  {
+   "name": "ingest host equals own domain",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "app.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.hostname"
+  },
+  {
+   "name": "ingest host equals other site's domain",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "other.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.hostname",
+   "others": [
+    {
+     "id": "two",
+     "domains": [
+      "other.example.com"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "ingest host equals other site's ingest host",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.hostname",
+   "others": [
+    {
+     "id": "two",
+     "domains": [
+      "other.example.com"
+     ],
+     "ingest": {
+      "enabled": true,
+      "hostname": "ingest.example.com",
+      "paths": [
+       "/api/ingest/v1/batches",
+       "/api/ingest/v1/heartbeat"
+      ],
+      "bodyMB": 4,
+      "rate": 5,
+      "allow": [
+       "203.0.113.10"
+      ],
+      "tokenSet": false
+     }
+    }
+   ]
+  },
+  {
+   "name": "ingest host equals dashboard host",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "monitor.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.hostname",
+   "ctx": {
+    "monitorHostname": "monitor.example.com"
+   }
+  },
+  {
+   "name": "no ingest paths",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.paths"
+  },
+  {
+   "name": "ingest wildcard path",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/*/batches"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.paths"
+  },
+  {
+   "name": "11 ingest paths",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/i0",
+      "/i1",
+      "/i2",
+      "/i3",
+      "/i4",
+      "/i5",
+      "/i6",
+      "/i7",
+      "/i8",
+      "/i9",
+      "/i10"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.paths"
+  },
+  {
+   "name": "ingest path injection",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest\"; proxy_pass x;"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.paths"
+  },
+  {
+   "name": "ingest duplicate path",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/a",
+      "/a"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.paths"
+  },
+  {
+   "name": "ingest body 0",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 0,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.bodyMB"
+  },
+  {
+   "name": "ingest body 65",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 65,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.bodyMB"
+  },
+  {
+   "name": "ingest body '4'",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": "4",
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.bodyMB"
+  },
+  {
+   "name": "ingest body 1.5",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 1.5,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.bodyMB"
+  },
+  {
+   "name": "ingest rate 0",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 0,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.rate"
+  },
+  {
+   "name": "ingest rate 101",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 101,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.rate"
+  },
+  {
+   "name": "ingest rate '5'",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": "5",
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.rate"
+  },
+  {
+   "name": "ingest limits 64 MB / 100 r/s",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 64,
+     "rate": 100,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": true
+  },
+  {
+   "name": "ingest allow []",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.allow"
+  },
+  {
+   "name": "ingest allow ['192.0.0.0/7']",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "192.0.0.0/7"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.allow"
+  },
+  {
+   "name": "ingest allow ['0.0.0.0/0']",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "0.0.0.0/0"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.allow"
+  },
+  {
+   "name": "ingest allow ['::/0']",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "::/0"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.allow"
+  },
+  {
+   "name": "ingest allow ['2001:db8::/15']",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "2001:db8::/15"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.allow"
+  },
+  {
+   "name": "ingest allow ['fe80::1%eth0']",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "fe80::1%eth0"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.allow"
+  },
+  {
+   "name": "ingest allow ['::ffff:1.2.3.4']",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "::ffff:1.2.3.4"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.allow"
+  },
+  {
+   "name": "ingest allow ['203.0.113.10/33']",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10/33"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.allow"
+  },
+  {
+   "name": "ingest allow ['203.0.113.10 1;']",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10 1;"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.allow"
+  },
+  {
+   "name": "ingest allow ['203.0.113.010']",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.010"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.allow"
+  },
+  {
+   "name": "ingest allow ['203.0.113.10/024']",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10/024"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.allow"
+  },
+  {
+   "name": "ingest allow ['x']",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "x"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.allow"
+  },
+  {
+   "name": "ingest allow ['203.0.113.10\\n']",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10\n"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.allow"
+  },
+  {
+   "name": "ingest allow [5]",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      5
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.allow"
+  },
+  {
+   "name": "ingest allow ['203.0.113.10', '203.0.113.10/32']",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10",
+      "203.0.113.10/32"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.allow"
+  },
+  {
+   "name": "ingest allow ['203.0.113.10/1/2']",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10/1/2"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.allow"
+  },
+  {
+   "name": "101 ingest allow entries",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "198.51.100.0",
+      "198.51.100.1",
+      "198.51.100.2",
+      "198.51.100.3",
+      "198.51.100.4",
+      "198.51.100.5",
+      "198.51.100.6",
+      "198.51.100.7",
+      "198.51.100.8",
+      "198.51.100.9",
+      "198.51.100.10",
+      "198.51.100.11",
+      "198.51.100.12",
+      "198.51.100.13",
+      "198.51.100.14",
+      "198.51.100.15",
+      "198.51.100.16",
+      "198.51.100.17",
+      "198.51.100.18",
+      "198.51.100.19",
+      "198.51.100.20",
+      "198.51.100.21",
+      "198.51.100.22",
+      "198.51.100.23",
+      "198.51.100.24",
+      "198.51.100.25",
+      "198.51.100.26",
+      "198.51.100.27",
+      "198.51.100.28",
+      "198.51.100.29",
+      "198.51.100.30",
+      "198.51.100.31",
+      "198.51.100.32",
+      "198.51.100.33",
+      "198.51.100.34",
+      "198.51.100.35",
+      "198.51.100.36",
+      "198.51.100.37",
+      "198.51.100.38",
+      "198.51.100.39",
+      "198.51.100.40",
+      "198.51.100.41",
+      "198.51.100.42",
+      "198.51.100.43",
+      "198.51.100.44",
+      "198.51.100.45",
+      "198.51.100.46",
+      "198.51.100.47",
+      "198.51.100.48",
+      "198.51.100.49",
+      "198.51.100.50",
+      "198.51.100.51",
+      "198.51.100.52",
+      "198.51.100.53",
+      "198.51.100.54",
+      "198.51.100.55",
+      "198.51.100.56",
+      "198.51.100.57",
+      "198.51.100.58",
+      "198.51.100.59",
+      "198.51.100.60",
+      "198.51.100.61",
+      "198.51.100.62",
+      "198.51.100.63",
+      "198.51.100.64",
+      "198.51.100.65",
+      "198.51.100.66",
+      "198.51.100.67",
+      "198.51.100.68",
+      "198.51.100.69",
+      "198.51.100.70",
+      "198.51.100.71",
+      "198.51.100.72",
+      "198.51.100.73",
+      "198.51.100.74",
+      "198.51.100.75",
+      "198.51.100.76",
+      "198.51.100.77",
+      "198.51.100.78",
+      "198.51.100.79",
+      "198.51.100.80",
+      "198.51.100.81",
+      "198.51.100.82",
+      "198.51.100.83",
+      "198.51.100.84",
+      "198.51.100.85",
+      "198.51.100.86",
+      "198.51.100.87",
+      "198.51.100.88",
+      "198.51.100.89",
+      "198.51.100.90",
+      "198.51.100.91",
+      "198.51.100.92",
+      "198.51.100.93",
+      "198.51.100.94",
+      "198.51.100.95",
+      "198.51.100.96",
+      "198.51.100.97",
+      "198.51.100.98",
+      "198.51.100.99",
+      "198.51.100.100"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.allow"
+  },
+  {
+   "name": "ingest allow /8 and /16",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "192.0.0.0/8",
+      "2001:db8::/16"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": true
+  },
+  {
+   "name": "ingest tokenSet not boolean",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "ingest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": "yes"
+    }
+   },
+   "ok": false,
+   "field": "ingest.tokenSet"
+  },
+  {
+   "name": "updated not ISO",
+   "patch": {
+    "updated": "yesterday"
+   },
+   "ok": false,
+   "field": "updated"
+  },
+  {
+   "name": "updatedBy with newline",
+   "patch": {
+    "updatedBy": "a@example.com\nx"
+   },
+   "ok": false,
+   "field": "updatedBy"
+  },
+  {
+   "name": "updatedBy empty",
+   "patch": {
+    "updatedBy": ""
+   },
+   "ok": false,
+   "field": "updatedBy"
+  },
+  {
+   "name": "site not an object",
+   "patch": {},
+   "ok": false,
+   "field": "site",
+   "whole": []
+  },
+  {
+   "name": "upstream Docker name with underscore",
+   "patch": {
+    "upstream": "my_app:3000"
+   },
+   "ok": true,
+   "expect": {
+    "upstream": "my_app:3000"
+   }
+  },
+  {
+   "name": "upstream underscore, upper case lowered",
+   "patch": {
+    "upstream": "My_App_1:8080"
+   },
+   "ok": true,
+   "expect": {
+    "upstream": "my_app_1:8080"
+   }
+  },
+  {
+   "name": "upstream underscore in a dotted name",
+   "patch": {
+    "upstream": "web_1.stack_net:80"
+   },
+   "ok": true,
+   "expect": {
+    "upstream": "web_1.stack_net:80"
+   }
+  },
+  {
+   "name": "upstream label starting with underscore",
+   "patch": {
+    "upstream": "_app:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream label ending with underscore",
+   "patch": {
+    "upstream": "app_:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream label of underscores only",
+   "patch": {
+    "upstream": "__:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream underscore label after a dot",
+   "patch": {
+    "upstream": "app._x:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "upstream underscore plus injection",
+   "patch": {
+    "upstream": "my_app:3000;"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "domain with underscore stays invalid",
+   "patch": {
+    "domains": [
+     "my_app.example.com"
+    ]
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "ingest host with underscore stays invalid",
+   "patch": {
+    "ingest": {
+     "enabled": true,
+     "hostname": "in_gest.example.com",
+     "paths": [
+      "/api/ingest/v1/batches",
+      "/api/ingest/v1/heartbeat"
+     ],
+     "bodyMB": 4,
+     "rate": 5,
+     "allow": [
+      "203.0.113.10"
+     ],
+     "tokenSet": false
+    }
+   },
+   "ok": false,
+   "field": "ingest.hostname"
+  },
+  {
+   "name": "special below a hidden path in other case is rejected",
+   "patch": {
+    "hiddenPaths": [
+     "/api/health"
+    ],
+    "special": [
+     {
+      "path": "/API/health/x",
+      "kind": "download",
+      "timeoutS": 60
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "authFail missing: default 401, 403",
+   "patch": {},
+   "ok": true,
+   "expect": {
+    "authFail": [
+     401,
+     403
+    ]
+   }
+  },
+  {
+   "name": "authFail sorted",
+   "patch": {
+    "authFail": [
+     422,
+     400,
+     401
+    ]
+   },
+   "ok": true,
+   "expect": {
+    "authFail": [
+     400,
+     401,
+     422
+    ]
+   }
+  },
+  {
+   "name": "authFail empty (rate limit only)",
+   "patch": {
+    "authFail": []
+   },
+   "ok": true,
+   "expect": {
+    "authFail": []
+   }
+  },
+  {
+   "name": "authFail unknown code",
+   "patch": {
+    "authFail": [
+     401,
+     200
+    ]
+   },
+   "ok": false,
+   "field": "authFail"
+  },
+  {
+   "name": "authFail code as text",
+   "patch": {
+    "authFail": [
+     "401"
+    ]
+   },
+   "ok": false,
+   "field": "authFail"
+  },
+  {
+   "name": "authFail regex text",
+   "patch": {
+    "authFail": [
+     "401|.*"
+    ]
+   },
+   "ok": false,
+   "field": "authFail"
+  },
+  {
+   "name": "authFail duplicate",
+   "patch": {
+    "authFail": [
+     401,
+     401
+    ]
+   },
+   "ok": false,
+   "field": "authFail"
+  },
+  {
+   "name": "authFail not a list",
+   "patch": {
+    "authFail": "401"
+   },
+   "ok": false,
+   "field": "authFail"
+  },
+  {
+   "name": "authFail too many",
+   "patch": {
+    "authFail": [
+     400,
+     401,
+     403,
+     422,
+     401
+    ]
+   },
+   "ok": false,
+   "field": "authFail"
+  },
+  {
+   "name": "waf fields missing, profile nextjs: what was global before",
+   "patch": {},
+   "ok": true,
+   "expect": {
+    "wafSets": [
+     "nextjs",
+     "better-auth"
+    ],
+    "wafTextArgs": [
+     "q",
+     "sel",
+     "vkn"
+    ],
+    "wafRawBodyPaths": [
+     "/api/c/*/imports",
+     "/api/c/*/dsfinvk",
+     "/api/c/*/documents",
+     "/api/c/*/packages",
+     "/api/c/*/exports/inspect",
+     "/api/feedback/*/screens",
+     "/api/admin/company-import"
+    ]
+   }
+  },
+  {
+   "name": "waf fields missing, profile generic: none",
+   "patch": {
+    "profile": "generic"
+   },
+   "ok": true,
+   "expect": {
+    "wafSets": [],
+    "wafTextArgs": [],
+    "wafRawBodyPaths": []
+   }
+  },
+  {
+   "name": "one waf field present: the others are empty, not legacy",
+   "patch": {
+    "wafSets": []
+   },
+   "ok": true,
+   "expect": {
+    "wafSets": [],
+    "wafTextArgs": [],
+    "wafRawBodyPaths": []
+   }
+  },
+  {
+   "name": "waf sets in catalogue order",
+   "patch": {
+    "wafSets": [
+     "better-auth",
+     "nextjs"
+    ],
+    "wafTextArgs": [
+     "term",
+     "user.name",
+     "a_b-c"
+    ],
+    "wafRawBodyPaths": [
+     "/upload/*/raw"
+    ]
+   },
+   "ok": true,
+   "expect": {
+    "wafSets": [
+     "nextjs",
+     "better-auth"
+    ],
+    "wafTextArgs": [
+     "term",
+     "user.name",
+     "a_b-c"
+    ],
+    "wafRawBodyPaths": [
+     "/upload/*/raw"
+    ]
+   }
+  },
+  {
+   "name": "waf set unknown",
+   "patch": {
+    "wafSets": [
+     "django"
+    ]
+   },
+   "ok": false,
+   "field": "wafSets"
+  },
+  {
+   "name": "waf set duplicate",
+   "patch": {
+    "wafSets": [
+     "nextjs",
+     "nextjs"
+    ]
+   },
+   "ok": false,
+   "field": "wafSets"
+  },
+  {
+   "name": "waf sets not a list",
+   "patch": {
+    "wafSets": "nextjs"
+   },
+   "ok": false,
+   "field": "wafSets"
+  },
+  {
+   "name": "waf text arg with quote",
+   "patch": {
+    "wafSets": [],
+    "wafTextArgs": [
+     "q\""
+    ]
+   },
+   "ok": false,
+   "field": "wafTextArgs"
+  },
+  {
+   "name": "waf text arg with comma (would add a ctl action)",
+   "patch": {
+    "wafSets": [],
+    "wafTextArgs": [
+     "q,ctl:ruleEngine=Off"
+    ]
+   },
+   "ok": false,
+   "field": "wafTextArgs"
+  },
+  {
+   "name": "waf text arg with space",
+   "patch": {
+    "wafSets": [],
+    "wafTextArgs": [
+     "a b"
+    ]
+   },
+   "ok": false,
+   "field": "wafTextArgs"
+  },
+  {
+   "name": "waf text arg with semicolon",
+   "patch": {
+    "wafSets": [],
+    "wafTextArgs": [
+     "q;x"
+    ]
+   },
+   "ok": false,
+   "field": "wafTextArgs"
+  },
+  {
+   "name": "waf text arg with single quote",
+   "patch": {
+    "wafSets": [],
+    "wafTextArgs": [
+     "q'"
+    ]
+   },
+   "ok": false,
+   "field": "wafTextArgs"
+  },
+  {
+   "name": "waf text arg with line break",
+   "patch": {
+    "wafSets": [],
+    "wafTextArgs": [
+     "q\nSecRuleEngine Off"
+    ]
+   },
+   "ok": false,
+   "field": "wafTextArgs"
+  },
+  {
+   "name": "waf text arg empty",
+   "patch": {
+    "wafSets": [],
+    "wafTextArgs": [
+     ""
+    ]
+   },
+   "ok": false,
+   "field": "wafTextArgs"
+  },
+  {
+   "name": "waf text arg too long",
+   "patch": {
+    "wafSets": [],
+    "wafTextArgs": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+   },
+   "ok": false,
+   "field": "wafTextArgs"
+  },
+  {
+   "name": "waf text arg duplicate",
+   "patch": {
+    "wafSets": [],
+    "wafTextArgs": [
+     "q",
+     "q"
+    ]
+   },
+   "ok": false,
+   "field": "wafTextArgs"
+  },
+  {
+   "name": "waf text arg not a string",
+   "patch": {
+    "wafSets": [],
+    "wafTextArgs": [
+     1
+    ]
+   },
+   "ok": false,
+   "field": "wafTextArgs"
+  },
+  {
+   "name": "waf text args too many",
+   "patch": {
+    "wafSets": [],
+    "wafTextArgs": [
+     "a0",
+     "a1",
+     "a2",
+     "a3",
+     "a4",
+     "a5",
+     "a6",
+     "a7",
+     "a8",
+     "a9",
+     "a10",
+     "a11",
+     "a12",
+     "a13",
+     "a14",
+     "a15",
+     "a16",
+     "a17",
+     "a18",
+     "a19",
+     "a20"
+    ]
+   },
+   "ok": false,
+   "field": "wafTextArgs"
+  },
+  {
+   "name": "waf raw body path with quote",
+   "patch": {
+    "wafSets": [],
+    "wafRawBodyPaths": [
+     "/a\"b"
+    ]
+   },
+   "ok": false,
+   "field": "wafRawBodyPaths"
+  },
+  {
+   "name": "waf raw body path with regex",
+   "patch": {
+    "wafSets": [],
+    "wafRawBodyPaths": [
+     "/a|.*"
+    ]
+   },
+   "ok": false,
+   "field": "wafRawBodyPaths"
+  },
+  {
+   "name": "waf raw body path without slash",
+   "patch": {
+    "wafSets": [],
+    "wafRawBodyPaths": [
+     "upload"
+    ]
+   },
+   "ok": false,
+   "field": "wafRawBodyPaths"
+  },
+  {
+   "name": "waf raw body paths too many",
+   "patch": {
+    "wafSets": [],
+    "wafRawBodyPaths": [
+     "/p0",
+     "/p1",
+     "/p2",
+     "/p3",
+     "/p4",
+     "/p5",
+     "/p6",
+     "/p7",
+     "/p8",
+     "/p9",
+     "/p10",
+     "/p11",
+     "/p12",
+     "/p13",
+     "/p14",
+     "/p15",
+     "/p16",
+     "/p17",
+     "/p18",
+     "/p19",
+     "/p20"
+    ]
+   },
+   "ok": false,
+   "field": "wafRawBodyPaths"
+  },
+  {
+   "name": "exceptions and headers missing: none, and the headers as before",
+   "patch": {},
+   "ok": true,
+   "expect": {
+    "wafExceptions": [],
+    "headers": {
+     "frame": "app",
+     "noindex": true,
+     "permissions": false
+    }
+   }
+  },
+  {
+   "name": "exception with target, display fields filled in as null",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": true,
+   "expect": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q",
+      "msg": null,
+      "by": null,
+      "at": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "exception for a whole path, with display fields, unknown keys dropped",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "920420",
+      "path": "/",
+      "msg": "Request content type is not allowed by policy",
+      "by": "admin@example.com",
+      "at": "2026-11-11T09:00:00.000Z",
+      "x": 1
+     }
+    ]
+   },
+   "ok": true,
+   "expect": {
+    "wafExceptions": [
+     {
+      "rule": "920420",
+      "path": "/",
+      "target": null,
+      "msg": "Request content type is not allowed by policy",
+      "by": "admin@example.com",
+      "at": "2026-11-11T09:00:00.000Z"
+     }
+    ]
+   }
+  },
+  {
+   "name": "exception targets: argument name, cookie, cookie name, header; response rule",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS_NAMES:json.items.array_0.name"
+     },
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "REQUEST_COOKIES:session-id"
+     },
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "REQUEST_COOKIES_NAMES:a_b"
+     },
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "REQUEST_HEADERS:User-Agent"
+     },
+     {
+      "rule": "953100",
+      "path": "/report"
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "same rule and path with different targets is not a duplicate",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:r"
+     },
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": null
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "exceptions not a list",
+   "patch": {
+    "wafExceptions": {
+     "rule": "942100"
+    }
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception not an object",
+   "patch": {
+    "wafExceptions": [
+     "942100"
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: blocking rule 949110",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "949110",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: outbound blocking rule 959100",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "959100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: reporting rule 980170",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "980170",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: set-up rule 901340",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "901340",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: the edge's own rule 10900",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "10900",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: the site mark 11000",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "11000",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: rule as a number",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": 942100,
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: rule range",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100-942999",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: rule with a second action",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100,ctl:ruleEngine=Off",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: rule with line break",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100\nSecRuleEngine Off",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: rule missing",
+   "patch": {
+    "wafExceptions": [
+     {
+      "path": "/a"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: path missing",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: path without slash",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "api",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: path with regex",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/a|.*",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: path with quote",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/a\"b",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: path with query string",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/a?b=1",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: path with trailing slash",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/a/",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: target without a name",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: whole collection",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: unknown collection",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "REQUEST_BODY:x"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: target with a second action",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q,ctl:ruleEngine=Off"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: target with quote",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q\""
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: target with single quote",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q'"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: target with space",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:a b"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: target with line break",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q\nSecRuleEngine Off"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: target regex form",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:/^q/"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: target name too long",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: target not a string",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": 1
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: duplicate",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: message with line break",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q",
+      "msg": "a\nb"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: message too long",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q",
+      "msg": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: author with control character",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q",
+      "by": "a\u0000b"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exception: date not ISO",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/api/c/*/notes",
+      "target": "ARGS:q",
+      "at": "yesterday"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exceptions too many",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/p0",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p1",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p2",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p3",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p4",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p5",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p6",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p7",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p8",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p9",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p10",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p11",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p12",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p13",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p14",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p15",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p16",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p17",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p18",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p19",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p20",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p21",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p22",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p23",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p24",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p25",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p26",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p27",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p28",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p29",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p30",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "wafExceptions"
+  },
+  {
+   "name": "exceptions: exactly the maximum",
+   "patch": {
+    "wafExceptions": [
+     {
+      "rule": "942100",
+      "path": "/p0",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p1",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p2",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p3",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p4",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p5",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p6",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p7",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p8",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p9",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p10",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p11",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p12",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p13",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p14",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p15",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p16",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p17",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p18",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p19",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p20",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p21",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p22",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p23",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p24",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p25",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p26",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p27",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p28",
+      "target": "ARGS:q"
+     },
+     {
+      "rule": "942100",
+      "path": "/p29",
+      "target": "ARGS:q"
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "headers: every setting",
+   "patch": {
+    "headers": {
+     "frame": "deny",
+     "noindex": false,
+     "permissions": true
+    }
+   },
+   "ok": true,
+   "expect": {
+    "headers": {
+     "frame": "deny",
+     "noindex": false,
+     "permissions": true
+    }
+   }
+  },
+  {
+   "name": "headers: missing parts get the defaults, unknown keys dropped",
+   "patch": {
+    "headers": {
+     "frame": "sameorigin",
+     "x": 1
+    }
+   },
+   "ok": true,
+   "expect": {
+    "headers": {
+     "frame": "sameorigin",
+     "noindex": true,
+     "permissions": false
+    }
+   }
+  },
+  {
+   "name": "headers not an object",
+   "patch": {
+    "headers": "deny"
+   },
+   "ok": false,
+   "field": "headers"
+  },
+  {
+   "name": "headers a list",
+   "patch": {
+    "headers": [
+     "deny"
+    ]
+   },
+   "ok": false,
+   "field": "headers"
+  },
+  {
+   "name": "headers null",
+   "patch": {
+    "headers": null
+   },
+   "ok": false,
+   "field": "headers"
+  },
+  {
+   "name": "headers: unknown frame setting",
+   "patch": {
+    "headers": {
+     "frame": "allow-from https://example.com"
+    }
+   },
+   "ok": false,
+   "field": "headers"
+  },
+  {
+   "name": "headers: frame setting with quote",
+   "patch": {
+    "headers": {
+     "frame": "deny\""
+    }
+   },
+   "ok": false,
+   "field": "headers"
+  },
+  {
+   "name": "headers: frame True",
+   "patch": {
+    "headers": {
+     "frame": true
+    }
+   },
+   "ok": false,
+   "field": "headers"
+  },
+  {
+   "name": "headers: noindex as text",
+   "patch": {
+    "headers": {
+     "noindex": "no"
+    }
+   },
+   "ok": false,
+   "field": "headers"
+  },
+  {
+   "name": "headers: permissions as number",
+   "patch": {
+    "headers": {
+     "permissions": 1
+    }
+   },
+   "ok": false,
+   "field": "headers"
+  },
+  {
+   "name": "healthPath missing defaults to /",
+   "patch": {},
+   "ok": true,
+   "unset": [
+    "healthPath"
+   ],
+   "expect": {
+    "healthPath": "/"
+   }
+  },
+  {
+   "name": "healthPath explicit /",
+   "patch": {
+    "healthPath": "/"
+   },
+   "ok": true,
+   "expect": {
+    "healthPath": "/"
+   }
+  },
+  {
+   "name": "healthPath plain path",
+   "patch": {
+    "healthPath": "/api/health"
+   },
+   "ok": true,
+   "expect": {
+    "healthPath": "/api/health"
+   }
+  },
+  {
+   "name": "healthPath with dots and tilde",
+   "patch": {
+    "healthPath": "/status/v1.2/~ping"
+   },
+   "ok": true,
+   "expect": {
+    "healthPath": "/status/v1.2/~ping"
+   }
+  },
+  {
+   "name": "healthPath of exactly 200 characters",
+   "patch": {
+    "healthPath": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "ok": true
+  },
+  {
+   "name": "healthPath with ..",
+   "patch": {
+    "healthPath": "/api/../health"
+   },
+   "ok": false,
+   "field": "healthPath"
+  },
+  {
+   "name": "healthPath only ..",
+   "patch": {
+    "healthPath": "/.."
+   },
+   "ok": false,
+   "field": "healthPath"
+  },
+  {
+   "name": "healthPath with a query",
+   "patch": {
+    "healthPath": "/health?x=1"
+   },
+   "ok": false,
+   "field": "healthPath"
+  },
+  {
+   "name": "healthPath with a fragment",
+   "patch": {
+    "healthPath": "/health#x"
+   },
+   "ok": false,
+   "field": "healthPath"
+  },
+  {
+   "name": "healthPath of 201 characters",
+   "patch": {
+    "healthPath": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "ok": false,
+   "field": "healthPath"
+  },
+  {
+   "name": "healthPath empty",
+   "patch": {
+    "healthPath": ""
+   },
+   "ok": false,
+   "field": "healthPath"
+  },
+  {
+   "name": "healthPath without leading slash",
+   "patch": {
+    "healthPath": "health"
+   },
+   "ok": false,
+   "field": "healthPath"
+  },
+  {
+   "name": "healthPath with trailing slash",
+   "patch": {
+    "healthPath": "/health/"
+   },
+   "ok": false,
+   "field": "healthPath"
+  },
+  {
+   "name": "healthPath with double slash",
+   "patch": {
+    "healthPath": "//health"
+   },
+   "ok": false,
+   "field": "healthPath"
+  },
+  {
+   "name": "healthPath with wildcard",
+   "patch": {
+    "healthPath": "/api/*/health"
+   },
+   "ok": false,
+   "field": "healthPath"
+  },
+  {
+   "name": "healthPath with space",
+   "patch": {
+    "healthPath": "/a b"
+   },
+   "ok": false,
+   "field": "healthPath"
+  },
+  {
+   "name": "healthPath with newline",
+   "patch": {
+    "healthPath": "/a\nb"
+   },
+   "ok": false,
+   "field": "healthPath"
+  },
+  {
+   "name": "healthPath with absolute url",
+   "patch": {
+    "healthPath": "http://evil.example/"
+   },
+   "ok": false,
+   "field": "healthPath"
+  },
+  {
+   "name": "healthPath not a string",
+   "patch": {
+    "healthPath": 5
+   },
+   "ok": false,
+   "field": "healthPath"
+  },
+  {
+   "name": "healthPath null",
+   "patch": {
+    "healthPath": null
+   },
+   "ok": false,
+   "field": "healthPath"
+  },
+  {
+   "name": "uaRules and botCheck missing: rules apply, bot check off",
+   "patch": {},
+   "ok": true,
+   "expect": {
+    "uaRules": true,
+    "botCheck": {
+     "mode": "off",
+     "ttlH": 24,
+     "skipPaths": []
+    }
+   }
+  },
+  {
+   "name": "uaRules false",
+   "patch": {
+    "uaRules": false
+   },
+   "ok": true,
+   "expect": {
+    "uaRules": false
+   }
+  },
+  {
+   "name": "uaRules true",
+   "patch": {
+    "uaRules": true
+   },
+   "ok": true,
+   "expect": {
+    "uaRules": true
+   }
+  },
+  {
+   "name": "uaRules as text",
+   "patch": {
+    "uaRules": "yes"
+   },
+   "ok": false,
+   "field": "uaRules"
+  },
+  {
+   "name": "uaRules as number",
+   "patch": {
+    "uaRules": 1
+   },
+   "ok": false,
+   "field": "uaRules"
+  },
+  {
+   "name": "uaRules null",
+   "patch": {
+    "uaRules": null
+   },
+   "ok": false,
+   "field": "uaRules"
+  },
+  {
+   "name": "uaRules a list",
+   "patch": {
+    "uaRules": []
+   },
+   "ok": false,
+   "field": "uaRules"
+  },
+  {
+   "name": "lanOnly missing: reachable from anywhere",
+   "patch": {},
+   "ok": true,
+   "expect": {
+    "lanOnly": false
+   }
+  },
+  {
+   "name": "lanOnly true",
+   "patch": {
+    "lanOnly": true
+   },
+   "ok": true,
+   "expect": {
+    "lanOnly": true
+   }
+  },
+  {
+   "name": "lanOnly false",
+   "patch": {
+    "lanOnly": false
+   },
+   "ok": true,
+   "expect": {
+    "lanOnly": false
+   }
+  },
+  {
+   "name": "lanOnly as text",
+   "patch": {
+    "lanOnly": "yes"
+   },
+   "ok": false,
+   "field": "lanOnly"
+  },
+  {
+   "name": "lanOnly as number",
+   "patch": {
+    "lanOnly": 1
+   },
+   "ok": false,
+   "field": "lanOnly"
+  },
+  {
+   "name": "lanOnly null",
+   "patch": {
+    "lanOnly": null
+   },
+   "ok": false,
+   "field": "lanOnly"
+  },
+  {
+   "name": "lanOnly an object",
+   "patch": {
+    "lanOnly": {}
+   },
+   "ok": false,
+   "field": "lanOnly"
+  },
+  {
+   "name": "botCheck: every setting",
+   "patch": {
+    "botCheck": {
+     "mode": "suspicious",
+     "ttlH": 12,
+     "skipPaths": [
+      "/api/webhook",
+      "/feed/*/rss"
+     ]
+    }
+   },
+   "ok": true,
+   "expect": {
+    "botCheck": {
+     "mode": "suspicious",
+     "ttlH": 12,
+     "skipPaths": [
+      "/api/webhook",
+      "/feed/*/rss"
+     ]
+    }
+   }
+  },
+  {
+   "name": "botCheck: mode all, shortest validity",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "ttlH": 1
+    }
+   },
+   "ok": true,
+   "expect": {
+    "botCheck": {
+     "mode": "all",
+     "ttlH": 1,
+     "skipPaths": []
+    }
+   }
+  },
+  {
+   "name": "botCheck: longest validity",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "ttlH": 168
+    }
+   },
+   "ok": true,
+   "expect": {
+    "botCheck": {
+     "mode": "all",
+     "ttlH": 168,
+     "skipPaths": []
+    }
+   }
+  },
+  {
+   "name": "botCheck: empty object gets the defaults",
+   "patch": {
+    "botCheck": {}
+   },
+   "ok": true,
+   "expect": {
+    "botCheck": {
+     "mode": "off",
+     "ttlH": 24,
+     "skipPaths": []
+    }
+   }
+  },
+  {
+   "name": "botCheck: missing parts get the defaults, unknown keys dropped",
+   "patch": {
+    "botCheck": {
+     "mode": "suspicious",
+     "x": 1
+    }
+   },
+   "ok": true,
+   "expect": {
+    "botCheck": {
+     "mode": "suspicious",
+     "ttlH": 24,
+     "skipPaths": []
+    }
+   }
+  },
+  {
+   "name": "botCheck: skip paths kept while the mode is off",
+   "patch": {
+    "botCheck": {
+     "mode": "off",
+     "skipPaths": [
+      "/hook"
+     ]
+    }
+   },
+   "ok": true,
+   "expect": {
+    "botCheck": {
+     "mode": "off",
+     "ttlH": 24,
+     "skipPaths": [
+      "/hook"
+     ]
+    }
+   }
+  },
+  {
+   "name": "botCheck: 20 skip paths",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/s0",
+      "/s1",
+      "/s2",
+      "/s3",
+      "/s4",
+      "/s5",
+      "/s6",
+      "/s7",
+      "/s8",
+      "/s9",
+      "/s10",
+      "/s11",
+      "/s12",
+      "/s13",
+      "/s14",
+      "/s15",
+      "/s16",
+      "/s17",
+      "/s18",
+      "/s19"
+     ]
+    }
+   },
+   "ok": true
+  },
+  {
+   "name": "botCheck: skip path may equal a hidden or login path",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/api/health",
+      "/login"
+     ]
+    }
+   },
+   "ok": true
+  },
+  {
+   "name": "botCheck: /_next/static allowed as skip path for generic",
+   "patch": {
+    "profile": "generic",
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/_next/static"
+     ]
+    }
+   },
+   "ok": true
+  },
+  {
+   "name": "botCheck not an object",
+   "patch": {
+    "botCheck": "all"
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck a list",
+   "patch": {
+    "botCheck": [
+     "all"
+    ]
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck null",
+   "patch": {
+    "botCheck": null
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck true",
+   "patch": {
+    "botCheck": true
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: unknown mode",
+   "patch": {
+    "botCheck": {
+     "mode": "always"
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: mode in other case",
+   "patch": {
+    "botCheck": {
+     "mode": "All"
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: mode with quote",
+   "patch": {
+    "botCheck": {
+     "mode": "all\""
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: mode null",
+   "patch": {
+    "botCheck": {
+     "mode": null
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: mode true",
+   "patch": {
+    "botCheck": {
+     "mode": true
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: validity 0",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "ttlH": 0
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: validity 169",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "ttlH": 169
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: validity negative",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "ttlH": -1
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: validity 1.5",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "ttlH": 1.5
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: validity as text",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "ttlH": "24"
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: validity null",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "ttlH": null
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: validity with nginx text",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "ttlH": "24; }"
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip paths not a list",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": "/hook"
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip paths null",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": null
+    }
+   },
+   "ok": true,
+   "expect": {
+    "botCheck": {
+     "mode": "all",
+     "ttlH": 24,
+     "skipPaths": []
+    }
+   }
+  },
+  {
+   "name": "botCheck: 21 skip paths",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/s0",
+      "/s1",
+      "/s2",
+      "/s3",
+      "/s4",
+      "/s5",
+      "/s6",
+      "/s7",
+      "/s8",
+      "/s9",
+      "/s10",
+      "/s11",
+      "/s12",
+      "/s13",
+      "/s14",
+      "/s15",
+      "/s16",
+      "/s17",
+      "/s18",
+      "/s19",
+      "/s20"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: duplicate skip path",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/hook",
+      "/hook"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path '/'",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path without slash",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "hook"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path with trailing slash",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/hook/"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path with '..'",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/a/../b"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path with space",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/a b"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path with quote",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/a\"b"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path with semicolon",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/a;b"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path with brace",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/a}b"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path with dollar",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/a$b"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path with backslash",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/a\\b"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path with pipe",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/a|b"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path with parenthesis",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/a(b)"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path with newline",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/a\nb"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path with partial wildcard",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/a*"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path not text",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      5
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path longer than 200",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path reserved /robots.txt",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/robots.txt"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path reserved /__cordon-check",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/__cordon-check"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path reserved /_next/static for nextjs",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/_next/static"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip paths checked while the mode is off",
+   "patch": {
+    "botCheck": {
+     "mode": "off",
+     "skipPaths": [
+      "/a b"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path '/*' (would switch the check off)",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/*"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: skip path starting with a wildcard",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/*/hook"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "botCheck: wildcard after the first part",
+   "patch": {
+    "botCheck": {
+     "mode": "all",
+     "skipPaths": [
+      "/api/*"
+     ]
+    }
+   },
+   "ok": true
+  }
+ ],
+ "lists": [
+  {
+   "name": "two valid sites",
+   "sites": [
+    {},
+    {
+     "id": "two",
+     "domains": [
+      "two.example.com"
+     ]
+    }
+   ],
+   "ok": true
+  },
+  {
+   "name": "duplicate domain across sites",
+   "sites": [
+    {},
+    {
+     "id": "two",
+     "domains": [
+      "www.example.com",
+      "APP.example.com"
+     ]
+    }
+   ],
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "ingest host equals later site's domain",
+   "sites": [
+    {
+     "ingest": {
+      "enabled": true,
+      "hostname": "ingest.example.com",
+      "paths": [
+       "/api/ingest/v1/batches",
+       "/api/ingest/v1/heartbeat"
+      ],
+      "bodyMB": 4,
+      "rate": 5,
+      "allow": [
+       "203.0.113.10"
+      ],
+      "tokenSet": false
+     }
+    },
+    {
+     "id": "two",
+     "domains": [
+      "ingest.example.com"
+     ]
+    }
+   ],
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "duplicate id",
+   "sites": [
+    {},
+    {
+     "domains": [
+      "two.example.com"
+     ]
+    }
+   ],
+   "ok": false,
+   "field": "id"
+  },
+  {
+   "name": "51 sites",
+   "sites": [
+    {
+     "id": "s0",
+     "domains": [
+      "s0.example.com"
+     ]
+    },
+    {
+     "id": "s1",
+     "domains": [
+      "s1.example.com"
+     ]
+    },
+    {
+     "id": "s2",
+     "domains": [
+      "s2.example.com"
+     ]
+    },
+    {
+     "id": "s3",
+     "domains": [
+      "s3.example.com"
+     ]
+    },
+    {
+     "id": "s4",
+     "domains": [
+      "s4.example.com"
+     ]
+    },
+    {
+     "id": "s5",
+     "domains": [
+      "s5.example.com"
+     ]
+    },
+    {
+     "id": "s6",
+     "domains": [
+      "s6.example.com"
+     ]
+    },
+    {
+     "id": "s7",
+     "domains": [
+      "s7.example.com"
+     ]
+    },
+    {
+     "id": "s8",
+     "domains": [
+      "s8.example.com"
+     ]
+    },
+    {
+     "id": "s9",
+     "domains": [
+      "s9.example.com"
+     ]
+    },
+    {
+     "id": "s10",
+     "domains": [
+      "s10.example.com"
+     ]
+    },
+    {
+     "id": "s11",
+     "domains": [
+      "s11.example.com"
+     ]
+    },
+    {
+     "id": "s12",
+     "domains": [
+      "s12.example.com"
+     ]
+    },
+    {
+     "id": "s13",
+     "domains": [
+      "s13.example.com"
+     ]
+    },
+    {
+     "id": "s14",
+     "domains": [
+      "s14.example.com"
+     ]
+    },
+    {
+     "id": "s15",
+     "domains": [
+      "s15.example.com"
+     ]
+    },
+    {
+     "id": "s16",
+     "domains": [
+      "s16.example.com"
+     ]
+    },
+    {
+     "id": "s17",
+     "domains": [
+      "s17.example.com"
+     ]
+    },
+    {
+     "id": "s18",
+     "domains": [
+      "s18.example.com"
+     ]
+    },
+    {
+     "id": "s19",
+     "domains": [
+      "s19.example.com"
+     ]
+    },
+    {
+     "id": "s20",
+     "domains": [
+      "s20.example.com"
+     ]
+    },
+    {
+     "id": "s21",
+     "domains": [
+      "s21.example.com"
+     ]
+    },
+    {
+     "id": "s22",
+     "domains": [
+      "s22.example.com"
+     ]
+    },
+    {
+     "id": "s23",
+     "domains": [
+      "s23.example.com"
+     ]
+    },
+    {
+     "id": "s24",
+     "domains": [
+      "s24.example.com"
+     ]
+    },
+    {
+     "id": "s25",
+     "domains": [
+      "s25.example.com"
+     ]
+    },
+    {
+     "id": "s26",
+     "domains": [
+      "s26.example.com"
+     ]
+    },
+    {
+     "id": "s27",
+     "domains": [
+      "s27.example.com"
+     ]
+    },
+    {
+     "id": "s28",
+     "domains": [
+      "s28.example.com"
+     ]
+    },
+    {
+     "id": "s29",
+     "domains": [
+      "s29.example.com"
+     ]
+    },
+    {
+     "id": "s30",
+     "domains": [
+      "s30.example.com"
+     ]
+    },
+    {
+     "id": "s31",
+     "domains": [
+      "s31.example.com"
+     ]
+    },
+    {
+     "id": "s32",
+     "domains": [
+      "s32.example.com"
+     ]
+    },
+    {
+     "id": "s33",
+     "domains": [
+      "s33.example.com"
+     ]
+    },
+    {
+     "id": "s34",
+     "domains": [
+      "s34.example.com"
+     ]
+    },
+    {
+     "id": "s35",
+     "domains": [
+      "s35.example.com"
+     ]
+    },
+    {
+     "id": "s36",
+     "domains": [
+      "s36.example.com"
+     ]
+    },
+    {
+     "id": "s37",
+     "domains": [
+      "s37.example.com"
+     ]
+    },
+    {
+     "id": "s38",
+     "domains": [
+      "s38.example.com"
+     ]
+    },
+    {
+     "id": "s39",
+     "domains": [
+      "s39.example.com"
+     ]
+    },
+    {
+     "id": "s40",
+     "domains": [
+      "s40.example.com"
+     ]
+    },
+    {
+     "id": "s41",
+     "domains": [
+      "s41.example.com"
+     ]
+    },
+    {
+     "id": "s42",
+     "domains": [
+      "s42.example.com"
+     ]
+    },
+    {
+     "id": "s43",
+     "domains": [
+      "s43.example.com"
+     ]
+    },
+    {
+     "id": "s44",
+     "domains": [
+      "s44.example.com"
+     ]
+    },
+    {
+     "id": "s45",
+     "domains": [
+      "s45.example.com"
+     ]
+    },
+    {
+     "id": "s46",
+     "domains": [
+      "s46.example.com"
+     ]
+    },
+    {
+     "id": "s47",
+     "domains": [
+      "s47.example.com"
+     ]
+    },
+    {
+     "id": "s48",
+     "domains": [
+      "s48.example.com"
+     ]
+    },
+    {
+     "id": "s49",
+     "domains": [
+      "s49.example.com"
+     ]
+    },
+    {
+     "id": "s50",
+     "domains": [
+      "s50.example.com"
+     ]
+    }
+   ],
+   "ok": false,
+   "field": "sites"
+  },
+  {
+   "name": "50 sites",
+   "sites": [
+    {
+     "id": "s0",
+     "domains": [
+      "s0.example.com"
+     ]
+    },
+    {
+     "id": "s1",
+     "domains": [
+      "s1.example.com"
+     ]
+    },
+    {
+     "id": "s2",
+     "domains": [
+      "s2.example.com"
+     ]
+    },
+    {
+     "id": "s3",
+     "domains": [
+      "s3.example.com"
+     ]
+    },
+    {
+     "id": "s4",
+     "domains": [
+      "s4.example.com"
+     ]
+    },
+    {
+     "id": "s5",
+     "domains": [
+      "s5.example.com"
+     ]
+    },
+    {
+     "id": "s6",
+     "domains": [
+      "s6.example.com"
+     ]
+    },
+    {
+     "id": "s7",
+     "domains": [
+      "s7.example.com"
+     ]
+    },
+    {
+     "id": "s8",
+     "domains": [
+      "s8.example.com"
+     ]
+    },
+    {
+     "id": "s9",
+     "domains": [
+      "s9.example.com"
+     ]
+    },
+    {
+     "id": "s10",
+     "domains": [
+      "s10.example.com"
+     ]
+    },
+    {
+     "id": "s11",
+     "domains": [
+      "s11.example.com"
+     ]
+    },
+    {
+     "id": "s12",
+     "domains": [
+      "s12.example.com"
+     ]
+    },
+    {
+     "id": "s13",
+     "domains": [
+      "s13.example.com"
+     ]
+    },
+    {
+     "id": "s14",
+     "domains": [
+      "s14.example.com"
+     ]
+    },
+    {
+     "id": "s15",
+     "domains": [
+      "s15.example.com"
+     ]
+    },
+    {
+     "id": "s16",
+     "domains": [
+      "s16.example.com"
+     ]
+    },
+    {
+     "id": "s17",
+     "domains": [
+      "s17.example.com"
+     ]
+    },
+    {
+     "id": "s18",
+     "domains": [
+      "s18.example.com"
+     ]
+    },
+    {
+     "id": "s19",
+     "domains": [
+      "s19.example.com"
+     ]
+    },
+    {
+     "id": "s20",
+     "domains": [
+      "s20.example.com"
+     ]
+    },
+    {
+     "id": "s21",
+     "domains": [
+      "s21.example.com"
+     ]
+    },
+    {
+     "id": "s22",
+     "domains": [
+      "s22.example.com"
+     ]
+    },
+    {
+     "id": "s23",
+     "domains": [
+      "s23.example.com"
+     ]
+    },
+    {
+     "id": "s24",
+     "domains": [
+      "s24.example.com"
+     ]
+    },
+    {
+     "id": "s25",
+     "domains": [
+      "s25.example.com"
+     ]
+    },
+    {
+     "id": "s26",
+     "domains": [
+      "s26.example.com"
+     ]
+    },
+    {
+     "id": "s27",
+     "domains": [
+      "s27.example.com"
+     ]
+    },
+    {
+     "id": "s28",
+     "domains": [
+      "s28.example.com"
+     ]
+    },
+    {
+     "id": "s29",
+     "domains": [
+      "s29.example.com"
+     ]
+    },
+    {
+     "id": "s30",
+     "domains": [
+      "s30.example.com"
+     ]
+    },
+    {
+     "id": "s31",
+     "domains": [
+      "s31.example.com"
+     ]
+    },
+    {
+     "id": "s32",
+     "domains": [
+      "s32.example.com"
+     ]
+    },
+    {
+     "id": "s33",
+     "domains": [
+      "s33.example.com"
+     ]
+    },
+    {
+     "id": "s34",
+     "domains": [
+      "s34.example.com"
+     ]
+    },
+    {
+     "id": "s35",
+     "domains": [
+      "s35.example.com"
+     ]
+    },
+    {
+     "id": "s36",
+     "domains": [
+      "s36.example.com"
+     ]
+    },
+    {
+     "id": "s37",
+     "domains": [
+      "s37.example.com"
+     ]
+    },
+    {
+     "id": "s38",
+     "domains": [
+      "s38.example.com"
+     ]
+    },
+    {
+     "id": "s39",
+     "domains": [
+      "s39.example.com"
+     ]
+    },
+    {
+     "id": "s40",
+     "domains": [
+      "s40.example.com"
+     ]
+    },
+    {
+     "id": "s41",
+     "domains": [
+      "s41.example.com"
+     ]
+    },
+    {
+     "id": "s42",
+     "domains": [
+      "s42.example.com"
+     ]
+    },
+    {
+     "id": "s43",
+     "domains": [
+      "s43.example.com"
+     ]
+    },
+    {
+     "id": "s44",
+     "domains": [
+      "s44.example.com"
+     ]
+    },
+    {
+     "id": "s45",
+     "domains": [
+      "s45.example.com"
+     ]
+    },
+    {
+     "id": "s46",
+     "domains": [
+      "s46.example.com"
+     ]
+    },
+    {
+     "id": "s47",
+     "domains": [
+      "s47.example.com"
+     ]
+    },
+    {
+     "id": "s48",
+     "domains": [
+      "s48.example.com"
+     ]
+    },
+    {
+     "id": "s49",
+     "domains": [
+      "s49.example.com"
+     ]
+    }
+   ],
+   "ok": true
+  },
+  {
+   "name": "wrong version",
+   "raw": {
+    "version": 2,
+    "sites": []
+   },
+   "ok": false,
+   "field": "sites"
+  },
+  {
+   "name": "not a list",
+   "raw": {
+    "version": 1,
+    "sites": "x"
+   },
+   "ok": false,
+   "field": "sites"
+  }
+ ],
+ "stackValues": [
+  {
+   "key": "CORDON_IP",
+   "value": "0.0.0.0",
+   "ok": false
+  },
+  {
+   "key": "LAN_GATEWAY",
+   "value": "0.0.0.0",
+   "ok": false
+  },
+  {
+   "key": "MONITOR_IP",
+   "value": "0.0.0.0",
+   "ok": false
+  },
+  {
+   "key": "MONITOR_GATEWAY",
+   "value": "0.0.0.0",
+   "ok": false
+  },
+  {
+   "key": "LAN_DNS_1",
+   "value": "0.0.0.0",
+   "ok": false
+  },
+  {
+   "key": "CORDON_IP",
+   "value": "127.0.0.1",
+   "ok": false
+  },
+  {
+   "key": "LAN_GATEWAY",
+   "value": "127.0.0.1",
+   "ok": false
+  },
+  {
+   "key": "MONITOR_IP",
+   "value": "127.0.0.1",
+   "ok": false
+  },
+  {
+   "key": "MONITOR_GATEWAY",
+   "value": "127.0.0.1",
+   "ok": false
+  },
+  {
+   "key": "LAN_DNS_1",
+   "value": "127.0.0.1",
+   "ok": false
+  },
+  {
+   "key": "CORDON_IP",
+   "value": "255.255.255.255",
+   "ok": false
+  },
+  {
+   "key": "LAN_GATEWAY",
+   "value": "255.255.255.255",
+   "ok": false
+  },
+  {
+   "key": "MONITOR_IP",
+   "value": "255.255.255.255",
+   "ok": false
+  },
+  {
+   "key": "MONITOR_GATEWAY",
+   "value": "255.255.255.255",
+   "ok": false
+  },
+  {
+   "key": "LAN_DNS_1",
+   "value": "255.255.255.255",
+   "ok": false
+  },
+  {
+   "key": "CORDON_IP",
+   "value": "224.0.0.1",
+   "ok": false
+  },
+  {
+   "key": "LAN_GATEWAY",
+   "value": "224.0.0.1",
+   "ok": false
+  },
+  {
+   "key": "MONITOR_IP",
+   "value": "224.0.0.1",
+   "ok": false
+  },
+  {
+   "key": "MONITOR_GATEWAY",
+   "value": "224.0.0.1",
+   "ok": false
+  },
+  {
+   "key": "LAN_DNS_1",
+   "value": "224.0.0.1",
+   "ok": false
+  },
+  {
+   "key": "CORDON_IP",
+   "value": "0.1.2.3",
+   "ok": false
+  },
+  {
+   "key": "LAN_GATEWAY",
+   "value": "0.1.2.3",
+   "ok": false
+  },
+  {
+   "key": "MONITOR_IP",
+   "value": "0.1.2.3",
+   "ok": false
+  },
+  {
+   "key": "MONITOR_GATEWAY",
+   "value": "0.1.2.3",
+   "ok": false
+  },
+  {
+   "key": "LAN_DNS_1",
+   "value": "0.1.2.3",
+   "ok": false
+  },
+  {
+   "key": "CORDON_IP",
+   "value": "192.0.2.11",
+   "ok": true
+  },
+  {
+   "key": "CORDON_IP",
+   "value": "192.0.2.256",
+   "ok": false
+  },
+  {
+   "key": "CORDON_IP",
+   "value": "192.0.2.011",
+   "ok": false
+  },
+  {
+   "key": "CORDON_IP",
+   "value": "192.0.2.11\n",
+   "ok": false
+  },
+  {
+   "key": "CORDON_IP",
+   "value": " 192.0.2.11",
+   "ok": false
+  },
+  {
+   "key": "CORDON_IP",
+   "value": "::1",
+   "ok": false
+  },
+  {
+   "key": "CORDON_IP",
+   "value": "",
+   "ok": false
+  },
+  {
+   "key": "LAN_PARENT",
+   "value": "eth0",
+   "ok": true
+  },
+  {
+   "key": "LAN_PARENT",
+   "value": "bond0",
+   "ok": true
+  },
+  {
+   "key": "LAN_PARENT",
+   "value": ".",
+   "ok": false
+  },
+  {
+   "key": "LAN_PARENT",
+   "value": "..",
+   "ok": false
+  },
+  {
+   "key": "LAN_PARENT",
+   "value": "-eth0",
+   "ok": false
+  },
+  {
+   "key": "LAN_PARENT",
+   "value": "_x",
+   "ok": false
+  },
+  {
+   "key": "LAN_PARENT",
+   "value": "br-1.100",
+   "ok": true
+  },
+  {
+   "key": "LAN_PARENT",
+   "value": "aaaaaaaaaaaaaaa",
+   "ok": true
+  },
+  {
+   "key": "LAN_PARENT",
+   "value": "aaaaaaaaaaaaaaaa",
+   "ok": false
+  },
+  {
+   "key": "LAN_PARENT",
+   "value": "eth0;",
+   "ok": false
+  },
+  {
+   "key": "LAN_PARENT",
+   "value": "eth 0",
+   "ok": false
+  },
+  {
+   "key": "LAN_PARENT",
+   "value": "eth0\n",
+   "ok": false
+  },
+  {
+   "key": "LAN_PARENT",
+   "value": "",
+   "ok": false
+  },
+  {
+   "key": "LAN_SUBNET",
+   "value": "192.0.2.0/24",
+   "ok": true
+  },
+  {
+   "key": "LAN_SUBNET",
+   "value": "192.168.0.0/23",
+   "ok": true
+  },
+  {
+   "key": "LAN_SUBNET",
+   "value": "0.0.0.0/8",
+   "ok": false
+  },
+  {
+   "key": "LAN_SUBNET",
+   "value": "127.0.0.0/8",
+   "ok": false
+  },
+  {
+   "key": "LAN_SUBNET",
+   "value": "224.0.0.0/8",
+   "ok": false
+  },
+  {
+   "key": "LAN_SUBNET",
+   "value": "192.0.0.0/7",
+   "ok": false
+  },
+  {
+   "key": "LAN_SUBNET",
+   "value": "192.0.2.1/24",
+   "ok": false
+  },
+  {
+   "key": "LAN_SUBNET",
+   "value": "192.0.2.0/31",
+   "ok": false
+  },
+  {
+   "key": "LAN_SUBNET",
+   "value": "192.0.2.0/7",
+   "ok": false
+  },
+  {
+   "key": "LAN_SUBNET",
+   "value": "192.0.2.0",
+   "ok": false
+  },
+  {
+   "key": "LAN_SUBNET",
+   "value": "192.0.2.0/024",
+   "ok": false
+  },
+  {
+   "key": "LAN_DNS_1",
+   "value": "192.0.2.53",
+   "ok": true
+  },
+  {
+   "key": "LAN_DNS_1",
+   "value": "2001:db8::53",
+   "ok": true
+  },
+  {
+   "key": "LAN_DNS_1",
+   "value": "2001:db8::53%eth0",
+   "ok": false
+  },
+  {
+   "key": "LAN_DNS_1",
+   "value": "dns.example.com",
+   "ok": false
+  },
+  {
+   "key": "LAN_DNS_1",
+   "value": "",
+   "ok": false
+  },
+  {
+   "key": "LAN_DNS_2",
+   "value": "",
+   "ok": false
+  },
+  {
+   "key": "LAN_DNS_2",
+   "value": "198.51.100.53",
+   "ok": true
+  },
+  {
+   "key": "LAN_DNS_2",
+   "value": "x",
+   "ok": false
+  },
+  {
+   "key": "TZ",
+   "value": "Europe/Berlin",
+   "ok": true
+  },
+  {
+   "key": "TZ",
+   "value": "UTC",
+   "ok": true
+  },
+  {
+   "key": "TZ",
+   "value": "America/Argentina/Buenos_Aires",
+   "ok": true
+  },
+  {
+   "key": "TZ",
+   "value": "Etc/GMT+1",
+   "ok": true
+  },
+  {
+   "key": "TZ",
+   "value": "Europe/../etc",
+   "ok": false
+  },
+  {
+   "key": "TZ",
+   "value": "Europe/Berlin\nX=1",
+   "ok": false
+  },
+  {
+   "key": "TZ",
+   "value": "Europe/Berlin;",
+   "ok": false
+  },
+  {
+   "key": "TZ",
+   "value": "/etc/passwd",
+   "ok": false
+  },
+  {
+   "key": "TZ",
+   "value": "",
+   "ok": false
+  },
+  {
+   "key": "MODSEC_RULE_ENGINE",
+   "value": "On",
+   "ok": true
+  },
+  {
+   "key": "MODSEC_RULE_ENGINE",
+   "value": "DetectionOnly",
+   "ok": true
+  },
+  {
+   "key": "MODSEC_RULE_ENGINE",
+   "value": "Off",
+   "ok": false
+  },
+  {
+   "key": "MODSEC_RULE_ENGINE",
+   "value": "on",
+   "ok": false
+  },
+  {
+   "key": "MODSEC_PARANOIA",
+   "value": "1",
+   "ok": true
+  },
+  {
+   "key": "MODSEC_PARANOIA",
+   "value": "4",
+   "ok": true
+  },
+  {
+   "key": "MODSEC_PARANOIA",
+   "value": "0",
+   "ok": false
+  },
+  {
+   "key": "MODSEC_PARANOIA",
+   "value": "5",
+   "ok": false
+  },
+  {
+   "key": "MODSEC_PARANOIA",
+   "value": "01",
+   "ok": false
+  },
+  {
+   "key": "MODSEC_ANOMALY_INBOUND",
+   "value": "1",
+   "ok": true
+  },
+  {
+   "key": "MODSEC_ANOMALY_INBOUND",
+   "value": "5",
+   "ok": true
+  },
+  {
+   "key": "MODSEC_ANOMALY_INBOUND",
+   "value": "100",
+   "ok": true
+  },
+  {
+   "key": "MODSEC_ANOMALY_INBOUND",
+   "value": "0",
+   "ok": false
+  },
+  {
+   "key": "MODSEC_ANOMALY_INBOUND",
+   "value": "101",
+   "ok": false
+  },
+  {
+   "key": "MODSEC_ANOMALY_INBOUND",
+   "value": "05",
+   "ok": false
+  },
+  {
+   "key": "MODSEC_ANOMALY_INBOUND",
+   "value": "-1",
+   "ok": false
+  },
+  {
+   "key": "MODSEC_ANOMALY_OUTBOUND",
+   "value": "4",
+   "ok": true
+  },
+  {
+   "key": "MODSEC_ANOMALY_OUTBOUND",
+   "value": "1000",
+   "ok": false
+  },
+  {
+   "key": "F2B_IGNORE_IP",
+   "value": "192.0.2.0/24 2001:db8::/32 198.51.100.7",
+   "ok": true
+  },
+  {
+   "key": "F2B_IGNORE_IP",
+   "value": "192.0.2.1",
+   "ok": true
+  },
+  {
+   "key": "F2B_IGNORE_IP",
+   "value": "192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1",
+   "ok": true
+  },
+  {
+   "key": "F2B_IGNORE_IP",
+   "value": "192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1 192.0.2.1",
+   "ok": false
+  },
+  {
+   "key": "F2B_IGNORE_IP",
+   "value": "192.0.2.1  198.51.100.1",
+   "ok": false
+  },
+  {
+   "key": "F2B_IGNORE_IP",
+   "value": "192.0.2.1,198.51.100.1",
+   "ok": false
+  },
+  {
+   "key": "F2B_IGNORE_IP",
+   "value": "",
+   "ok": false
+  },
+  {
+   "key": "F2B_IGNORE_IP",
+   "value": "192.0.2.1 ",
+   "ok": false
+  },
+  {
+   "key": "F2B_IGNORE_IP",
+   "value": "192.0.2.1\n198.51.100.1",
+   "ok": false
+  },
+  {
+   "key": "F2B_IGNORE_IP",
+   "value": "example.com",
+   "ok": false
+  },
+  {
+   "key": "F2B_IGNORE_IP",
+   "value": "192.0.2.1;rm",
+   "ok": false
+  },
+  {
+   "key": "F2B_IGNORE_IP",
+   "value": "0.0.0.0/0",
+   "ok": false
+  },
+  {
+   "key": "F2B_IGNORE_IP",
+   "value": "::/0",
+   "ok": false
+  },
+  {
+   "key": "F2B_IGNORE_IP",
+   "value": "192.0.0.0/7",
+   "ok": false
+  },
+  {
+   "key": "F2B_IGNORE_IP",
+   "value": "2001::/15",
+   "ok": false
+  },
+  {
+   "key": "F2B_IGNORE_IP",
+   "value": "192.0.0.0/8 2001:db8::/16",
+   "ok": true
+  },
+  {
+   "key": "F2B_IGNORE_IP",
+   "value": "127.0.0.1/8 ::1",
+   "ok": true
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "100.64.0.0/10",
+   "ok": true
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "",
+   "ok": true
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "100.64.0.0/10 fd7a:115c:a1e0::/48",
+   "ok": true
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "203.0.113.7",
+   "ok": true
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "2001:db8::/32",
+   "ok": true
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "192.0.2.1 192.0.2.2 192.0.2.3 192.0.2.4 192.0.2.5 192.0.2.6 192.0.2.7 192.0.2.8 192.0.2.9 192.0.2.10 192.0.2.11 192.0.2.12 192.0.2.13 192.0.2.14 192.0.2.15 192.0.2.16 192.0.2.17 192.0.2.18 192.0.2.19 192.0.2.20",
+   "ok": true
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "192.0.2.1 192.0.2.2 192.0.2.3 192.0.2.4 192.0.2.5 192.0.2.6 192.0.2.7 192.0.2.8 192.0.2.9 192.0.2.10 192.0.2.11 192.0.2.12 192.0.2.13 192.0.2.14 192.0.2.15 192.0.2.16 192.0.2.17 192.0.2.18 192.0.2.19 192.0.2.20 192.0.2.21",
+   "ok": false
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "100.64.0.1/10",
+   "ok": false
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "100.064.0.0/10",
+   "ok": false
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "0.0.0.0/0",
+   "ok": false
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "10.0.0.0/7",
+   "ok": false
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "::/0",
+   "ok": false
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "2001:db8::/15",
+   "ok": false
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "100.64.0.0/10  10.8.0.0/24",
+   "ok": false
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "100.64.0.0/10,10.8.0.0/24",
+   "ok": false
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "100.64.0.0/10 ",
+   "ok": false
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": " 100.64.0.0/10",
+   "ok": false
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "100.64.0.0/10\n10.8.0.0/24",
+   "ok": false
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "example.com",
+   "ok": false
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "100.64.0.0/10;",
+   "ok": false
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "100.64.0.0/10\"",
+   "ok": false
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "2001:DB8::/32",
+   "ok": false
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "100.64.0.0/10/1",
+   "ok": false
+  },
+  {
+   "key": "LOCAL_NETS",
+   "value": "100.64.0.0/33",
+   "ok": false
+  },
+  {
+   "key": "GEO_FAIL_OPEN",
+   "value": "0",
+   "ok": true
+  },
+  {
+   "key": "GEO_FAIL_OPEN",
+   "value": "1",
+   "ok": true
+  },
+  {
+   "key": "GEO_FAIL_OPEN",
+   "value": "2",
+   "ok": false
+  },
+  {
+   "key": "GEO_FAIL_OPEN",
+   "value": "true",
+   "ok": false
+  },
+  {
+   "key": "DESEC_TOKEN",
+   "value": "AAAAAAAAAAAAAAAAAAAA",
+   "ok": true
+  },
+  {
+   "key": "DESEC_TOKEN",
+   "value": "a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-a1_-",
+   "ok": true
+  },
+  {
+   "key": "DESEC_TOKEN",
+   "value": "aaaaaaaaaaaaaaaaaaa",
+   "ok": false
+  },
+  {
+   "key": "DESEC_TOKEN",
+   "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "ok": false
+  },
+  {
+   "key": "DESEC_TOKEN",
+   "value": "aaaaaaaaaaaaaaaaaaaa$",
+   "ok": false
+  },
+  {
+   "key": "DESEC_TOKEN",
+   "value": "aaaaaaaaaaaaaaaaaaaa\n",
+   "ok": false
+  },
+  {
+   "key": "DESEC_TOKEN",
+   "value": "",
+   "ok": false
+  },
+  {
+   "key": "MONITOR_HOSTNAME",
+   "value": "",
+   "ok": true
+  },
+  {
+   "key": "MONITOR_HOSTNAME",
+   "value": "monitor.example.com",
+   "ok": true
+  },
+  {
+   "key": "MONITOR_HOSTNAME",
+   "value": "Monitor.example.com",
+   "ok": false
+  },
+  {
+   "key": "MONITOR_HOSTNAME",
+   "value": "monitor",
+   "ok": false
+  },
+  {
+   "key": "MONITOR_HOSTNAME",
+   "value": "monitor.example.com;",
+   "ok": false
+  },
+  {
+   "key": "UNKNOWN_KEY",
+   "value": "x",
+   "ok": false
+  },
+  {
+   "key": "CORDON_IP",
+   "value": 5,
+   "ok": false
+  }
+ ],
+ "stack": [
+  {
+   "name": "valid partial",
+   "values": {
+    "TZ": "Europe/Berlin"
+   },
+   "ok": true
+  },
+  {
+   "name": "gateway outside subnet",
+   "values": {
+    "LAN_SUBNET": "192.0.2.0/24",
+    "LAN_GATEWAY": "198.51.100.1"
+   },
+   "ok": false,
+   "field": "LAN_GATEWAY"
+  },
+  {
+   "name": "edge IP outside subnet via merged current",
+   "values": {
+    "CORDON_IP": "198.51.100.11"
+   },
+   "current": {
+    "LAN_SUBNET": "192.0.2.0/24",
+    "LAN_GATEWAY": "192.0.2.1"
+   },
+   "ok": false,
+   "field": "CORDON_IP"
+  },
+  {
+   "name": "subnet change makes current gateway invalid",
+   "values": {
+    "LAN_SUBNET": "198.51.100.0/24"
+   },
+   "current": {
+    "LAN_SUBNET": "192.0.2.0/24",
+    "LAN_GATEWAY": "192.0.2.1",
+    "CORDON_IP": "192.0.2.11"
+   },
+   "ok": false,
+   "field": "CORDON_IP"
+  },
+  {
+   "name": "consistent change of all three",
+   "values": {
+    "LAN_SUBNET": "198.51.100.0/24",
+    "LAN_GATEWAY": "198.51.100.1",
+    "CORDON_IP": "198.51.100.11"
+   },
+   "current": {
+    "LAN_SUBNET": "192.0.2.0/24",
+    "LAN_GATEWAY": "192.0.2.1",
+    "CORDON_IP": "192.0.2.11"
+   },
+   "ok": true
+  },
+  {
+   "name": "edge IP is the network address",
+   "values": {
+    "CORDON_IP": "192.0.2.0"
+   },
+   "current": {
+    "LAN_SUBNET": "192.0.2.0/24"
+   },
+   "ok": false,
+   "field": "CORDON_IP"
+  },
+  {
+   "name": "edge IP is the broadcast address",
+   "values": {
+    "CORDON_IP": "192.0.2.255"
+   },
+   "current": {
+    "LAN_SUBNET": "192.0.2.0/24"
+   },
+   "ok": false,
+   "field": "CORDON_IP"
+  },
+  {
+   "name": "edge IP equals gateway without subnet",
+   "values": {
+    "CORDON_IP": "192.0.2.1"
+   },
+   "current": {
+    "LAN_GATEWAY": "192.0.2.1"
+   },
+   "ok": false,
+   "field": "CORDON_IP"
+  },
+  {
+   "name": "monitor IP equals monitor gateway without subnet",
+   "values": {
+    "MONITOR_IP": "192.0.2.1",
+    "MONITOR_GATEWAY": "192.0.2.1"
+   },
+   "ok": false,
+   "field": "MONITOR_IP"
+  },
+  {
+   "name": "dashboard host used by a site",
+   "values": {
+    "MONITOR_HOSTNAME": "app.example.com"
+   },
+   "sites": [
+    {}
+   ],
+   "ok": false,
+   "field": "MONITOR_HOSTNAME"
+  },
+  {
+   "name": "dashboard host used as ingest host",
+   "values": {
+    "MONITOR_HOSTNAME": "ingest.example.com"
+   },
+   "sites": [
+    {
+     "ingest": {
+      "enabled": true,
+      "hostname": "ingest.example.com",
+      "paths": [
+       "/api/ingest/v1/batches",
+       "/api/ingest/v1/heartbeat"
+      ],
+      "bodyMB": 4,
+      "rate": 5,
+      "allow": [
+       "203.0.113.10"
+      ],
+      "tokenSet": false
+     }
+    }
+   ],
+   "ok": false,
+   "field": "MONITOR_HOSTNAME"
+  },
+  {
+   "name": "dashboard host free",
+   "values": {
+    "MONITOR_HOSTNAME": "monitor.example.com"
+   },
+   "sites": [
+    {
+     "ingest": {
+      "enabled": true,
+      "hostname": "ingest.example.com",
+      "paths": [
+       "/api/ingest/v1/batches",
+       "/api/ingest/v1/heartbeat"
+      ],
+      "bodyMB": 4,
+      "rate": 5,
+      "allow": [
+       "203.0.113.10"
+      ],
+      "tokenSet": false
+     }
+    }
+   ],
+   "ok": true
+  },
+  {
+   "name": "edge IP equals gateway",
+   "values": {
+    "CORDON_IP": "192.0.2.1"
+   },
+   "current": {
+    "LAN_SUBNET": "192.0.2.0/24",
+    "LAN_GATEWAY": "192.0.2.1"
+   },
+   "ok": false,
+   "field": "CORDON_IP"
+  },
+  {
+   "name": "monitor IP outside its subnet",
+   "values": {
+    "MONITOR_IP": "192.0.2.60",
+    "MONITOR_SUBNET": "198.51.100.0/23"
+   },
+   "ok": false,
+   "field": "MONITOR_IP"
+  },
+  {
+   "name": "monitor gateway outside its subnet",
+   "values": {
+    "MONITOR_GATEWAY": "192.0.2.1"
+   },
+   "current": {
+    "MONITOR_SUBNET": "198.51.100.0/24"
+   },
+   "ok": false,
+   "field": "MONITOR_GATEWAY"
+  },
+  {
+   "name": "edge and monitor same IP",
+   "values": {
+    "MONITOR_IP": "192.0.2.11"
+   },
+   "current": {
+    "CORDON_IP": "192.0.2.11"
+   },
+   "ok": false,
+   "field": "MONITOR_IP"
+  },
+  {
+   "name": "malformed current value ignored",
+   "values": {
+    "CORDON_IP": "192.0.2.11"
+   },
+   "current": {
+    "LAN_SUBNET": "garbage"
+   },
+   "ok": true
+  },
+  {
+   "name": "unknown key",
+   "values": {
+    "PATH": "/bin"
+   },
+   "ok": false,
+   "field": "PATH"
+  },
+  {
+   "name": "__proto__ key",
+   "raw": "{\"__proto__\":\"x\"}",
+   "ok": false,
+   "field": "__proto__"
+  },
+  {
+   "name": "empty update",
+   "values": {},
+   "ok": false,
+   "field": "stack"
+  },
+  {
+   "name": "not an object",
+   "values": [
+    "TZ"
+   ],
+   "ok": false,
+   "field": "stack"
+  },
+  {
+   "name": "injection in a value",
+   "values": {
+    "TZ": "UTC\nDESEC_TOKEN=x"
+   },
+   "ok": false,
+   "field": "TZ"
+  }
+ ]
+}

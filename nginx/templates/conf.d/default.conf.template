@@ -1,0 +1,193 @@
+# ─────────────────────────────────────────────────────────────
+# Edge – nginx configuration (http context): log format, block lists, limits, operating mode, the port-80 server and
+# the default HTTPS server for unknown names. The application servers are separate files:
+#   /etc/nginx/control/sites/<id>.conf      sites from the dashboard (rendered by cordon-control from sites.json)
+#   /etc/nginx/ingest/<id>/ingest.conf      their ingest hosts (mutual TLS)
+#   /etc/nginx/conf.d/zz-env-site.conf      fallback from .env (DOMAIN → UPSTREAM) while no site is rendered
+# (see entrypoint/90-cordon.sh and templates-fallback/site-env.conf.template). No env placeholders in this file.
+# ─────────────────────────────────────────────────────────────
+
+# ── Access log: client IP, status, duration – also the input for Fail2Ban ─────
+log_format cordon '$remote_addr - [$time_local] "$request_method $request_uri $server_protocol" '
+                '$status $body_bytes_sent rt=$request_time geo=$geo_ok ban=$cordon_banned mode=$cordon_lock '
+                'allow=$cordon_allow host="$host" ua="$http_user_agent" up="$upstream_status"';
+# up="-" means nginx answered itself (e.g. ModSecurity 403) – Fail2Ban's cordon-modsec jail keys on that.
+# The address Fail2Ban bans is always $remote_addr at the start of the line, never text a client sent.
+# geo= and ban= stay the raw values (they show the address would be blocked); allow= shows the allowlist flags
+# that applied (empty = not allowlisted).
+# Sites log with their own format: this one plus " uar=… bot=…" at the line end (user-agent rule that applied, mark of the
+# bot check) – after " login=…" on login paths. The maps and formats stand in the site files (renderSite() in
+# monitor/control/sites.mjs, templates-fallback/site-env.conf.template); nothing in this file refers to them.
+
+# ── Block lists: Fail2Ban (automatic), permanent (manual) and threat lists ─────
+geo $cordon_banned {
+    default 0;
+    # (no variables or wildcards allowed inside "geo" – setup.sh / deploy.sh create all four files)
+    include /etc/nginx/blocklist/threat.conf;              # threat lists from Cordon (value 2, logged as ban=2) – first, so own bans win on duplicates
+    include /etc/nginx/blocklist/fail2ban.conf;            # temporary (Fail2Ban)
+    include /etc/nginx/blocklist/fail2ban-permanent.conf;  # permanent (Fail2Ban, repeat offenders)
+    include /etc/nginx/blocklist/manual.conf;              # permanent (manual, ./cordon.sh ban)
+}
+
+# ── Geo blocking: country filter (Cordon → Settings → Countries, else GEO_ALLOW; geo-update.sh) + private networks ─
+# allow mode: listed networks "1"; block mode: 0.0.0.0/0 and ::/0 "1", listed networks "0" (the more specific prefix wins)
+geo $geo_ok {
+    default 0;
+    127.0.0.0/8     1;
+    10.0.0.0/8      1;
+    172.16.0.0/12   1;
+    192.168.0.0/16  1;
+    100.64.0.0/10   1;
+    ::1/128         1;
+    fc00::/7        1;
+    include /etc/nginx/geo/allow.conf;
+    # extra local networks (LOCAL_NETS): allowed like the private networks – scripts/local-nets.sh
+    include /etc/nginx/conf.d/cordon-local-nets.inc;
+    # networks shared with applications (Docker): never allowed, although private – scripts/app-nets.sh
+    include /etc/nginx/conf.d/cordon-app-nets.inc;
+}
+
+# ── Allowlist (Cordon → Allowlist; the control agent writes data/control/allowlist.conf) ─────────────
+# One line per entry:  <cidr> "<flags>";  flags (fixed order): f = Fail2Ban ignores it (Fail2Ban's own config),
+# r = no rate limits, b = block lists do not apply, g = country filter does not apply. The WAF setting per entry is
+# handled by ModSecurity itself (REQUEST-900 rules 10050/10051). geo picks the most specific prefix, so a /32 inside an
+# allowlisted /16 gets only its own flags. The file must exist (setup.sh / migrate.sh create it); lockdown and
+# maintenance ($cordon_lock) are never affected. The name must not match the "mode*.conf" include below.
+geo $cordon_allow {
+    default "";
+    include /etc/nginx/control/allowlist.conf;
+}
+map $cordon_allow $cordon_allow_bans { "~b" 1; default 0; }
+map $cordon_allow $cordon_allow_geo  { "~g" 1; default 0; }
+map $cordon_allow $cordon_allow_rate { "~r" 1; default 0; }
+# blocked = listed in a block list ($cordon_banned 1 or 2) and not allowlisted with "b"
+map "$cordon_banned:$cordon_allow_bans" $cordon_block {
+    "~^0:"  0;
+    "~:1$"  0;
+    default 1;
+}
+# country filter passed = allowed country/private network ($geo_ok 1) or allowlisted with "g"
+map "$geo_ok:$cordon_allow_geo" $cordon_geo_ok {
+    "~^1:"  1;
+    "~:1$"  1;
+    default 0;
+}
+
+# ── Limits ────────────────────────────────────────────────────
+# general limit per IP (static files excluded); login limit only for POST – an empty key means "not limited"
+# (allowlist entries with "r" skip both)
+map "$request_method:$cordon_allow_rate" $cordon_auth_key {
+    "POST:0" $binary_remote_addr;
+    default  "";
+}
+# Never limit own networks (LAN, VPN) – apps like Next.js prefetch many pages while navigating
+geo $cordon_internal {
+    default 0;
+    10.0.0.0/8 1;
+    172.16.0.0/12 1;
+    192.168.0.0/16 1;
+    127.0.0.0/8 1;
+    # extra local networks (LOCAL_NETS, e.g. a VPN outside the private ranges) – scripts/local-nets.sh
+    include /etc/nginx/conf.d/cordon-local-nets.inc;
+    # … but not the networks shared with applications (Docker): they get limits, lockdown and maintenance like the
+    # internet (scripts/app-nets.sh; the more specific prefix wins)
+    include /etc/nginx/conf.d/cordon-app-nets.inc;
+}
+# ── Operating mode (written by Cordon to data/control/mode.conf) ─────────
+# File missing/empty → normal. Lockdown: "0 444;" (no answer from outside) · Maintenance: "0 503;" (maintenance page)
+# LAN/VPN ($cordon_internal = 1) are never affected. The watcher (watch.sh) reloads nginx when the file changes.
+map $cordon_internal $cordon_lock_base {
+    default 0;
+    1       0;
+    include /etc/nginx/control/mode*.conf;
+}
+map "$cordon_lock_base:$uri" $cordon_lock {
+    volatile;                       # re-evaluate after the internal redirect to the maintenance page
+    default                         0;
+    "~^444:"                        444;
+    "~^503:/__maintenance\.html$"   0;
+    "~^503:"                        503;
+}
+# own networks ($cordon_internal) and allowlist entries with "r" are not limited (cordon_general, cordon_conn)
+map "$cordon_internal:$cordon_allow_rate" $cordon_limit_key {
+    "0:0"   $binary_remote_addr;
+    default "";
+}
+limit_req_zone  $cordon_limit_key zone=cordon_general:20m rate=20r/s;
+limit_req_zone  $cordon_auth_key      zone=cordon_auth:10m    rate=10r/m;
+limit_conn_zone $cordon_limit_key zone=cordon_conn:10m;
+limit_req_status  429;
+limit_conn_status 429;
+
+# Only WebSocket upgrades reach the application (no h2c or other protocol switches past the WAF)
+map $http_upgrade $cordon_connection_upgrade {
+    default        close;
+    "~*^websocket$" upgrade;
+}
+map $http_upgrade $cordon_upgrade {
+    default        "";
+    "~*^websocket$" websocket;
+}
+
+# Base hardening (server_tokens, timeouts) lives per server in /etc/nginx/cordon/base.conf – the image already sets
+# some of these in the http context, setting them twice would be an error.
+
+# resolver: set by the OWASP image itself (91-update-resolver.sh) – do not set it again here,
+# otherwise nginx fails with "directive is duplicate".
+
+# ═════════════════════════════════════════════════════════════
+# HTTP (internal only, port 80 is NOT open to the outside): redirect to HTTPS, same host name
+# (a name no site serves is refused by the default HTTPS server below)
+# ═════════════════════════════════════════════════════════════
+server {
+    listen 80 default_server;
+    # container health check (from inside only) – HTTPS deliberately refuses requests without SNI
+    location = /nginx-health { allow 127.0.0.1; deny all; access_log off; return 200 "ok\n"; }
+    server_name _;
+    include /etc/nginx/cordon/base.conf;
+
+    modsecurity off;
+    access_log /var/log/nginx/cordon.access.log cordon;
+    error_log  /var/log/nginx/cordon.error.log warn;
+
+
+    location / {
+        if ($cordon_block)      { return 444; }
+        if ($cordon_geo_ok = 0) { return 444; }
+        return 301 https://$host$request_uri;
+    }
+}
+
+# HTTP/2 is on for every HTTPS server (here, the rendered sites, the ingest hosts and the env fallback). It needs nginx
+# 1.30.7 / 1.31.9 or newer (CVE-2026-123007, CVE-2026-123633) – nginx/Dockerfile refuses an older base image. HTTP/3
+# stays off: no quic listener anywhere.
+
+# ═════════════════════════════════════════════════════════════
+# HTTPS – unknown host names (IP scans, foreign domains): reject the TLS handshake
+# ═════════════════════════════════════════════════════════════
+server {
+    listen 443 ssl default_server;
+    http2 on;
+    server_name _;
+    include /etc/nginx/cordon/base.conf;
+    ssl_reject_handshake on;
+    # A client can name the real domain in the TLS handshake (SNI) and then send another Host header (e.g. the
+    # public IP) – nginx picks the server by Host after the handshake, so such requests land here despite
+    # ssl_reject_handshake. Nothing is ever forwarded from this server: close everything right away (Fail2Ban
+    # counts the 444) and skip the WAF, which would only log noise like 920350 "Host header is a numeric IP".
+    modsecurity off;
+    return 444;
+    # plain HTTP sent to port 443 (typical for scanners): close without answer (444) instead of 400 –
+    # so Fail2Ban counts these attempts
+    error_page 497 = @close;
+    location @close { return 444; }
+    access_log /var/log/nginx/cordon.access.log cordon;
+    error_log  /var/log/nginx/cordon.error.log warn;
+}
+
+# ═════════════════════════════════════════════════════════════
+# HTTPS – applications: one server per site (dashboard) and per ingest host. A glob that matches nothing is fine,
+# then only the env fallback (conf.d/zz-env-site.conf) or nothing at all serves requests.
+# ═════════════════════════════════════════════════════════════
+include /etc/nginx/control/sites/*.conf;
+include /etc/nginx/ingest/*/ingest.conf;

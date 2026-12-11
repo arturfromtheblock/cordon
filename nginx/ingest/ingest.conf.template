@@ -1,0 +1,98 @@
+# ─────────────────────────────────────────────────────────────
+# Ingest host for POS agents (mutual TLS). Rendered by entrypoint/90-cordon.sh ONLY when INGEST_DOMAIN is set and all
+# files below exist in data/ingest/ – otherwise nginx starts without this block.
+#
+# The host name is INTERNAL (no public DNS record): agents connect to the public IP and send the name as SNI / Host.
+# The application host is not affected – browsers are never asked for a certificate.
+#
+# Placeholders (envsubst, explicit list): ${INGEST_DOMAIN}  ${UPSTREAM}  ${INGEST_PROXY_TOKEN}
+#
+# Files in data/ingest/ (mounted at /etc/nginx/ingest, never commit them):
+#   server.crt, server.key   server certificate from the private CA (issue-server-cert.sh in the agent repo)
+#   agent-ca.crt, agent-ca.crl                           client certificate check
+#   allow.conf               allowlisted agent IPs, one per line:  203.0.113.10 1;
+#
+# Layers: TLS + private server certificate → client certificate REQUIRED (agent CA + CRL) → source IP allowlist
+# (everything else: closed without answer, 444) → POST to the two ingest paths only, 4 MB, rate limit →
+# the application verifies proxy token, certificate fingerprint, HMAC signature, timestamp, nonce and schema.
+# ─────────────────────────────────────────────────────────────
+
+geo $ingest_ip_ok {
+    default 0;
+    include /etc/nginx/ingest/allow.conf;
+}
+
+limit_req_zone $binary_remote_addr zone=ingest:1m rate=5r/s;
+# bodies are kept in memory (see client_body_buffer_size below): cap how many requests per agent IP may be open at once
+limit_conn_zone $binary_remote_addr zone=ingest_conn:1m;
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${INGEST_DOMAIN};
+
+    include /etc/nginx/cordon/base.conf;
+
+    ssl_certificate     /etc/nginx/ingest/server.crt;
+    ssl_certificate_key /etc/nginx/ingest/server.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_session_tickets off;
+    ssl_early_data      off;
+
+    ssl_client_certificate /etc/nginx/ingest/agent-ca.crt;
+    ssl_crl                /etc/nginx/ingest/agent-ca.crl;
+    ssl_verify_client      on;
+    ssl_verify_depth       1;
+
+    access_log /var/log/nginx/cordon.access.log cordon;
+    error_log  /var/log/nginx/cordon.error.log warn;
+
+    # missing/invalid client certificate (495/496), plain HTTP (497), malformed requests: close without answer
+    error_page 400 414 431 494 495 496 497 = @close;
+    location @close { return 444; }
+
+    # JSON with free text causes CRS false positives; only authenticated, allowlisted agents get here and the
+    # application validates the payload strictly
+    modsecurity off;
+
+    if ($cordon_banned)       { return 444; }
+    # operating mode (Cordon) applies here too: lockdown → no answer, maintenance → 503 (agents retry later)
+    if ($cordon_lock = 444)   { return 444; }
+    if ($cordon_lock = 503)   { return 503; }
+    if ($ingest_ip_ok = 0)  { return 444; }
+    if ($request_method != POST) { return 444; }
+    # the location below matches the normalised $uri, but the application receives the raw URI – accept exactly the
+    # two ingest paths as sent ("/api/admin/x%2F..%2F..%2Fingest/v1/batches" would otherwise pass the location check)
+    if ($request_uri !~ "^/api/ingest/v1/(batches|heartbeat)(\?|$)") { return 444; }
+
+    client_max_body_size 4m;
+    # keep the whole batch in memory (same limit as above): bigger bodies would go to a temporary file first,
+    # and nginx logs a warning for every such request
+    client_body_buffer_size 4m;
+    # … so bound the total as well: at most 16 open requests per agent IP (HTTP/2 streams count one by one, 64 MB max).
+    # client_body_timeout comes from base.conf (included above) – setting it here again would be a duplicate and break nginx -t
+    limit_conn ingest_conn 16;
+    limit_conn_status 429;
+    limit_req zone=ingest burst=100 nodelay;
+    limit_req_status 429;
+
+    proxy_connect_timeout 10s;
+    proxy_read_timeout    60s;
+    proxy_send_timeout    60s;
+
+    set $app_up http://${UPSTREAM};
+
+    location ~ ^/api/ingest/v1/(batches|heartbeat)$ {
+        proxy_pass $app_up;
+        include /etc/nginx/cordon/proxy.conf;
+        # proxy.conf drops the application's X-Content-Type-Options / Referrer-Policy – nginx sets them here instead
+        include /etc/nginx/cordon/headers.conf;
+        # facts about the TLS client, set by nginx only (proxy.conf clears client-supplied headers of the same name;
+        # a header set to "" is not sent, so these later lines are the ones that reach the application)
+        proxy_set_header X-Ingest-Proxy-Token   "${INGEST_PROXY_TOKEN}";
+        proxy_set_header X-Ingest-Client-Verify $ssl_client_verify;
+        proxy_set_header X-Ingest-Client-Cert   $ssl_client_escaped_cert;
+    }
+
+    location / { return 444; }
+}

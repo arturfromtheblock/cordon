@@ -1,0 +1,227 @@
+// Sign-in: email + password (scrypt), session as httpOnly cookie (only its SHA-256 is stored in the DB).
+import crypto from 'node:crypto';
+import { cookies, headers } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { db, get, run } from './db';
+import { audit } from './audit';
+import { loadUser, sessionCookieOptions, sessionIdOf, SESSION_MS, type User } from './auth-db';
+import { emailOk } from './email';
+import { can, type Permission } from './permissions';
+import { ROLE_ADMIN } from './schema';
+import { hashPassword, verifyPassword, passwordProblem, MIN_PASSWORD } from './password-rules';
+import { setUserPassword } from './tokens';
+import { demoRefuses } from './demo-flag';
+import { checkDemoConflict } from './demo-guard';
+import { originOk } from './origin';
+
+export const COOKIE = 'cordon_session';
+const MAX_FAILS = 5;
+const FAIL_WINDOW_MS = 15 * 60000;
+
+const SEEN_EVERY_MS = 5 * 60000;
+
+export type { User };
+
+// ── Passwords ─────────────────────────────────────────────────
+// hashing and rules live in lib/password-rules.ts (pure); re-exported so existing imports keep working
+export { hashPassword, verifyPassword, passwordProblem, MIN_PASSWORD };
+// same computing time even if the email is unknown
+const DUMMY = hashPassword(crypto.randomBytes(16).toString('hex'));
+
+/** Creates the initial account on first start (password must be changed after signing in).
+ *  There is no default password: setup.sh generates a random one – a known default would let whoever
+ *  reaches the sign-in page first take the account. */
+const WEAK_INITIAL = new Set(['123456', '12345678', 'password', 'changeme', 'admin']);
+export function seedAdmin() {
+  if (checkDemoConflict(db())) return;
+  const n = get<{ n: number }>('SELECT COUNT(*) AS n FROM users')!.n;
+  if (n > 0) return;
+  const email = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  const pw = process.env.ADMIN_INITIAL_PASSWORD || '';
+  if (!emailOk(email) || pw.length < MIN_PASSWORD || WEAK_INITIAL.has(pw)) {
+    console.error(`[auth] NO initial account created: set ADMIN_EMAIL and a random ADMIN_INITIAL_PASSWORD (at least ${MIN_PASSWORD} characters) in monitor/.env – monitor/setup.sh generates one`);
+    return;
+  }
+  const now = Date.now();
+  run('INSERT INTO users(email, pw_hash, must_change, created_at, updated_at, role_id) VALUES (?,?,1,?,?,?)', email, hashPassword(pw), now, now, ROLE_ADMIN);
+  console.log(`[auth] initial account ${email} created – password must be changed after the first sign-in`);
+}
+
+// ── Sign-in ───────────────────────────────────────────────────
+// The front door (launch.mjs) passes the real client address as x-cordon-client-ip; Next.js itself only listens on
+// 127.0.0.1, so the header cannot come from outside. Limits within 15 minutes: 5 failures per email address from the
+// same client address and 10 per client address. Counting per email alone would let anyone on the LAN lock an
+// operator out (5 wrong guesses → even the correct password is refused). The overall count only slows failing attempts down (failureDelay) – it never blocks
+// correct credentials, otherwise anyone on the LAN could lock every operator out.
+const MAX_FAILS_IP = 10;
+const MAX_FAILS_TOTAL = 30;
+export async function clientIp(): Promise<string> {
+  const ip = (await headers()).get('x-cordon-client-ip') ?? '';
+  return /^[0-9a-fA-F:.]{2,45}$/.test(ip) ? ip : '-';
+}
+/** email = null: per-address limit only (passkeys – nothing to guess per account) */
+export function tooManyFailures(email: string | null, ip = '-'): boolean {
+  const since = Date.now() - FAIL_WINDOW_MS;
+  const e = email === null ? { n: 0 } : get<{ n: number }>('SELECT COUNT(*) AS n FROM login_failures WHERE ts > ? AND email = ? AND ip = ?', since, email.trim().toLowerCase(), ip)!;
+  const i = ip === '-' ? { n: 0 } : get<{ n: number }>('SELECT COUNT(*) AS n FROM login_failures WHERE ts > ? AND ip = ?', since, ip)!;
+  return e.n >= MAX_FAILS || i.n >= MAX_FAILS_IP;
+}
+/** Many failures overall: answer failing attempts a little later (does not affect correct sign-ins) */
+export async function failureDelay() {
+  const t = get<{ n: number }>('SELECT COUNT(*) AS n FROM login_failures WHERE ts > ?', Date.now() - FAIL_WINDOW_MS)!;
+  if (t.n >= MAX_FAILS_TOTAL) await new Promise((r) => setTimeout(r, 1500));
+}
+export function recordFailure(email: string, ip = '-') {
+  run('INSERT INTO login_failures(ts, ip, email) VALUES (?,?,?)', Date.now(), ip, email.trim().toLowerCase().slice(0, 200));
+}
+
+/** The person with current role and permissions; null when unknown or blocked */
+export function userById(id: number): User | null {
+  // demo data and real data never mix: on a conflict (lib/demo-guard.ts) nobody is signed in
+  if (checkDemoConflict(db())) return null;
+  return loadUser(db(), id);
+}
+
+/** A blocked person gets the same answer as a wrong password (and counts as a failure). 'disabled' = right password
+ *  of a disabled account: the refusal is already in the audit log, so the caller writes no 'Sign-in failed' row. */
+export function checkCredentials(email: string, pw: string, ip = '-'): User | 'disabled' | null {
+  const u = get<{ id: number; email: string; pw_hash: string; disabled_at: number | null }>(
+    'SELECT id, email, pw_hash, disabled_at FROM users WHERE email = ?', email.trim().toLowerCase());
+  // a non-scrypt hash (pending reset: 'disabled$') still costs one scrypt run, so it is not observable by timing
+  const ok = verifyPassword(pw, u && u.pw_hash.startsWith('scrypt$') ? u.pw_hash : DUMMY) && !!u;
+  const user = ok ? userById(u!.id) : null;
+  if (!user) {
+    recordFailure(email, ip);
+    if (ok && u!.disabled_at !== null) {
+      audit(u!.email, 'Sign-in refused (disabled)', ip === '-' ? null : ip, null, false);
+      return 'disabled';
+    }
+    return null;
+  }
+  return user;
+}
+
+export async function createSession(userId: number, userAgent: string | null, ip: string) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  const id = sessionIdOf(token);
+  const now = Date.now();
+  const addr = ip === '-' ? null : ip;
+  run('INSERT INTO sessions(id, user_id, created_at, expires_at, agent, ip, last_seen) VALUES (?,?,?,?,?,?,?)',
+    id, userId, now, now + SESSION_MS, userAgent ? userAgent.slice(0, 200) : null, addr, now);
+  run('UPDATE users SET last_login_at = ?, last_login_ip = ? WHERE id = ?', now, addr, userId);
+  (await cookies()).set(COOKIE, token, sessionCookieOptions(process.env.COOKIE_SECURE === '1'));
+}
+
+export async function destroySession() {
+  const c = await cookies();
+  const t = c.get(COOKIE)?.value;
+  if (t) run('DELETE FROM sessions WHERE id = ?', sessionIdOf(t));
+  c.delete(COOKIE);
+}
+
+/** Current user or null (also null when blocked). Sessions end 12 h after sign-in – the cookie has the same lifetime
+ *  and is not renewed, so extending the session in the database only kept stolen cookies alive (no sliding expiry).
+ *  last_seen is only for the session list; written at most every 5 minutes. */
+export async function currentUser(): Promise<User | null> {
+  const t = (await cookies()).get(COOKIE)?.value;
+  if (!t) return null;
+  const id = sessionIdOf(t);
+  const now = Date.now();
+  const s = get<{ user_id: number; expires_at: number; last_seen: number | null }>(
+    'SELECT user_id, expires_at, last_seen FROM sessions WHERE id = ?', id);
+  if (!s || s.expires_at < now) return null;
+  const u = userById(s.user_id);
+  if (!u) return null;
+  if (s.last_seen === null || s.last_seen < now - SEEN_EVERY_MS) run('UPDATE sessions SET last_seen = ? WHERE id = ?', now, id);
+  return u;
+}
+
+/** For pages: redirect to sign-in when not signed in */
+export async function requireUser(): Promise<User> {
+  const u = await currentUser();
+  if (!u) redirect('/login');
+  return u;
+}
+
+/** For dashboard pages: every page.tsx calls this itself. The (dash) layout is skipped when the browser navigates
+ *  between pages (Next.js only renders the changed segment), so a check in the layout alone does not protect pages.
+ *  null = initial password not changed yet (the layout shows the password dialog, pages show nothing). */
+export async function pageUser(): Promise<User | null> {
+  const u = await requireUser();
+  return u.must_change ? null : u;
+}
+
+export { originOk };
+
+/** originOk for the request headers */
+export function sameOrigin(h: Headers, read = false): boolean {
+  return originOk(h.get('origin'), h.get('host'), h.get('sec-fetch-site'), read);
+}
+
+/** 403 (and an audit entry) when the role lacks the permission, else null. For routes whose need depends on the
+ *  request body (/api/control); everything else passes `need` to apiUser. */
+export async function requirePermission(u: User, need: Permission): Promise<Response | null> {
+  if (can(u.perms, need)) return null;
+  audit(u.email, `Action refused (${need})`, null, null, false, 'role');
+  return refusal('err.api.notAllowed', 403);
+}
+
+/** { error } in the language of the person asking (session setting, else Accept-Language). Imported on demand:
+ *  lib/i18n/server.ts itself imports this module. */
+async function refusal(key: 'err.api.notAllowed' | 'err.api.origin' | 'err.api.signIn' | 'err.api.setPassword' | 'demo.blocked', status: number): Promise<Response> {
+  const { getT } = await import('./i18n/server');
+  return Response.json({ error: (await getT()).t(key) }, { status });
+}
+
+/** For APIs: signed in, same origin, initial password change done and the permission `need`
+ *  (null = only signed in, e.g. the own account). `need` is required so every route decides.
+ *  `read: true` only in GET handlers (lib/origin.ts: reads over plain HTTP carry no Origin). */
+export async function apiUser(opts: { need: Permission | null; allowMustChange?: boolean; read?: true }): Promise<User | Response> {
+  const h = await headers();
+  if (!sameOrigin(h, opts.read === true)) return refusal('err.api.origin', 403);
+  const u = await currentUser();
+  if (!u) return refusal('err.api.signIn', 401);
+  if (u.must_change && !opts.allowMustChange) return refusal('err.api.setPassword', 403);
+  if (opts.need !== null) return (await requirePermission(u, opts.need)) ?? u;
+  return u;
+}
+
+/** After the request body was read: the same checks as apiUser once more, on the session and the person as they are
+ *  now. apiUser answers when the headers arrive; the body can follow up to two minutes later (launch.mjs), and a person
+ *  locked, signed out or given a smaller role meanwhile must not finish the request on that earlier answer.
+ *  Returns the current person (use it from here on) or the refusal. */
+export async function stillAllowed(u: User, opts: { need: Permission | null; allowMustChange?: boolean; demoOk?: boolean }): Promise<User | Response> {
+  // demo mode: every route that changes something passes here after reading its body – refused, except the person's own
+  // language and appearance, and the site check of the new-site wizard, which writes nothing (demoOk). The public
+  // link routes (invite, reset) refuse in lib/link-pages.ts.
+  if (demoRefuses(opts)) return refusal('demo.blocked', 403);
+  const now = await currentUser();
+  if (!now || now.id !== u.id) return refusal('err.api.signIn', 401);
+  if (now.must_change && !opts.allowMustChange) return refusal('err.api.setPassword', 403);
+  if (opts.need !== null) return (await requirePermission(now, opts.need)) ?? now;
+  return now;
+}
+
+/** Sets the person's own password and invalidates their open reset links (lib/tokens.ts setUserPassword) */
+export function setPassword(userId: number, pw: string) {
+  setUserPassword(db(), userId, pw);
+}
+
+/** Full id of the session this request uses (SHA-256 of the cookie; '' cookie when there is none) */
+export async function currentSessionId(): Promise<string> {
+  return sessionIdOf((await cookies()).get(COOKIE)?.value ?? '');
+}
+
+/** Password re-check for sensitive actions; after 10 wrong entries in 15 minutes it refuses for a while,
+ *  so a stolen session cannot be used to guess the password. */
+const MAX_STEPUP_FAILS = 10;
+export function passwordOk(userId: number, pw: string): boolean {
+  const key = `step-up:${userId}`;
+  const fails = get<{ n: number }>('SELECT COUNT(*) AS n FROM login_failures WHERE ts > ? AND email = ?', Date.now() - FAIL_WINDOW_MS, key)!.n;
+  if (fails >= MAX_STEPUP_FAILS) return false;
+  // a locked person's password no longer confirms anything (a request opened before the lock must not finish)
+  const u = get<{ pw_hash: string }>('SELECT pw_hash FROM users WHERE id = ? AND disabled_at IS NULL', userId);
+  const ok = !!u && typeof pw === 'string' && pw.length <= 200 && verifyPassword(pw, u.pw_hash);
+  if (!ok) recordFailure(key);
+  return ok;
+}

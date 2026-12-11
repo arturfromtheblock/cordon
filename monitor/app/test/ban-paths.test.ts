@@ -1,0 +1,193 @@
+// Monitor side of the ban paths. The shared cases (test/fixtures/ban-path-cases.json) run here and in the agent's suite
+// (monitor/control/test/ban-paths.test.mjs); every case is also run through the agent's module and both must agree.
+// On top: the templates, the messages, the operations, the conflict with site paths, the preview and the POST logic.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { SCHEMA } from '../lib/db.ts';
+import { migrate } from '../lib/schema.ts';
+import {
+  applyBanPathOp, BanPathConflictError, BanPathError, BanPathOpError, banPathHits, banPathProblem, banPathRegex, checkBanPath, checkBanPaths,
+  cleanBanPaths, ORDINARY_PATHS, siteConflict, type BanPathSet,
+} from '../lib/ban-paths.ts';
+import { BP_PRESETS, bpPresetById, bpPresetMissing } from '../lib/ban-path-presets.ts';
+import { bpMessage, knownBpMessage } from '../lib/ban-path-messages.ts';
+import { bpPreview, bpRuleHits, likeFilter, uriPath } from '../lib/ban-path-preview.ts';
+import { runBanPathsOp, sitePaths, type BpAgentAnswer } from '../lib/ban-paths-run.ts';
+import { makeT } from '../lib/i18n/index.ts';
+// @ts-expect-error – plain JS module of the control agent (no types); used only for the parity check
+import * as agent from '../../control/ban-paths.mjs';
+
+type RuleCase = { name: string; rule: unknown; ok: boolean; error?: string };
+type SetCase = { name: string; set?: unknown; generate?: number; ok: boolean; error?: string };
+type MatchCase = { path: string; hits: string[]; misses: string[] };
+const F = JSON.parse(readFileSync(new URL('./fixtures/ban-path-cases.json', import.meta.url), 'utf8')) as
+  { rules: RuleCase[]; sets: SetCase[]; match: MatchCase[]; render: { rules: unknown[]; lines: string[] } };
+const setOf = (c: SetCase) => (c.generate !== undefined ? { rules: Array.from({ length: c.generate }, (_, i) => ({ path: `/trap-${String(i).padStart(4, '0')}.php` })) } : c.set);
+const messageOf = (fn: () => unknown): string | null => { try { fn(); return null; } catch (e) { return (e as Error).message; } };
+const en = makeT('en').t, de = makeT('de').t;
+
+test('fixture: every rule case (and the agent agrees)', () => {
+  assert.ok(F.rules.length >= 25);
+  for (const c of F.rules) {
+    const mine = messageOf(() => checkBanPath(c.rule));
+    assert.equal(mine, c.ok ? null : c.error, c.name);
+    assert.equal(messageOf(() => agent.checkBanPath(c.rule)), mine, `agent: ${c.name}`);
+    if (c.ok) assert.deepEqual(agent.checkBanPath(c.rule), checkBanPath(c.rule), `agent output: ${c.name}`);
+    else assert.throws(() => checkBanPath(c.rule), BanPathError, c.name);
+  }
+});
+
+test('fixture: every set case (and the agent agrees)', () => {
+  for (const c of F.sets) {
+    const mine = messageOf(() => checkBanPaths(setOf(c)));
+    assert.equal(mine, c.ok ? null : c.error, c.name);
+    assert.equal(messageOf(() => agent.checkBanPaths(setOf(c))), mine, `agent: ${c.name}`);
+  }
+});
+
+test('fixture: matching the way nginx compares $uri (same expression as the agent renders)', () => {
+  for (const c of F.match) {
+    assert.equal(banPathRegex(c.path), agent.banPathRegex(c.path), c.path);
+    for (const p of c.hits) assert.ok(banPathHits(c.path, p), `${c.path} → ${p}`);
+    for (const p of c.misses) assert.ok(!banPathHits(c.path, p), `${c.path} ↛ ${p}`);
+  }
+  assert.deepEqual(agent.renderBanPaths({ rules: F.render.rules }).trimEnd().split('\n'), F.render.lines);
+});
+
+test('ordinary paths: the same list as the agent, none hit by any template', () => {
+  assert.deepEqual([...ORDINARY_PATHS], agent.ORDINARY_PATHS);
+  for (const p of BP_PRESETS) for (const x of p.paths) for (const o of ORDINARY_PATHS) assert.ok(!banPathHits(x, o), `${x} hits ${o}`);
+});
+
+test('templates: valid, no path twice, labels in both languages, first two = the agent\'s default set', () => {
+  const all = BP_PRESETS.flatMap((p) => p.paths);
+  assert.equal(new Set(all.map((x) => x.toLowerCase())).size, all.length);
+  checkBanPaths({ rules: all.map((path) => ({ path })) });
+  for (const p of BP_PRESETS) { assert.ok(en(p.labelKey) !== p.labelKey); assert.ok(de(p.labelKey) !== en(p.labelKey) || p.id === 'wordpress'); }
+  assert.deepEqual([...BP_PRESETS[0].paths, ...BP_PRESETS[1].paths], agent.DEFAULT_BAN_PATHS);
+  assert.equal(bpPresetById('vcs'), BP_PRESETS[0]);
+  assert.equal(bpPresetById('x'), null);
+  assert.deepEqual(bpPresetMissing(BP_PRESETS[0], [{ path: '**/.GIT/' }]), ['**/.svn/', '**/.hg/', '**/.bzr/']);
+  // the attack paths the request names are all covered
+  for (const p of ['/.git/HEAD', '/.git/config', '/.env']) assert.ok(all.some((x) => banPathHits(x, p)), p);
+});
+
+test('messages: every validator message has a text in both languages', () => {
+  for (const c of [...F.rules, ...F.sets]) if (!c.ok) {
+    assert.ok(knownBpMessage(c.error!), c.error);
+    assert.notEqual(bpMessage(c.error, de), c.error);
+  }
+  assert.equal(bpMessage('Path: 2–100 characters', de), 'Der Pfad braucht 2–100 Zeichen.');
+  assert.equal(bpMessage(undefined, en), en('bp.err.setting'));
+});
+
+test('site conflict: a pattern that hits a sign-in, special, health or skip path of a site is named', () => {
+  const sites = [{ id: 'main', paths: ['/login', '/api/hooks/*', '/status/health', '/feeds/'] }];
+  assert.equal(siteConflict('**/.git/', sites), null);
+  assert.equal(siteConflict('/logi*', sites), 'main: /login');
+  assert.equal(siteConflict('/api/hooks/', sites), 'main: /api/hooks/*');
+  assert.equal(siteConflict('/feeds/', sites), 'main: /feeds/');
+  const site = { id: 'shop', authPaths: ['/admin/login'], hiddenPaths: ['/api/health'], special: [{ path: '/upload', kind: 'upload', timeoutS: 60 }], healthPath: '/', botCheck: { skipPaths: ['/rss'] }, wafRawBodyPaths: [] };
+  assert.deepEqual(sitePaths([site as never]), [{ id: 'shop', paths: ['/admin/login', '/api/health', '/upload', '/rss'] }]);
+  assert.deepEqual(sitePaths(null), []);
+});
+
+const base: BanPathSet = { rules: [{ path: '/.env', note: '', by: 'a@example.com', at: '2026-12-01T10:00:00Z' }] };
+const NOW = new Date('2026-12-02T10:00:00.123Z');
+
+test('operations: add sets who and when, preset skips existing paths, remove ignores case, conflicts and nonsense refused', () => {
+  const a = applyBanPathOp(base, { op: 'add', rule: { path: ' /.git/ ', note: ' x ', by: 'forged', at: '2000-01-01T00:00:00Z' } }, NOW, 'me@example.com');
+  assert.deepEqual(a.set.rules[1], { path: '/.git/', note: 'x', by: 'me@example.com', at: '2026-12-02T10:00:00Z' });
+  assert.deepEqual(a.set.rules[0], base.rules[0]);
+  const p = applyBanPathOp(base, { op: 'preset', rules: [{ path: '/.ENV' }, { path: '/.git/' }, { path: '/.git/' }] }, NOW, 'me@example.com');
+  assert.deepEqual(p.paths, ['/.git/']);
+  assert.throws(() => applyBanPathOp(base, { op: 'preset', rules: [{ path: '/.env' }] }, NOW, 'me'), (e) => e instanceof BanPathOpError && e.code === 'nothing');
+  assert.deepEqual(applyBanPathOp(base, { op: 'remove', path: '/.ENV' }, NOW, 'me').set.rules, []);
+  assert.throws(() => applyBanPathOp(base, { op: 'remove', path: '/x' }, NOW, 'me'), (e) => e instanceof BanPathOpError && e.code === 'notFound');
+  assert.throws(() => applyBanPathOp(base, { op: 'drop' }, NOW, 'me'), (e) => e instanceof BanPathOpError && e.code === 'op');
+  assert.throws(() => applyBanPathOp(base, { op: 'add', rule: { path: '/.env' } }, NOW, 'me'), (e) => e instanceof BanPathError && e.message === 'Duplicate rule');
+  assert.throws(() => applyBanPathOp(base, { op: 'add', rule: { path: '/admin/' } }, NOW, 'me', [{ id: 'main', paths: ['/admin/login'] }]), BanPathConflictError);
+  assert.equal(banPathProblem({ path: '/' }), 'Path: 2–100 characters');
+  assert.equal(banPathProblem({ path: '/.env' }), null);
+});
+
+test('clean: lenient copy of what the agent returned', () => {
+  assert.equal(cleanBanPaths(null), null);
+  assert.deepEqual(cleanBanPaths({ rules: [{ path: '/.env', note: 3, by: '', at: 'x' }, { path: 'a b' }, 'x'] }), { rules: [{ path: '/.env', note: '', by: null, at: null }] });
+});
+
+function freshDb(): DatabaseSync {
+  const d = new DatabaseSync(':memory:');
+  d.exec(SCHEMA);
+  migrate(d);
+  return d;
+}
+const add = (d: DatabaseSync, ts: number, uri: string, status: number, ip: string, cc: string | null = 'US') =>
+  d.prepare('INSERT INTO requests (ts, ip, cc, method, uri, status) VALUES (?, ?, ?, ?, ?, ?)').run(ts, ip, cc, 'GET', uri, status);
+
+test('preview and hits: decoded path without query, used and own-network requests counted, outside 24 h ignored', () => {
+  assert.equal(uriPath('/%2egit//config?x=1'), '/.git/config');
+  assert.equal(uriPath('/%zz/a'), '/%zz/a');
+  assert.equal(likeFilter('**/.git/'), '%git%');
+  assert.equal(likeFilter('/*.sql'), '%sql%');
+  assert.equal(likeFilter('/a_b%/'), '%a\\_b%');
+  const d = freshDb();
+  const now = Date.parse('2026-12-02T10:00:00Z');
+  add(d, now - 1000, '/.git/config', 444, '203.0.113.1');
+  add(d, now - 2000, '/%2Egit/HEAD', 444, '203.0.113.2');
+  add(d, now - 3000, '/app/.git/HEAD?x', 444, '203.0.113.2');
+  add(d, now - 4000, '/.github/workflows/ci.yml', 200, '203.0.113.3');
+  add(d, now - 5000, '/.git/HEAD', 200, '192.168.1.10', 'LAN');
+  add(d, now - 25 * 3600000, '/.git/config', 444, '203.0.113.9');
+  add(d, now - 6000, '/.env', 444, '198.51.100.7');
+  const p = bpPreview(d, '**/.git/', now);
+  assert.deepEqual({ n: p.n, ips: p.ips, used: p.used, own: p.own }, { n: 4, ips: 3, used: 1, own: 1 });
+  assert.deepEqual(p.top[0], { path: '/.git/HEAD', n: 2 });
+  assert.equal(bpPreview(d, '/.git/', now).n, 3);
+  const h = bpRuleHits(d, [{ path: '/.env' }, { path: '**/.git/' }, { path: '/.git/' }], now);
+  // the first rule in list order that hits a path counts it; the LAN request and the one 25 hours ago are not hits
+  assert.deepEqual([...h].sort(), [['**/.git/', 3], ['/.env', 1]]);
+});
+
+test('run: password first, group paths from the server list, conflicts refused, the whole set goes to the agent', async () => {
+  const calls: { method: string; path: string; body?: unknown }[] = [];
+  const audits: unknown[][] = [];
+  let set: BanPathSet = { rules: [] };
+  let answer: BpAgentAnswer | null = null;
+  const deps = {
+    agent: async (method: 'GET' | 'POST', path: string, body?: unknown): Promise<BpAgentAnswer> => {
+      calls.push({ method, path, body });
+      if (method === 'GET') return { ok: true, status: 200, data: { ...set } as Record<string, unknown> };
+      if (answer) return answer;
+      set = body as BanPathSet;
+      return { ok: true, status: 200, data: { ok: true } };
+    },
+    passwordOk: (_id: number, pw: string) => pw === 'pw',
+    audit: (...a: unknown[]) => { audits.push(a); },
+    now: () => NOW,
+    sites: () => [{ id: 'main', paths: ['/login', '/wp-admin/x'] }],
+  };
+  const me = { id: 1, email: 'me@example.com' };
+  assert.equal((await runBanPathsOp({ op: 'add', rule: { path: '/.env' } }, me, deps)).status, 403);
+  assert.equal(calls.length, 0);
+  assert.equal((await runBanPathsOp({ op: 'nope', password: 'pw' }, me, deps)).status, 400);
+  const r = await runBanPathsOp({ op: 'preset', group: 'vcs', paths: ['/'], password: 'pw' }, me, deps);
+  assert.equal(r.status, 200);
+  assert.deepEqual(set.rules.map((x) => x.path), BP_PRESETS[0].paths);
+  assert.ok(set.rules.every((x) => x.by === 'me@example.com' && x.note === 'preset'));
+  // the WordPress group hits a path the site uses → refused, nothing posted
+  const before = calls.length;
+  const w = await runBanPathsOp({ op: 'preset', group: 'wordpress', password: 'pw' }, me, deps);
+  assert.equal(w.status, 409);
+  assert.match(String(w.json.error), /main: \/wp-admin\/x/);
+  assert.equal(calls.filter((c) => c.method === 'POST').length, calls.slice(0, before).filter((c) => c.method === 'POST').length);
+  assert.equal((await runBanPathsOp({ op: 'remove', path: '**/.GIT/', password: 'pw' }, me, deps)).status, 200);
+  assert.equal(set.rules.length, 3);
+  answer = { ok: false, status: 422, data: { error: 'Duplicate rule' } };
+  const f = await runBanPathsOp({ op: 'add', rule: { path: '/.env' }, password: 'pw' }, me, { ...deps, t: de });
+  assert.deepEqual(f, { status: 422, json: { ok: false, error: 'Diesen Sperrpfad gibt es schon.' } });
+  assert.ok(audits.some((a) => a[1] === 'Ban paths added' && a[4] === true));
+  assert.ok(audits.some((a) => a[1] === 'Action refused (ban_rules)' && a[4] === false));
+});

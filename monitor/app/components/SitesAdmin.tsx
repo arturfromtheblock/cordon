@@ -1,0 +1,276 @@
+'use client';
+// Sites page: one card per site (domains, target, WAF mode, certificate, API ingest, applied or pending), the form to
+// add or edit a site, certificate requests with their job status, and deletion. Every change asks for the password;
+// the server checks the permission "sites" again. Dates and times come formatted from the server (no Intl here).
+import { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import type { Site } from '@/lib/sites';
+import type { JobView, SiteState } from '@/lib/sites-client';
+import type { BotState } from '@/lib/ua-rules-run';
+import { useT } from '@/lib/i18n/client';
+import { StepUpButton, send } from './StepUp';
+import { SiteForm } from './SiteForm';
+import { SiteWizard } from './SiteWizard';
+
+export interface SiteCardView {
+  site: Site;
+  state: SiteState | null;
+  cert: { mode: Site['cert']; ownPresent: boolean; expires: string | null; days: number | null; selfSigned: boolean | null };
+  /** renewal of an own certificate, text formatted on the server (null: shared certificate or agent state unknown) */
+  renewal: { tone: 'ok' | 'info' | 'warn' | 'bad'; text: string } | null;
+  /** the installed ingest server certificate runs out within 30 days or has expired (text formatted on the server) */
+  ingestCert: { tone: 'warn' | 'bad'; text: string } | null;
+  /** host name of the legacy ingest host (INGEST_DOMAIN from .env) nginx serves for this site's application; null = none */
+  legacyIngest: string | null;
+  updated: string | null;
+  /** target health from the agent (time formatted on the server); null = not checked yet */
+  health: { state: 'up' | 'down' | 'unknown'; ms: number | null; since: string | null } | null;
+  /** whole days left on the certificate in use (negative = expired); null = unknown */
+  certDaysLeft: number | null;
+  /** bot check of the last 24 hours, numbers formatted on the server; null = the site has no bot check */
+  bot: { checked: string; passed: string; notSolved: string } | null;
+}
+export type { JobView };
+interface Props {
+  sites: SiteCardView[]; jobs: JobView[]; jobsRunning: boolean; canEdit: boolean; agentOk: boolean; managed: boolean;
+  /** legacy ingest files are on the server (agent GET /sites legacyIngest) – only then can a site adopt them */
+  legacyIngest: boolean;
+  /** Let's Encrypt e-mail and ACME alias set (null = not known) */
+  acmeReady: boolean | null;
+  /** the global ModSecurity engine only logs (DetectionOnly): a site's "on" logs only too */
+  wafTrial: boolean;
+  /** certificate days at or below this are shown in amber (the notification threshold) */
+  certWarnDays: number;
+  /** can nginx run the bot check (script module and signing key)? */
+  botState: BotState;
+}
+
+const WAF_TONE = { on: 'ok', detect: 'warn', off: 'bad' } as const;
+const RENEW_TONE = { ok: '', info: 'muted', warn: 'c-warn', bad: 'c-bad' } as const;
+const JOB_TONE = { running: 'info', ok: 'ok', failed: 'bad', timeout: 'bad' } as const;
+
+/** state of the API ingest host for the badge */
+export function ingestStatus(s: Site, st: SiteState | null): 'off' | 'active' | 'incomplete' | 'disabled' {
+  if (!s.ingest) return 'off';
+  if (st?.ingest?.active) return 'active';
+  if (!s.ingest.enabled || !s.enabled) return 'disabled';
+  return 'incomplete';
+}
+
+function CertRequest({ id, disabled }: { id: string; disabled: boolean }) {
+  const router = useRouter();
+  const { t } = useT();
+  const [staging, setStaging] = useState(false);
+  const run = async (password: string) => {
+    const r = await send('/api/sites', 'POST', { action: 'cert', id, staging, password });
+    if (!r.ok) return r.error;
+    window.dispatchEvent(new Event('cordon-cert-job'));
+    router.refresh();
+    return null;
+  };
+  return (
+    <StepUpButton area="sites" label={t('sites.certRequest')} buttonClass="btn sm" disabled={disabled} hint={disabled ? t('sites.certNeedsAcme') : undefined}
+      title={t('sites.certTitle', { id })}
+      description={<>
+        <span style={{ display: 'block', marginBottom: 10 }}>{t('sites.certDesc')}</span>
+        <label className="toggle-row" style={{ borderTop: 0, padding: 0 }}>
+          <input type="checkbox" role="switch" className="switch" checked={staging} onChange={() => setStaging((s) => !s)} />
+          <span className="perm-t"><span>{t('sites.staging')}</span><span className="small faint">{t('sites.stagingHelp')}</span></span>
+        </label>
+      </>}
+      confirmLabel={t('sites.certStart')} onConfirm={run} />
+  );
+}
+
+/** one line under the card head: is the target reachable (with response time), and how long the certificate lasts */
+function HealthLine({ v, enabled, warnDays }: { v: SiteCardView; enabled: boolean; warnDays: number }) {
+  const { t } = useT();
+  const h = v.health;
+  const d = v.certDaysLeft;
+  const tone = d === null ? '' : d < 0 ? ' bad' : d <= warnDays ? ' warn' : '';
+  return (
+    <div className="site-health">
+      {!enabled ? <span /> : h?.state === 'up' ? (
+        <span className="stat ok"><i className="dot" /><span>{t('sites.health.up')}{h.ms !== null ? <span className="ms"> · {t('sites.health.ms', { ms: h.ms })}</span> : null}</span></span>
+      ) : h?.state === 'down' ? (
+        <span className="stat bad"><i className="dot" />{h.since ? t('sites.health.downSince', { time: h.since }) : t('sites.health.down')}</span>
+      ) : (
+        <span className="stat unknown"><i className="dot" /><span>{t('sites.health.unknown')}{h && h.since ? null
+          : <span className="faint"> · {t(h ? 'sites.health.stale' : 'sites.health.notChecked')}</span>}</span></span>
+      )}
+      <span className={`cert-days${tone}`}>{t('sites.certDays.label')} <b>{d === null ? t('sites.certDays.unknown') : d < 0 ? t('sites.certDays.expired') : t('sites.certDays.n', { n: d })}</b></span>
+    </div>
+  );
+}
+
+function SiteCard({ v, canEdit, agentOk, acmeReady, wafTrial, certWarnDays, onEdit }: { v: SiteCardView; canEdit: boolean; agentOk: boolean; acmeReady: boolean | null; wafTrial: boolean; certWarnDays: number; onEdit: () => void }) {
+  const router = useRouter();
+  const { t } = useT();
+  const s = v.site;
+  const ing = ingestStatus(s, v.state);
+  const applied = v.state ? (s.enabled ? v.state.rendered : !v.state.rendered) : null;
+  const del = async (password: string) => {
+    const r = await send('/api/sites', 'POST', { action: 'delete', id: s.id, password });
+    if (!r.ok) return r.error;
+    router.refresh();
+    return null;
+  };
+  const certText = v.cert.mode === 'shared'
+    ? t('sites.certShared')
+    : v.cert.ownPresent ? t('sites.certOwn') : t('sites.certOwnMissing');
+  const expiry = v.cert.expires === null ? t('sites.certUnknown')
+    : v.cert.days !== null && v.cert.days < 0 ? t('sites.certExpired', { date: v.cert.expires })
+      : t('sites.certExpires', { date: v.cert.expires, days: v.cert.days ?? 0 });
+  return (
+    <section className="card site-card" aria-labelledby={`site-${s.id}`}>
+      <div className="card-head">
+        <h2 id={`site-${s.id}`} className="ellipsis" style={{ maxWidth: '100%' }}>{s.domains[0]}</h2>
+        <span className="site-badges">
+          {!s.enabled ? <span className="badge neutral">{t('sites.disabled')}</span> : null}
+          {s.enabled && s.lanOnly ? <span className="badge info">{t('sites.lanOnlyBadge')}</span> : null}
+          {applied === null ? null : applied ? <span className="badge ok">{t('sites.applied')}</span> : <span className="badge warn">{t('sites.pending')}</span>}
+          <span className={`badge ${s.waf === 'on' && wafTrial ? 'warn' : WAF_TONE[s.waf]}`}>{t(`sites.waf.${s.waf}`)}</span>
+        </span>
+      </div>
+      <HealthLine v={v} enabled={s.enabled} warnDays={certWarnDays} />
+      <div className="list site-facts">
+        <div className="li"><span className="muted">{t('sites.id')}</span><span className="mono">{s.id}</span></div>
+        <div className="li"><span className="muted">{t('sites.domains')}</span><span className="site-val">{s.domains.join(', ')}</span></div>
+        <div className="li"><span className="muted">{t('sites.upstream')}</span><span className="mono site-val">{s.upstream}</span></div>
+        <div className="li"><span className="muted">{t('sites.profile')}</span><span>{t(`sites.profile.${s.profile}`)} · {t('sites.maxBodyShort', { n: s.maxBodyMB })}</span></div>
+        {s.waf === 'on' && wafTrial ? (
+          <div className="li"><span className="muted">{t('sites.wafMode')}</span><span className="site-val small c-warn">{t('sites.wafTrial')}</span></div>
+        ) : null}
+        <div className="li"><span className="muted">{t('sites.cert')}</span>
+          <span className="site-val">{certText}<span className="faint small" style={{ display: 'block' }}>{expiry}</span></span></div>
+        {v.renewal ? (
+          <div className="li"><span className="muted">{t('sites.renew')}</span>
+            <span className={`site-val small ${RENEW_TONE[v.renewal.tone]}`}>{v.renewal.text}</span></div>
+        ) : null}
+        <div className="li"><span className="muted">{t('sites.paths')}</span>
+          <span className="site-val">{t('sites.pathsSummary', { auth: s.authPaths.length, hidden: s.hiddenPaths.length, special: s.special.length })}</span></div>
+        {v.bot ? (
+          <div className="li"><span className="muted">{t('sites.botLine')}</span>
+            <span className="site-val">{t('sites.botStats', v.bot)}</span></div>
+        ) : null}
+        <div className="li"><span className="muted">{t('sites.ingest')}</span>
+          <span className="site-val">
+            {ing === 'off' && v.legacyIngest ? <>
+              <span className="badge ok">{t('sites.ingest.active')}</span>
+              <span className="mono small" style={{ marginLeft: 8 }}>{v.legacyIngest}</span>
+              <span className="small faint" style={{ display: 'block' }}>{t('sites.ingestLegacy')}</span>
+            </> : ing === 'off' ? <span className="faint">{t('sites.ingestOff')}</span> : <>
+              <span className={`badge ${ing === 'active' ? 'ok' : ing === 'incomplete' ? 'warn' : 'neutral'}`}>{t(`sites.ingest.${ing}`)}</span>
+              <span className="mono small" style={{ marginLeft: 8 }}>{s.ingest?.hostname}</span>
+              {v.ingestCert ? <span className={`small ${RENEW_TONE[v.ingestCert.tone]}`} style={{ display: 'block' }}>{v.ingestCert.text}</span> : null}
+              {v.legacyIngest ? <span className="small faint" style={{ display: 'block' }}>{t('sites.ingestLegacyStill', { host: v.legacyIngest })}</span> : null}
+            </>}
+          </span></div>
+      </div>
+      {canEdit && agentOk ? (
+        <div className="site-acts">
+          <button type="button" className="btn sm" onClick={onEdit}>{t('sites.edit')}</button>
+          {s.cert === 'own' ? <CertRequest id={s.id} disabled={acmeReady === false} /> : null}
+          <StepUpButton area="sites" label={t('sites.delete')} buttonClass="btn sm danger" title={t('sites.deleteTitle', { domain: s.domains[0] })}
+            description={t('sites.deleteDesc')} confirmLabel={t('sites.delete')} variant="danger" onConfirm={del} />
+        </div>
+      ) : null}
+      <p className="card-foot">{v.updated ?? t('sites.notSaved')}</p>
+    </section>
+  );
+}
+
+function Jobs({ initial, initialRunning }: { initial: JobView[]; initialRunning: boolean }) {
+  const router = useRouter();
+  const { t } = useT();
+  const [jobs, setJobs] = useState(initial);
+  const [running, setRunning] = useState(initialRunning);
+  useEffect(() => { setJobs(initial); setRunning(initialRunning); }, [initial, initialRunning]);
+  useEffect(() => {
+    const on = () => setRunning(true);
+    window.addEventListener('cordon-cert-job', on);
+    return () => window.removeEventListener('cordon-cert-job', on);
+  }, []);
+  // while a job runs: ask every 4 s (the server formats the times and translates the errors); when it ends, reload
+  // the page for the certificate dates
+  useEffect(() => {
+    if (!running) return;
+    const id = window.setInterval(async () => {
+      try {
+        const res = await fetch('/api/sites?jobs=1', { cache: 'no-store' });
+        const d = await res.json();
+        if (!res.ok || !Array.isArray(d.jobs)) return;
+        setJobs(d.jobs as JobView[]);
+        if (!d.running) { setRunning(false); router.refresh(); }
+      } catch { /* next try */ }
+    }, 4000);
+    return () => window.clearInterval(id);
+  }, [running, router]);
+  if (!jobs.length) return null;
+  return (
+    <section className="card" aria-labelledby="jobs-h">
+      <div className="card-head"><h2 id="jobs-h">{t('sites.jobs')}</h2>{running ? <span className="badge info">{t('sites.job.running')}</span> : null}</div>
+      <div className="list">
+        {jobs.slice(0, 5).map((j) => (
+          <details key={j.id} className="li site-job">
+            <summary>
+              <span className={`badge ${JOB_TONE[j.state]}`}>{t(`sites.job.${j.state}`)}</span>
+              <span className="ellipsis">{j.domains.join(', ')}</span>
+              {j.staging ? <span className="badge neutral">{t('sites.stagingShort')}</span> : null}
+              <span className="faint small">{j.when}</span>
+            </summary>
+            {j.error ? <p className="error small">{j.error}</p> : null}
+            {j.log ? <pre className="pre">{j.log}</pre> : null}
+          </details>
+        ))}
+      </div>
+      <p className="card-foot">{t('sites.jobsFoot')}</p>
+    </section>
+  );
+}
+
+export function SitesAdmin({ sites, jobs, jobsRunning, canEdit, agentOk, managed, acmeReady, legacyIngest, wafTrial, certWarnDays, botState }: Props) {
+  const { t } = useT();
+  const [editing, setEditing] = useState<string | null>(null);
+  const formRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (editing) formRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, [editing]);
+  const current = editing && editing !== 'new' ? sites.find((x) => x.site.id === editing) ?? null : null;
+  const mayAdd = canEdit && agentOk;
+  return (
+    <>
+      {mayAdd && !editing ? (
+        <div className="site-top">
+          <button type="button" className="btn primary" onClick={() => setEditing('new')}>{t('sites.add')}</button>
+          {acmeReady === false ? <span className="hint">{t('sites.acmeHint')}</span> : null}
+        </div>
+      ) : null}
+      {editing ? (
+        <div ref={formRef}>
+          {/* new sites: the wizard; existing ones: the form with every setting at once */}
+          {current ? (
+            <SiteForm key={editing} initial={current.site} state={current.state ?? null}
+              legacyIngest={legacyIngest} wafTrial={wafTrial} botState={botState} onDone={() => setEditing(null)} />
+          ) : (
+            <SiteWizard key={editing} ids={sites.map((x) => x.site.id)} wafTrial={wafTrial} botState={botState} acmeReady={acmeReady} onDone={() => setEditing(null)} />
+          )}
+        </div>
+      ) : null}
+      {sites.length === 0 ? (
+        <section className="card site-empty" aria-labelledby="sites-empty-h">
+          <h2 id="sites-empty-h">{managed ? t('sites.emptyTitle') : t('sites.fallbackTitle')}</h2>
+          <p className="muted">{t('sites.emptyText')}</p>
+          <p className="muted">{managed ? t('sites.emptyNext') : t('sites.fallbackText')}</p>
+          {mayAdd && !editing ? <div><button type="button" className="btn primary lg" onClick={() => setEditing('new')}>{t('sites.add')}</button></div> : null}
+          {!canEdit ? <p className="note">{t('sites.noRole')}</p> : null}
+          <p className="card-foot">{t('sites.emptyFoot')}</p>
+        </section>
+      ) : (
+        <div className="row site-grid">
+          {sites.map((v) => <SiteCard key={v.site.id} v={v} canEdit={canEdit} agentOk={agentOk} acmeReady={acmeReady} wafTrial={wafTrial} certWarnDays={certWarnDays} onEdit={() => setEditing(v.site.id)} />)}
+        </div>
+      )}
+      {sites.length > 0 && !canEdit ? <p className="note">{t('sites.noRole')}</p> : null}
+      <Jobs initial={jobs} initialRunning={jobsRunning} />
+    </>
+  );
+}

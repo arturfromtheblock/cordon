@@ -1,0 +1,610 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo-light.svg" width="96" height="96" alt="Cordon logo: a dashed ring around a dot">
+  </picture>
+</p>
+
+<h1 align="center">Cordon</h1>
+
+<p align="center">A hardened entry point for self-hosted web apps, with a LAN dashboard to watch and control it.</p>
+
+<p align="center">English · <a href="#deutsch">Deutsch</a></p>
+
+Cordon puts nginx, ModSecurity with the OWASP Core Rule Set, Fail2Ban and Let's Encrypt in front of your apps and adds a
+dashboard that shows what reaches them and what was turned away. Everything runs in Docker.
+
+![A short tour: the overview with the flat map, the globe and the radar, then requests, firewall, bans, one address and the sites](docs/screenshots/tour.webp)
+
+## What it is
+
+Cordon is for people who run one or more web apps on a server at home or in an office and want to put them on
+the internet without exposing the server itself. The router forwards TCP 443 to a dedicated nginx container with its
+own LAN address. nginx terminates TLS, filters by country, drops banned and listed addresses, limits request rates and
+runs every request through ModSecurity before it reaches an app. Fail2Ban reads the logs and bans addresses that probe,
+brute-force or trigger the firewall.
+
+The dashboard sits on a second LAN address and is never published through the proxy. It shows what the proxy is doing
+and lets you change it: sites, certificates, bans, country filter, operating mode, users and roles.
+
+## Features
+
+**Protection layers**
+- TLS with Let's Encrypt certificates via DNS-01 (deSEC), so port 80 stays closed.
+- Country filter (allow only, or block a list) with country networks from ipdeny.com.
+- Block lists: Fail2Ban bans, manual bans and public threat lists (FireHOL, IPsum, Spamhaus DROP, Tor exit nodes and others,
+  https only). The Tor exit node list is on by default; switch it off under Threat lists if Tor users should get through.
+- Rate limits per address, a stricter limit on login paths, a connection limit.
+- User-agent rules: requests are closed by a part of their `User-Agent` header (scanners, crawlers, script libraries,
+  requests without one), with suggestions to pick from and a preview of what a rule would have hit.
+- Ban paths: a request for a path only scanners ask for (`/.git/config`, `/.env`, `/wp-login.php` …) is closed and its
+  address is banned on the first hit. Version control and secret files are on from the start; groups for WordPress,
+  PHP tools, admin consoles and backups are one click away.
+- Bot check per site: suspicious visitors, or all of them, solve a short proof-of-work task in the browser before the
+  site answers. Self-hosted, no pictures to click, no third-party service.
+- Local network only per site: the app keeps a valid certificate, but only LAN and VPN addresses reach it.
+- ModSecurity v3 with the OWASP Core Rule Set, per site `on`, `detect` (log only) or `off`.
+- Fail2Ban jails for probes, 404 floods, rate-limit hits, failed logins, WAF blocks and ban paths. Bans go in stages (10 min,
+  1 hour, 1 day) and become permanent after repeated offences; stages and triggers are editable in the dashboard.
+
+**Dashboard**
+- Live world map with arcs from the source country to the proxy, plus layers for rejected traffic, rate limits, WAF
+  hits, bans and all traffic. Three views, chosen per person on the map or under Settings › Appearance: the flat map,
+  a dotted globe that turns to where events come from, and a radar with the proxy in the middle and rings for the
+  distance.
+- Pages for requests, firewall hits per rule, bans, countries, nginx errors, threat lists and the allowlist.
+- An IP page per address: timeline, paths it tried, clients, network and abuse contact (RDAP), and a ready-to-send
+  abuse report.
+- Time ranges 1 h, 24 h, 7 days, 30 days. Light, dark or following the system.
+- Fully usable on a phone, with four navigation styles to choose from.
+
+**Control**
+- Operating modes: normal, lockdown, maintenance, off.
+- Start, stop and restart the containers; test and reload nginx; renew the certificate.
+- Ban and unban addresses, edit the ban rules and the user-agent rules, maintain an allowlist that can skip single
+  protection layers.
+
+**Notifications and monitoring**
+- The proxy reports by itself when something needs attention: target not reachable (and reachable again), certificate
+  expiring (14 days or less, one reminder per day), failed certificate renewal, container stopped or unhealthy, attack
+  spike (WAF blocks or new bans), operating mode changed, failed dashboard sign-ins, and, off by default, a new version.
+- Channels: e-mail (through the SMTP settings), webhook (JSON `POST`, optional secret header) and ntfy; up to 10, each
+  with its own events, language and quiet hours. Telegram, Slack and similar services connect through the webhook.
+- Every site's target is probed once a minute from inside the nginx container; the site card shows state, response time
+  and certificate expiry. A target counts as down after the set number of failed checks in a row (3 by default).
+  Thresholds are editable within fixed limits.
+- Quiet hours hold back everything but the urgent events (target down, service down, renewal failed) and send it as one
+  digest when the window ends. Urgent messages are sent first. Every delivery is retried after 1, 5 and 15 minutes; the
+  latest ones are listed under Settings › Notifications, and admins see a hint in the header when a delivery failed.
+
+**Sites and certificates**
+- Several apps behind one proxy, each with its own domains, target, body limit, WAF mode, login paths, hidden paths and
+  special upload, download or webhook paths.
+- Per site: the main certificate, or its own Let's Encrypt certificate requested and renewed from the dashboard.
+
+**API ingest with client certificates**
+- An optional extra host name per site for machine clients (agents, connectors) that only accepts clients with a
+  certificate from your own CA, from allowed source addresses, and only POST on the paths you list.
+
+**Users and roles**
+- Admin, Operator and Viewer, plus custom roles built from single permissions.
+- Invitations by link or e-mail, password resets, disabled accounts, session lists, passkeys.
+- Sensitive changes ask for the password again; every change is written to the action log.
+
+**Languages**
+- English and German, chosen per user.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/overview-globe.png" alt="Overview with the globe"></td>
+    <td width="50%"><img src="docs/screenshots/overview-radar.png" alt="Overview with the radar around the proxy"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/overview-dark.png" alt="Overview with the flat map"></td>
+    <td><img src="docs/screenshots/overview-light.png" alt="Overview in light mode"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/screenshots/overview-de.png" alt="Overview in German" width="50%"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/requests.png" alt="Requests"></td>
+    <td><img src="docs/screenshots/firewall.png" alt="Firewall: hits per rule and latest hits"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/bans.png" alt="Bans with stages and end times"></td>
+    <td><img src="docs/screenshots/ip.png" alt="IP page with timeline and abuse contact"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/sites.png" alt="Sites"></td>
+    <td><img src="docs/screenshots/settings-system.png" alt="Settings, System"></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="25%"><img src="docs/screenshots/phone-overview.png" alt="Phone: overview"></td>
+    <td width="25%"><img src="docs/screenshots/phone-defense.png" alt="Phone: defense pages"></td>
+    <td width="25%"><img src="docs/screenshots/phone-quick-action.png" alt="Phone: quick actions"></td>
+    <td width="25%"><img src="docs/screenshots/phone-sites.png" alt="Phone: sites"></td>
+  </tr>
+</table>
+
+All screenshots and the tour at the top come from the demo mode with invented data
+(`node monitor/app/scripts/screenshots.mjs`, `node monitor/app/scripts/tour.mjs`).
+
+## How it works
+
+![Architecture: the router forwards TCP 443 to cordon-nginx; fail2ban, acme, the dashboard and the control agent run next to it](docs/architecture.svg)
+
+- **cordon-nginx** has its own address in your LAN (macvlan), so the router forwards to that address and the host stays
+  out of sight. It reaches the apps over an internal Docker network named `cordon`.
+- **cordon-fail2ban** reads the nginx and ModSecurity logs and writes block lists that nginx includes.
+- **cordon-acme** runs acme.sh and proves domain ownership with a TXT record in a small deSEC zone (DNS-01). Your domain
+  stays with its current DNS provider; only a CNAME per name points to deSEC.
+- **cordon-monitor** reads the logs into SQLite every 2 seconds and serves the dashboard on its own LAN address.
+- **cordon-control** is the only container with access to the Docker socket. It accepts requests only from the dashboard
+  (bearer token), runs a fixed set of commands on the three proxy containers, and writes the generated nginx and
+  Fail2Ban files.
+
+## Requirements
+
+- A Linux host with Docker and Docker Compose v2.
+- One or two free addresses in your LAN: one for nginx, one for the dashboard. They can share a network interface.
+- A network interface that supports macvlan (most wired interfaces do; Wi-Fi usually does not).
+- For Let's Encrypt: a free [deSEC](https://desec.io) account for the DNS-01 challenge, and access to your domain's DNS
+  records. Without it nginx serves a self-signed certificate.
+- A router where you can forward TCP 443.
+
+## Quick start
+
+```sh
+git clone https://github.com/arturfromtheblock/cordon.git && cd cordon
+sudo ./setup.sh               # the wizard: asks for the values and writes .env and monitor/.env
+sudo ./deploy.sh --rebuild    # builds the images and starts everything
+```
+
+The wizard detects your interface, subnet and gateway, proposes two free addresses (checked with ping), and asks for
+DNS servers, time zone, allowed countries, the admin e-mail, an optional deSEC token with ACME alias and Let's Encrypt
+e-mail, and an optional first site (domain and target). At the end it prints the dashboard address and the initial
+password. `sudo ./setup.sh --defaults` does the same without questions, from environment variables.
+
+Then:
+
+1. Open the dashboard (`http://<dashboard IP>/`), sign in and set your own password.
+2. Attach your app to the Docker network `cordon` (`networks: [cordon]` with `external: true` in its compose file).
+3. Under **Sites**, add a site: a wizard walks through the settings in seven steps (basics, application and firewall,
+   sign-in and bots, paths and sizes, certificate and headers, ingest host, review). Only id, target (`container:port`)
+   and domain have to be filled in; everything else starts with values that fit most applications.
+4. Certificates: for a site added in the dashboard, use **Request certificate** on its card (try the staging switch
+   first). Only when the wizard set up a first site (`DOMAIN` in `.env`), `sudo ./cert.sh --test` and then
+   `sudo ./cert.sh` issue the main certificate for that domain; without `DOMAIN`, `LETSENCRYPT_EMAIL` and `ACME_ALIAS`
+   in `.env`, cert.sh stops and points to the site card.
+5. Point the domain's A record to your public IP and forward **TCP 443** on the router to the nginx address. Port 80 is
+   not needed.
+6. The **Getting started** card on the overview lists what is still open (no site, self-signed certificate, WAF in
+   log-only mode, no country filter) with a link to each step.
+
+Run the WAF in DetectionOnly for a few days, check the Firewall page for false positives from your own app (a hit can
+be excluded for its site right there), then switch it to On under Settings › System and run `sudo ./setup.sh --apply`.
+
+### DNS for the DNS-01 challenge
+
+1. Create a zone at deSEC for a subdomain you will use only for challenges, e.g. `acme.example.com` (the ACME alias),
+   and a token under Token Management.
+2. At your domain's DNS provider:
+
+| Name | Type | Target |
+|---|---|---|
+| `acme` | NS | the deSEC name servers (`ns1.desec.io.`, `ns2.desec.org.`) |
+| `_acme-challenge.app` | CNAME | `_acme-challenge.acme.example.com.` |
+
+Add one CNAME per domain that gets a certificate. `dig NS acme.example.com +short` should list the deSEC servers.
+
+## What you set where
+
+| Where | What | Takes effect |
+|---|---|---|
+| Dashboard | sites (with the health path), site certificates, API ingest, notification channels, events, thresholds and quiet hours, bans, ban rules, country filter, allowlist, threat lists, operating mode, users and roles, e-mail, Let's Encrypt e-mail and ACME alias, retention, VPN prefixes, location on the map, log rotation (size, old copies, rotate or delete now), appearance, language | at once |
+| Dashboard, then `sudo ./setup.sh --apply` | proxy and dashboard addresses, interface, subnet, gateway, DNS, time zone, WAF engine and paranoia level, anomaly thresholds, Fail2Ban exceptions, extra local networks, deSEC token, dashboard host name | on the host, after `--apply` shows old → new and you confirm |
+| Only on the host | `CONTROL_TOKEN`, `MONITOR_SECRET`, the initial admin password, own error pages (`PAGES_DIR`), container names | edit `.env` / `monitor/.env`, then `sudo ./deploy.sh --rebuild` |
+
+Values from Settings › System wait in `data/agent/stack.env` until you run `--apply`. `deploy.sh` reminds you while
+something is pending. `--apply` validates every line again, backs up both `.env` files, and recreates networks and
+containers only when network values changed.
+
+## Sites and certificates
+
+A site is one app behind the proxy. New sites are added with a step-by-step wizard; existing ones are changed in the
+site form with every setting at once. Each setting has an info button (ⓘ) that explains what it does, what to enter
+and its default. "Next" in the wizard checks the site with the same rules as saving, without saving anything. Its
+settings:
+
+| Setting | Values |
+|---|---|
+| Domains | 1–10 host names, unique across all sites |
+| Target | `host:port` on the `cordon` network, e.g. `app:3000` |
+| Profile | `generic`, or `nextjs` (static assets under `/_next/static/` skip the WAF and are cached) |
+| WAF | `on`, `detect` (log only), `off` |
+| Body limit | 1–1024 MB |
+| Certificate | `shared` (the main certificate, e.g. with several names) or `own` |
+| Login paths | up to 10 prefixes with a strict POST rate limit |
+| Failed sign-in | which answers to a POST on a login path count as a failed sign-in (400, 401, 403, 422; default 401 and 403). nginx marks them in the access log (`login=1`), Fail2Ban's jail `cordon-auth` bans on the mark – on every site |
+| Local network only | the site answers only addresses from the LAN or VPN (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8 and the extra local networks – without the Docker networks nginx shares with the applications, the same networks lockdown and maintenance let through). Every other connection is closed without an answer (444), the allowlist included; webhook paths too. The certificate is issued via DNS-01 and stays valid. An ingest host of the site keeps its own access rules. Default off; the Sites list marks such a site `LAN only` |
+| Hidden paths | up to 20 prefixes that answer 404 from outside (e.g. `/api/health`) |
+| Health path | the path the once-a-minute target probe requests, default `/`. Any answer below 500 counts as reachable; no answer or 5xx counts as a failed probe, and the target is reported down after 3 in a row. Not part of the nginx configuration |
+| WAF exceptions | for this site only: bundles for Next.js and better-auth, parameters with free text (the command-injection rules skip them), paths whose request the WAF does not read. Rendered into the site's server block – nothing an application needs applies to the other sites |
+| Single exceptions | false positives taken out on the Firewall page ("Exclude" on a hit, permission `sites` and the password): one rule of the Core Rule Set stops checking one path of this site – only the parameter, cookie or header the hit names when there is one. Up to 30 per site, listed and removable in the site form. The blocking rules (949110, 959100) and the proxy's own rules cannot be excluded |
+| Response headers | frame protection (`app decides`, `deny`, `own site only` – X-Frame-Options plus `frame-ancestors`, the application's X-Frame-Options is replaced), search engines kept out (X-Robots-Tag and a robots.txt answered by nginx; when off, robots.txt is the application's), a Permissions-Policy that switches off camera, microphone, location, payment and USB. HSTS, X-Content-Type-Options and Referrer-Policy are always sent; the proxy's own error pages are never shown in a frame |
+| User-agent rules | whether the rules under Bans › User agents apply to this site (default on) |
+| Bot check | `off` (default), `suspicious visitors` or `all visitors`; how long a passed check stays valid (1–168 hours, default 24); up to 20 paths without check (webhooks, public API, feeds) |
+| Special paths | up to 20 upload paths (WAF off, no buffering, up to 16 GB, long timeout), download paths (no buffering) or webhook paths (POST only, WAF and bot check off, 1–16 MB, 5–120 s timeout, own rate limit of 50 requests per second with bursts up to 500 per address; the proxy answers 503 with Retry-After instead of 429, so senders retry) |
+
+Sites are stored in `data/control/sites.json`. The control agent renders one nginx server block per site, runs
+`nginx -t`, reloads, and restores the previous files if the test fails. Without any site, nginx serves the app from
+`DOMAIN` and `UPSTREAM` in `.env`, so older installs keep working unchanged.
+
+A site with an own certificate gets a job in the dashboard: acme.sh issues it through deSEC and installs it to
+`data/sitecerts/<site>/`; the agent renews it every 12 hours when due, and nginx reloads by itself when the file
+changes.
+
+## User-agent rules and bot check
+
+**User-agent rules** (Bans › User agents) are one list for all sites. A rule is a plain part of the `User-Agent` header,
+compared without regard to case – no regular expressions – with one of two actions:
+
+- `Block`: the connection is closed without an answer (444), like a ban.
+- `Check`: the client gets the bot check, on sites whose bot check is on.
+
+A switch closes requests that send no `User-Agent` at all. Suggestions add common scanners, AI crawlers, SEO crawlers or
+script libraries in one click; before a rule is saved the dialog shows how many requests of the last 24 hours it would
+have hit, and a text that is part of what ordinary browsers send is refused. Up to 200 rules. Changing them needs the
+permission `ban_rules` and the password.
+
+Rules never apply to LAN and VPN addresses, allowlisted addresses or the ingest hosts. A hit does not ban the address:
+the header is whatever the client claims, so bans keep coming from behaviour (WAF hits, probes, limits). The access log
+marks a closed request with `uar=1`.
+
+**Bot check** (Sites › a site › Bot check). A visitor who has to be checked gets a small page instead of the site
+(HTTP 403, not cached). Its script solves a proof-of-work task (SHA-256, about a second on a desktop, a few on a phone), posts the
+solution to the proxy and receives a cookie; the page then loads again by itself. The cookie is signed and bound to the
+address, the browser's `User-Agent` and the site (`HttpOnly`, `Secure`, `SameSite=Lax`).
+
+- `Suspicious visitors`: a user-agent rule with the action `Check` matched, the `User-Agent` is not a browser's or names
+  an automation tool (headless Chrome, Selenium, Playwright …), or `Accept-Language` or `Accept-Encoding` is missing.
+- `All visitors`: everyone without a valid cookie. This keeps out search engines and every client without JavaScript.
+- Only page views (GET that accepts HTML) show the page; other requests without a valid cookie get a plain 403. API
+  clients, webhooks and feeds therefore need a path without check, or an allowlist entry.
+- LAN, VPN and allowlisted addresses are never checked.
+- A check that was not solved does not ban the address; a wrong or forged solution counts like a probe (jail
+  `cordon-probe`). The access log marks the check's own answers with `bot=c` (page shown), `bot=d` (refused without
+  page), `bot=p` (passed) and `bot=f` (wrong or forged solution); the site card counts them.
+- Attack and probe paths (`/.env`, `/wp-login.php` …) are not checked: they keep their 444, so scanners are banned as
+  before.
+- A path without check cannot start with `*`.
+
+The check runs in nginx's script module (njs, part of the nginx image, loaded by the container's entrypoint). The signing
+key lives in `data/control/botcheck.key`, readable for nginx only; "Reset all checks" under Bans › User agents replaces
+it, so every visitor is checked again. When the module or the key is missing, sites are served without the check and the
+dashboard says so; a key nginx cannot read is also reported in nginx's error log.
+
+What it does and does not do: it stops scripts, scanners and simple bots that do not run JavaScript, and makes mass
+requests cost computing time. A real browser driven by automation solves the task like any other browser, and so does
+a script written to compute the task – the check filters, it does not prove a person.
+
+## Ban paths
+
+**Ban paths** (Bans › Ban paths) are one list for all sites, up to 200 rules. A request for one of these paths is closed
+without an answer (444), and Fail2Ban's jail `cordon-trap` bans the address on the first hit, with the usual stages. A rule
+is a path pattern, compared without regard to case after nginx has decoded the path (`/%2egit/config` hits `/.git/`):
+
+| Pattern | Hits |
+|---|---|
+| `/.env` | exactly this path |
+| `/.git/` | (ends in `/`) the folder and everything in it |
+| `*` | any characters inside one path segment: `/.env.*`, `/*.sql` |
+| `**/` at the start | at any depth: `**/.env` also hits `/app/.env` |
+
+A new installation starts with the version control and secret file groups (`**/.git/`, `**/.env`, `**/.aws/`,
+`**/id_rsa` …). Groups for WordPress, PHP tools, admin consoles and devices, and backups can be added in one click.
+Patterns that are too broad, hit paths ordinary visitors request or hit a path one of the sites uses (sign-in, special,
+hidden and health paths) are refused; before a rule is saved the dialog shows what it would have hit in the last
+24 hours and warns when the application answered such a request. Changing them needs the permission `ban_rules` and the
+password. The jail "Ban paths" under Bans › Rules can be switched off or set to more hits.
+
+Ban paths never apply to LAN and VPN addresses, allowlisted addresses or addresses that are already banned. Hits are
+written to a log of their own (`cordon.trap.log`), which only this jail reads; the access log keeps the 444 line.
+
+## API ingest for agents (mutual TLS)
+
+Some apps receive data from machine clients, for example agents on point-of-sale systems. For those, a site can have an
+ingest host: a separate host name (no public DNS entry needed) that accepts only:
+
+- clients with a certificate signed by your agent CA (checked against your CRL),
+- from the source addresses you allow (1–100 networks),
+- `POST` on the exact paths you list, with its own body limit (1–64 MB) and rate (1–100 requests per second).
+
+Everything else gets no answer. nginx passes the verified client certificate and a proxy token to the app, so the app
+can check that the request really came through the proxy; the token is shown once in the dashboard and never stored by
+it. You upload the server certificate and key, the CA certificate and the CRL in the site's form. The same paths
+answer 404 on the site's public host.
+
+## Operating modes
+
+| Mode | From outside | LAN / VPN |
+|---|---|---|
+| Normal | allowed countries | yes |
+| Lockdown | no answer (444) | yes |
+| Maintenance | maintenance page (503) | yes |
+| Off | nginx stopped | no |
+
+Modes also apply to ingest hosts (lockdown: no answer; maintenance: 503, so agents retry later). Switching needs the
+`modes` permission and the password. Lockdown has its own button in the header and in the quick-action sheet on phones.
+
+## Security model
+
+- The dashboard is reachable only in your LAN: it has its own macvlan address and no route through the proxy. Optional
+  HTTPS and passkeys with a local host name (`sudo ./cert.sh --monitor`).
+- When nginx and the dashboard use the same network interface, the wizard puts both on one macvlan network
+  (`cordon-lan`), so the internet-facing nginx and the dashboard share one LAN segment. Where you can, give the dashboard
+  its own interface or VLAN (`MONITOR_PARENT`, `MONITOR_LAN_NETWORK=cordon-monitor-lan`).
+- `cordon-control` is the only container with the Docker socket. It has no LAN or internet access, needs a bearer token,
+  and runs fixed commands with argument arrays on the three proxy containers. No shell interpolation.
+- Every page and every API route checks the session itself. Roles decide what a person may change. Sensitive changes
+  (modes, services, ban rules, country filter, allowlist, sites, system settings, users, passkeys) ask for the password
+  again; banning, unbanning and threat lists do not.
+- Input is validated twice: in the dashboard and again in the agent (addresses, host names, paths, certificates, list
+  lines), with the same rules and shared test fixtures.
+- Generated nginx and Fail2Ban files are written atomically and never through symlinks. Every change is tested with
+  `nginx -t` (or `fail2ban-client -t`) before reload and rolled back if the test fails.
+- Never stored by the dashboard: the ingest proxy token (shown once; the control agent keeps it only in the site's
+  ingest folder, readable by root and nginx), the deSEC token (write-only; it lives in `.env` on the host), passwords in
+  clear text (scrypt). The SMTP password is encrypted with `MONITOR_SECRET`.
+- Notifications: channels, events, thresholds and quiet hours can only be changed by an admin with the password again,
+  and every change is written to the action log; the list of recent messages needs only a session. Webhook header values
+  and ntfy tokens are write-only: sealed with `MONITOR_SECRET` like the SMTP password and never sent back to the browser.
+  A changed destination (address, header name or topic) drops the stored secret unless a new one is entered.
+  Outgoing destinations are `https` only, without credentials in the address, redirects are not followed, at most 4 KB of
+  the answer is read and every send ends after 10 seconds. The name is resolved at every send and each answer is checked:
+  loopback, link-local, unspecified and reserved addresses (also in IPv6 spellings), the dashboard's own addresses and the
+  network between dashboard and control agent are refused; other LAN addresses stay allowed, for a self-hosted ntfy server. A message holds the site name,
+  counts, times and, for a mode change, the person and their reason. It never holds tokens, request content, paths or
+  query strings; attacking addresses appear only as a count.
+- The target probe runs in the control agent: one `wget` with a fixed argument array inside the nginx container, built
+  only from a validated site, no shell string. The agent has no new network, the dashboard no new route to the apps.
+- Headers that only the proxy may set (`X-Forwarded-*`, `X-Ingest-*`) are overwritten or cleared before a request
+  reaches an app, so a client cannot forge them.
+- Other headers applications tend to trust are cleared too: further ways to name the client address (`Forwarded`,
+  `X-Client-IP`, `True-Client-IP`, `CF-Connecting-IP`, …), path and method overrides (`X-Original-URL`, `X-Rewrite-URL`,
+  `X-HTTP-Method-Override`) and `X-Middleware-Subrequest` – see `nginx/includes/proxy.conf`.
+- Docker networks are not "internal". nginx counts private addresses as LAN (no country filter, no rate limits,
+  lockdown does not apply) – except the networks it shares with applications: every network of the nginx container
+  other than `LAN_SUBNET` gets no answer (`nginx/scripts/app-nets.sh`, kept current while nginx runs). An application
+  that was taken over cannot pass as LAN.
+  Extra local networks (Settings › System, `LOCAL_NETS`, e.g. `100.64.0.0/10` for Tailscale or a VPN outside the private
+  ranges; up to 20, nothing broader than /8 or /16) count as LAN in the same way (`nginx/scripts/local-nets.sh`). Fail2Ban
+  still bans them unless they are in the Fail2Ban exceptions too. Give each application its own network, so they cannot reach each other
+  either: `docker network create --internal cordon-<app>`, attach the application to it instead of `cordon`, and add the
+  networks to the nginx service in a local `docker-compose.override.yml` (not in Git; Compose reads it automatically).
+- Containers of the proxy stack run with the capabilities they need and no more: nginx only `NET_BIND_SERVICE` (ports
+  80/443 as the user `nginx`), Fail2Ban only `DAC_OVERRIDE` with `no-new-privileges` and without a network, acme.sh
+  with `no-new-privileges`.
+
+See [SECURITY.md](SECURITY.md) to report a vulnerability.
+
+### Known limitations
+
+- The bot check is a proof-of-work task, not a human test: an automated real browser or a purpose-built script passes it. Its cookie is bound to
+  the client address, so a visitor whose address changes (mobile networks) is checked again.
+- In `suspicious visitors` mode a search engine crawler that does not send a browser's `User-Agent` gets the check page
+  (403) and will not index the site.
+- A failed automatic renewal of the main certificate (the acme container's own schedule) is not recorded anywhere; it
+  shows up as "certificate expires" once 14 days remain. Renewals of site certificates and manual jobs report at once.
+- Notifications are delivered at least once: a message in flight while the dashboard restarts may be sent again. A
+  channel that fails is not replaced by another one.
+
+- The acme.sh image is not pinned to a version (`neilpang/acme.sh:latest`); key type and renewal behaviour follow
+  upstream. Pinning waits for a verified tag.
+- Every certificate request runs with `--force`. Repeated requests for the same domains can hit Let's Encrypt's limit
+  for duplicate certificates; use the staging switch while you try things out.
+- The application-specific exclusions in `modsecurity/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf` apply to every site,
+  not only to the application they were written for. Per-site WAF profiles are planned.
+- Disabling or deleting the last site brings back the site from `DOMAIN`/`UPSTREAM` in `.env` (if set), so that domain
+  stays online until those values are removed.
+
+## Updating and rollback
+
+```sh
+sudo ./deploy.sh              # latest main
+sudo ./deploy.sh v1.0.0       # a tagged version
+sudo ./deploy.sh 4be350a      # a commit, e.g. to roll back
+sudo ./deploy.sh --status     # what is running, what would be new
+sudo ./deploy.sh --rebuild    # rebuild and restart everything
+sudo ./deploy.sh --pull       # same version, newest base images (acme.sh, Fail2Ban, OWASP nginx, Node)
+sudo ./deploy.sh --tags       # list the versions on GitHub
+sudo ./deploy.sh --check      # versions plus base images: which ones are newer than the running stack
+```
+
+`deploy.sh` builds only the images that changed, backs up the monitor database (the last 10 backups are kept), runs the
+migration steps of the new version, recreates what changed and checks it (`nginx -t`, container health,
+`/api/health`). If a check fails, it rolls back to the previous version. If the operating mode is "off", nginx stays
+stopped. After a successful run it removes what is no longer needed: older builds of its own images (a rollback rebuilds
+them), base images replaced by a pull, unused layers and the build cache. Only one `deploy.sh` runs at a time on a host
+(lock in `/run/cordon-deploy.lock`, taken over when its process is gone): a second run started by hand or from the
+dashboard stops with a message, the version check waits. Containers that Docker Compose left behind as `<id>_<name>`
+after an interrupted recreate are removed before the stack is started again.
+
+Admins can do the same from the dashboard (Control › Updates): the control agent checks GitHub and the base images
+(OWASP nginx, Fail2Ban, acme.sh, Node) once a day, shows a hint in the header when a newer version or newer images exist, and installs it or updates the base images on request (password asked). It
+starts a short-lived helper container (`cordon-updater`, privileged, host PID namespace) that runs this `deploy.sh` on the
+host, so backup, checks and rollback are the same. Only versions newer than the running one can be installed there; a
+rollback to an older version stays a step on the server (`sudo ./deploy.sh <tag>`).
+
+A rollback does not restore the database; the backups taken before each update are in `monitor/data/backups/`.
+
+## Demo mode
+
+```sh
+cd monitor/app && npm install && npm run demo
+```
+
+This builds the dashboard and starts it on <http://127.0.0.1:3000> with 14 days of invented traffic, bans and WAF hits
+(documentation address ranges only), three sample sites and a simulated control agent. Sign in as `demo@example.com`
+with the password `cordon-demo`. Every change is refused with "Not available in the demo". The data lives in
+`monitor/app/.demo-data/` and is recreated on each start (`npm run demo -- --keep` reuses it).
+
+Demo mode is on only when `DEMO_MODE=1` is set. A data folder that the demo seeded refuses sign-in without it, so it
+cannot turn into a real install with a published password.
+
+## Languages
+
+The dashboard is in English and German. Each person picks a language under Settings › Your account; the sign-in,
+invitation and reset pages follow the browser's language.
+
+To add a language:
+
+1. Create `monitor/app/lib/i18n/<code>.ts` and the matching files in `lib/i18n/parts/`, copied from the English ones,
+   and translate the values.
+2. In `lib/i18n/index.ts`, add the code to `LOCALES`, the dictionary to `DICTS` and the number format to `INTL`, and add
+   a `language.<code>` label to every dictionary.
+3. Add country names for the language in `scripts/build-countries.mjs` and `scripts/build-world-map.mjs`. Country names
+   are generated at build time, never in the browser.
+
+The dictionaries are typed against the English keys, so a missing key fails the typecheck, and `test/i18n.test.ts`
+checks that both dictionaries have the same keys and placeholders. Extend it to the new language.
+
+## Project layout
+
+| Path | Content |
+|---|---|
+| `docker-compose.yml`, `.env.example` | the proxy stack: `cordon-nginx`, `cordon-acme`, `cordon-fail2ban` |
+| `nginx/` | image, http template, fallback site, ingest template, includes, error pages, helper scripts, the bot check (`botcheck/`) |
+| `modsecurity/` | rule exclusions before and after the Core Rule Set |
+| `fail2ban/` | jails, filters and the action that writes the block lists |
+| `setup.sh` | wizard on a first install, folders and networks, `--apply` for dashboard system settings |
+| `deploy.sh`, `migrate.sh` | update and rollback, migration steps per version |
+| `cert.sh`, `cordon.sh` | main and dashboard certificates; status, bans, mode and logs from the shell |
+| `monitor/` | the dashboard (`app/`) and the control agent (`control/`), see [monitor/README.md](monitor/README.md) |
+| `docs/screenshots/` | the pictures in this file |
+
+Not in Git: `.env`, `monitor/.env`, `data/`, `monitor/data/`, own error pages.
+
+## Operations from the shell
+
+| Command | |
+|---|---|
+| `sudo ./cordon.sh status` | containers, certificate, country list, bans, mode |
+| `sudo ./cordon.sh bans` / `ban IP` / `unban IP` | list, add or lift bans |
+| `sudo ./cordon.sh modsec` | matched WAF rules |
+| `sudo ./cordon.sh mode [normal\|lockdown\|maintenance]` | show or set the operating mode |
+| `sudo ./cordon.sh logs` | live log |
+
+Error and maintenance pages: Cordon ships its own for 403, 413, 429, 500 and maintenance (`nginx/pages/`, light and
+dark, English or German after the browser's language, no external files). To use your own, put `__error-403.html`,
+`__error-413.html`, `__error-429.html`, `__error-500.html` and `__maintenance.html` in a folder and set `PAGES_DIR` in
+`.env`.
+
+## Deutsch
+
+Cordon ist ein abgesicherter Eingang für selbst gehostete Web-Apps, mit einem Dashboard im LAN zum Beobachten und
+Steuern. Vor deine Apps kommen nginx, ModSecurity mit dem OWASP Core Rule Set, Fail2Ban und Let's-Encrypt-Zertifikate;
+alles läuft in Docker. Der Router leitet TCP 443 an einen eigenen nginx-Container mit eigener LAN-Adresse weiter. Das
+Dashboard hat eine zweite LAN-Adresse und ist nie über den Proxy erreichbar.
+
+Was Cordon tut:
+- TLS mit Let's Encrypt über DNS-01 (deSEC), Port 80 bleibt zu.
+- Länderfilter, Sperrlisten (eigene Bans, öffentliche Threat-Listen), Ratenlimits pro Adresse.
+- Web Application Firewall (ModSecurity + OWASP CRS) pro Site an, nur protokollieren oder aus.
+- Fail2Ban sperrt Adressen, die scannen, Passwörter durchprobieren oder die Firewall auslösen – in Stufen bis dauerhaft.
+- Sperrpfade (`/.git/config`, `/.env`, `/wp-login.php` …) sperren beim ersten Treffer, User-Agent-Regeln und eine
+  Bot-Prüfung ohne Fremddienst halten Scanner fern.
+- Dashboard mit Live-Weltkarte, Anfragen, Firewall-Treffern, Bans, IP-Seiten mit Abuse-Bericht, Betriebsmodi, Benutzern
+  und Passkeys; auf dem Handy voll nutzbar, auf Deutsch und Englisch.
+
+### Installation
+
+Voraussetzungen: ein Linux-Host mit Docker und Docker Compose v2, eine oder zwei freie Adressen im LAN, eine
+Netzwerkschnittstelle mit macvlan (die meisten kabelgebundenen; WLAN meist nicht), ein Router mit Weiterleitung von
+TCP 443 und für Let's Encrypt ein kostenloses [deSEC](https://desec.io)-Konto.
+
+```sh
+git clone https://github.com/arturfromtheblock/cordon.git && cd cordon
+sudo ./setup.sh               # Assistent: fragt die Werte ab und schreibt .env und monitor/.env
+sudo ./deploy.sh --rebuild    # baut die Images und startet alles
+```
+
+Danach:
+
+1. Dashboard öffnen (`http://<Dashboard-IP>/`), anmelden und ein eigenes Passwort setzen.
+2. Die App ins Docker-Netz `cordon` hängen (`networks: [cordon]` mit `external: true` in ihrer Compose-Datei).
+3. Unter **Sites** eine Site anlegen; der Assistent führt in sieben Schritten durch alle Einstellungen.
+4. Auf der Site-Karte **Zertifikat anfordern** (zuerst mit dem Staging-Schalter testen).
+5. Den A-Record der Domain auf die öffentliche IP setzen und im Router **TCP 443** an die nginx-Adresse weiterleiten.
+6. Die Karte **Erste Schritte** in der Übersicht zeigt, was noch offen ist.
+
+Die Firewall zuerst ein paar Tage nur protokollieren lassen, Fehlalarme der eigenen App auf der Firewall-Seite
+ausnehmen, dann unter Einstellungen › System auf „An“ stellen und `sudo ./setup.sh --apply` ausführen.
+
+### Aktualisieren
+
+```sh
+sudo ./deploy.sh              # neuester Stand
+sudo ./deploy.sh v1.0.0       # eine bestimmte Version
+sudo ./deploy.sh --status     # was läuft, was wäre neu
+```
+
+`deploy.sh` sichert vorher die Datenbank, prüft nach dem Start alle Container und springt bei einem Fehler auf die
+vorige Version zurück. Admins können Updates auch im Dashboard unter Steuerung › Updates einspielen.
+
+Alle weiteren Details stehen oben im englischen Teil.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, tests and commit style, and
+[SECURITY.md](SECURITY.md) for reporting vulnerabilities privately.
+
+## Credits
+
+Cordon is glue around the work of many people. Thank you to:
+
+- [nginx](https://nginx.org), which does the actual work at the proxy.
+- [ModSecurity](https://github.com/owasp-modsecurity/ModSecurity) (libmodsecurity v3) and the
+  [ModSecurity-nginx connector](https://github.com/owasp-modsecurity/ModSecurity-nginx), maintained by OWASP.
+- The [OWASP Core Rule Set](https://coreruleset.org) team, whose rules catch the attacks this dashboard shows, and the
+  [owasp/modsecurity-crs](https://github.com/coreruleset/modsecurity-crs-docker) Docker image the nginx container is
+  built on.
+- [Fail2Ban](https://github.com/fail2ban/fail2ban), for turning log lines into bans.
+- [acme.sh](https://github.com/acmesh-official/acme.sh), [Let's Encrypt](https://letsencrypt.org) for free certificates,
+  and [deSEC](https://desec.io) for a free DNS service with an API.
+- [Docker](https://www.docker.com) and Docker Compose.
+- [Next.js](https://nextjs.org), [React](https://react.dev), and [SQLite](https://sqlite.org) through Node's built-in
+  `node:sqlite`.
+- [SimpleWebAuthn](https://simplewebauthn.dev) for passkeys and [Nodemailer](https://nodemailer.com) for invitation
+  e-mails.
+- [Natural Earth](https://www.naturalearthdata.com) for the map data (public domain), via
+  [world-atlas](https://github.com/topojson/world-atlas), [d3-geo](https://github.com/d3/d3-geo) and
+  [topojson-client](https://github.com/topojson/topojson-client); the flat map is rendered at build time, globe and
+  radar are projected in the browser from the same data (`scripts/build-world-geo.mjs`).
+- [i18n-iso-countries](https://github.com/michaelwittig/node-i18n-iso-countries) for country names in English and German.
+- [ipdeny.com](https://www.ipdeny.com) for the country network lists used by the country filter.
+- Country lookups use the IP to Country Lite database by DB-IP, read with
+  [node-maxmind](https://github.com/runk/node-maxmind):
+  <a href="https://db-ip.com">IP Geolocation by DB-IP</a>, licensed under
+  [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/). The dashboard downloads the file
+  monthly; it is not part of this repository.
+- The public block lists offered as suggestions: [FireHOL](https://iplists.firehol.org),
+  [IPsum](https://github.com/stamparm/ipsum), [Spamhaus DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/),
+  [blocklist.de](https://www.blocklist.de) and [CINS Army](https://cinsscore.com).
+- [Inter](https://github.com/rsms/inter) (SIL Open Font License), via Fontsource.
+
+## License
+
+[MIT](LICENSE).
+
+## Donate
+
+If Cordon protects your apps and you want to give something back, the Bitcoin address and QR code are behind
+"Donate" in the dashboard footer:
+
+`bc1qlpdkr5djv0mpz948wh2dutq48qnaazaauxxlh0`

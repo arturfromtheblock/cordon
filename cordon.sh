@@ -1,0 +1,98 @@
+#!/bin/sh
+# ─────────────────────────────────────────────────────────────
+# Operations tool:
+#   sudo ./cordon.sh status              state of all containers, certificate, country list, bans
+#   sudo ./cordon.sh bans                currently banned IPs (temporary and permanent)
+#   sudo ./cordon.sh ban 1.2.3.4         ban permanently (manual)
+#   sudo ./cordon.sh unban 1.2.3.4       lift a ban (Fail2Ban and manual list)
+#   sudo ./cordon.sh modsec              report: which ModSecurity rules matched
+#   sudo ./cordon.sh mode [normal|lockdown|maintenance]   show / set the operating mode (same as Cordon)
+#   sudo ./cordon.sh test                check the nginx configuration
+#   sudo ./cordon.sh logs                live nginx log
+# ─────────────────────────────────────────────────────────────
+set -eu
+cd "$(dirname "$0")"
+. ./.env
+DC="docker compose"
+case "${1:-status}" in
+  status)
+    $DC ps
+    echo; echo "Certificate:"; openssl x509 -in data/certs/fullchain.pem -noout -subject -issuer -enddate 2>/dev/null || echo "  none"
+    echo; echo "Country list:"; head -1 data/geo/allow.conf 2>/dev/null; echo "  $(grep -c ' 1;' data/geo/allow.conf 2>/dev/null || echo 0) networks"
+    echo; echo "Bans: $(grep -c ' 1;' data/blocklist/fail2ban.conf || true) temporary, $(grep -c ' 1;' data/blocklist/fail2ban-permanent.conf || true) permanent (Fail2Ban), $(grep -v '^#' data/blocklist/manual.conf | grep -c ' 1;' || true) manual"
+    echo; echo "Mode: $(sh "$0" mode)"
+    ;;
+  bans)
+    echo "temporary:";  grep ' 1;' data/blocklist/fail2ban.conf | sed 's/ 1;//' || true
+    echo "permanent:";  grep ' 1;' data/blocklist/fail2ban-permanent.conf data/blocklist/manual.conf | sed 's/ 1;//' || true
+    ;;
+  ban)
+    ip="${2:?IP missing}"
+    case "$ip" in *[!0-9A-Fa-f:.]*|"") echo "Not a plain IP address: $ip"; exit 1;; esac
+    # own networks, VPN and reserved ranges: bans are checked before the LAN exemption – you would lock yourself out
+    case "$ip" in
+      0.*|10.*|127.*|169.254.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|::|::1|[fF][cCdD]*|[fF][eE][89aAbB]*|::[fF][fF][fF][fF]:*)
+        echo "$ip is an own/reserved address – not banned"; exit 1 ;;
+    esac
+    # data/blocklist is shared with the Fail2Ban container: root never opens a path there (a link swapped in between
+    # a check and the open would redirect the read or write). The list is renamed into the root-only data/.cordon-work
+    # (rename moves a link instead of following it), checked there, and the new version is renamed back.
+    f=data/blocklist/manual.conf; W=data/.cordon-work
+    mkdir -p "$W" && chmod 700 "$W" || { echo "$W could not be prepared"; exit 1; }
+    old=$(mktemp "$W/old.XXXXXX"); new=$(mktemp "$W/new.XXXXXX")
+    mv -f "$f" "$old"
+    if [ -L "$old" ] || [ ! -f "$old" ]; then mv -f "$old" "$f"; rm -f "$new"; echo "$f is not a plain file – refusing"; exit 1; fi
+    if grep -qxF "$ip 1;" "$old"; then mv -f "$old" "$f"; rm -f "$new"; echo "$ip is already banned"; exit 0; fi
+    { cat "$old"; echo "$ip 1;"; } > "$new"; chmod 644 "$new"
+    mv -f "$new" "$f"
+    # nginx must accept the list (e.g. 999.1.1.1 or "1.2.3" pass the character check) – otherwise every later reload fails
+    if [ "$(docker inspect -f '{{.State.Running}}' cordon-nginx 2>/dev/null)" = "true" ] && ! docker exec cordon-nginx nginx -t -q >/dev/null 2>&1; then
+      mv -f "$old" "$f"
+      echo "nginx rejects \"$ip\" – not banned"; exit 1
+    fi
+    rm -f "$old"
+    echo "$ip banned permanently (effective within a few seconds)"
+    ;;
+  unban)
+    ip="${2:?IP missing}"
+    case "$ip" in *[!0-9A-Fa-f:.]*|"") echo "Not a plain IP address: $ip"; exit 1;; esac
+    $DC exec -T fail2ban fail2ban-client unban "$ip" >/dev/null 2>&1 || true
+    # Fail2Ban's own lists are changed inside its container under the lock its ban action takes (it appends to them
+    # at any time); manual.conf and threat.conf are swapped via the root-only work folder like in "ban"
+    for n in fail2ban.conf fail2ban-permanent.conf; do
+      $DC exec -T fail2ban sh /data/action.d/blocklist.sh unban "/blocklist/$n" "$ip" >/dev/null 2>&1 || true
+    done
+    W=data/.cordon-work; mkdir -p "$W" && chmod 700 "$W" || { echo "$W could not be prepared"; exit 1; }
+    for n in manual.conf threat.conf; do
+      f=data/blocklist/$n
+      [ -e "$f" ] || continue
+      old=$(mktemp "$W/old.XXXXXX"); new=$(mktemp "$W/new.XXXXXX")
+      mv -f "$f" "$old"
+      if [ -L "$old" ] || [ ! -f "$old" ]; then mv -f "$old" "$f"; rm -f "$new"; echo "$f is not a plain file – skipped"; continue; fi
+      # grep: 0 = lines kept, 1 = nothing left; anything else (read error) keeps the old file
+      rc=0; grep -vxF -e "$ip 1;" "$old" > "$new" || rc=$?
+      if [ "$rc" -le 1 ]; then chmod 644 "$new"; mv -f "$new" "$f"; rm -f "$old"; else mv -f "$old" "$f"; rm -f "$new"; fi
+    done
+    echo "$ip unbanned"
+    ;;
+  modsec)
+    echo "ModSecurity – matched rules (from data/logs/modsec_audit.log*):"
+    echo "Count   Rule ID"
+    grep -ho '"ruleId":"[0-9]*"' data/logs/modsec_audit.log* 2>/dev/null | sed 's/"ruleId":"\([0-9]*\)"/\1/' | sort | uniq -c | sort -rn | head -30
+    echo; echo "Most affected URIs:"
+    grep -ho '"uri":"[^"]*"' data/logs/modsec_audit.log* 2>/dev/null | sort | uniq -c | sort -rn | head -15
+    echo; echo "False positives can be excluded in modsecurity/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf."
+    ;;
+  mode)
+    mkdir -p data/control
+    case "${2:-}" in
+      "")          if grep -q '444;' data/control/mode.conf 2>/dev/null; then echo lockdown; elif grep -q '503;' data/control/mode.conf 2>/dev/null; then echo maintenance; else echo normal; fi ;;
+      normal)      printf '# normal operation\n' > data/control/mode.conf; echo "Mode: normal (effective within a few seconds)" ;;
+      lockdown)    printf '# lockdown – LAN/VPN only\n0 444;\n' > data/control/mode.conf; echo "Mode: lockdown (effective within a few seconds)" ;;
+      maintenance) printf '# maintenance – external clients see the maintenance page\n0 503;\n' > data/control/mode.conf; echo "Mode: maintenance (effective within a few seconds)" ;;
+      *) echo "unknown: $2 (normal|lockdown|maintenance)"; exit 1 ;;
+    esac ;;
+  test) $DC exec -T nginx nginx -t ;;
+  logs) tail -f data/logs/cordon.access.log ;;
+  *) echo "unknown: $1"; exit 1 ;;
+esac

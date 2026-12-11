@@ -1,0 +1,84 @@
+// Answers of the control agent in demo mode – the real agent is never contacted. Reads are simulated (all containers
+// running, the invented sites, allowlist and stack values); every change is refused with status 403 and `demo: true`,
+// which lib/sites-client.ts and the routes turn into "Not available in the demo". Pure apart from the clock.
+import { demoAllowlist, demoBanPaths, demoSites, demoUaRules, DEMO_CORDON_IP, DEMO_MONITOR_IP } from './demo-data.ts';
+import { ACME, CONTROL, F2B, MONITOR, NGINX } from './containers.ts';
+
+export const DEMO_REFUSED = 'Not available in the demo';
+type Answer = { ok: boolean; status: number; data: Record<string, unknown> & { error?: string } };
+
+const started = (now: number) => new Date(now - (3 * 86400000 + 4 * 3600000 + 17 * 60000)).toISOString();
+const wobble = (now: number, base: number, spread: number, k: number) => Math.round((base + spread * Math.sin(now / 7000 + k)) * 10) / 10;
+
+function status(now: number) {
+  const c = (name: string, cpu: number, mem: number, health: string | null, k: number) => ({
+    name, exists: true, status: 'running', running: true, health, startedAt: started(now), restartCount: 0, image: null,
+    cpu: wobble(now, cpu, cpu / 3, k), memory: Math.round(mem * (1 + 0.04 * Math.sin(now / 11000 + k))),
+  });
+  return { containers: [c(NGINX, 1.6, 97 * 1048576, 'healthy', 1), c(F2B, 0.4, 54 * 1048576, null, 2), c(ACME, 0.1, 11 * 1048576, null, 3)],
+    self: [c(MONITOR, 0.8, 142 * 1048576, 'healthy', 1), c(CONTROL, 0.1, 38 * 1048576, null, 1)], state: { mode: 'normal' } };
+}
+
+function sites(now: number) {
+  const list = demoSites(now);
+  const files = { serverCrt: true, serverKey: true, caCrt: true, caCrl: true };
+  const state = Object.fromEntries(list.map((s) => [s.id, { rendered: true, ownCert: s.cert === 'own', certRenewal: s.cert === 'own', ingest: s.ingest ? { files, token: true, active: true } : null }]));
+  return { managed: true, sites: list, state, error: null, sync: null };
+}
+
+function certJobs(now: number) {
+  const at = now - 9 * 86400000 - 120000;
+  return {
+    running: false,
+    jobs: [{
+      id: 'job-app-1', site: 'app', domains: ['app.example.com'], staging: false, state: 'ok', started: new Date(at).toISOString(),
+      finished: new Date(at + 94000).toISOString(), by: 'demo@example.com', error: null,
+      log: '[demo] Registering account\n[demo] Creating domain key\n[demo] Single domain=\'app.example.com\'\n[demo] Getting domain auth token\n[demo] Sleeping 60 seconds for the DNS records to take effect\n[demo] Success\n[demo] Cert success.\n[demo] Installing cert and key\n',
+    }],
+  };
+}
+
+const ACME_ANSWER = { email: 'ops@example.com', alias: 'acme.example.net', defaults: { email: 'ops@example.com', alias: 'acme.example.net' } };
+
+function stack() {
+  return {
+    current: {
+      CORDON_IP: DEMO_CORDON_IP, LAN_PARENT: 'eth0', LAN_SUBNET: '192.0.2.0/24', LAN_GATEWAY: '192.0.2.1', LAN_DNS_1: '192.0.2.1', LAN_DNS_2: '198.51.100.53',
+      TZ: 'Europe/Berlin', MODSEC_RULE_ENGINE: 'On', MODSEC_PARANOIA: '1', MODSEC_ANOMALY_INBOUND: '5', MODSEC_ANOMALY_OUTBOUND: '4',
+      F2B_IGNORE_IP: '127.0.0.1/8 ::1 192.0.2.0/24', GEO_FAIL_OPEN: '1', LOCAL_NETS: '', DESEC_TOKEN: { set: true },
+      MONITOR_IP: DEMO_MONITOR_IP, MONITOR_PARENT: 'eth0', MONITOR_SUBNET: '192.0.2.0/24', MONITOR_GATEWAY: '192.0.2.1', MONITOR_HOSTNAME: 'edge.example.org',
+    },
+    pending: {},
+    sharedNetwork: true,
+  };
+}
+
+/** a finished update and a newer version on GitHub, so the Updates card and the header hint show up */
+function updates(now: number) {
+  const at = now - 6 * 86400000;
+  return {
+    running: false, job: null,
+    last: { kind: 'install', target: 'v0.8.0', by: 'demo@example.com', startedAt: new Date(at).toISOString(), finishedAt: new Date(at + 214000).toISOString(), exitCode: 0, ok: true },
+    versions: { current: 'v0.8.0', tags: ['v0.9.0', 'v0.8.0', 'v0.7.1', 'v0.7.0'], images: { nginx: 'current', fail2ban: 'new', acme: 'current', node: 'current' }, checkedAt: new Date(now - 2 * 3600000).toISOString(), failedAt: null },
+    log: '== Fetching from GitHub\nSwitching from 32719ff to 51ad015 (v0.8.0):\nProxy stack: unchanged\nMonitor:     will be updated\n\n== Building monitor images v0.8.0 (takes a few minutes the first time)\n\n== Backing up the monitor database\nSaved: monitor/data/backups/monitor-demo.db (2.1M)\n\n== Switching code to v0.8.0\n\n== Updating monitor\nMonitor is running (v0.8.0).\n\n== Done: v0.8.0\n',
+  };
+}
+
+/** the agent's answer to `method path` in the demo */
+export function demoAgent(method: 'GET' | 'POST', p: string, now: number = Date.now()): Answer {
+  if (method !== 'GET') return { ok: false, status: 403, data: { ok: false, error: DEMO_REFUSED, demo: true } };
+  const ok = (data: Record<string, unknown>): Answer => ({ ok: true, status: 200, data });
+  switch (p) {
+    case '/status': return ok(status(now));
+    case '/allowlist': return ok({ entries: demoAllowlist(now) });
+    case '/sites': return ok(sites(now));
+    case '/sites/cert-jobs': return ok(certJobs(now));
+    case '/acme': return ok(ACME_ANSWER);
+    case '/stack': return ok(stack());
+    case '/update/status': return ok(updates(now));
+    case '/ua-rules': return ok({ ...demoUaRules(now) });
+    case '/ban-paths': return ok({ ...demoBanPaths(now) });
+    case '/botcheck': return ok({ available: true, key: true });
+    default: return { ok: false, status: 404, data: { error: DEMO_REFUSED, demo: true } };
+  }
+}

@@ -1,0 +1,435 @@
+{
+ "_comment": "Shared cases of the ban paths: monitor/app/test/ban-paths.test.ts (lib/ban-paths.ts) and monitor/control/test/ban-paths.test.mjs (control/ban-paths.mjs) both run every case and expect the same outcome – for a refused case the same message. rules: one rule each (checkBanPath; ok true or the message). sets: a whole setting (checkBanPaths; \"generate\": N stands for N valid rules /trap-0000.php …). match: a pattern and the paths ($uri as nginx sees it, already decoded) it must and must not hit.",
+ "rules": [
+  {
+   "name": "exact path",
+   "rule": {
+    "path": "/.env"
+   },
+   "ok": true
+  },
+  {
+   "name": "folder",
+   "rule": {
+    "path": "/.git/"
+   },
+   "ok": true
+  },
+  {
+   "name": "any depth",
+   "rule": {
+    "path": "**/.env"
+   },
+   "ok": true
+  },
+  {
+   "name": "wildcard in a segment",
+   "rule": {
+    "path": "/.env.*"
+   },
+   "ok": true
+  },
+  {
+   "name": "with note, user and date",
+   "rule": {
+    "path": "/wp-login.php",
+    "note": "WordPress",
+    "by": "ops@example.com",
+    "at": "2026-12-02T10:00:00Z"
+   },
+   "ok": true
+  },
+  {
+   "name": "punctuation that is allowed",
+   "rule": {
+    "path": "/+CSCOE+/logon.html"
+   },
+   "ok": true
+  },
+  {
+   "name": "not a string",
+   "rule": {
+    "path": 42
+   },
+   "ok": false,
+   "error": "Path: 2–100 characters"
+  },
+  {
+   "name": "too short",
+   "rule": {
+    "path": "/"
+   },
+   "ok": false,
+   "error": "Path: 2–100 characters"
+  },
+  {
+   "name": "too long",
+   "rule": {
+    "path": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "ok": false,
+   "error": "Path: 2–100 characters"
+  },
+  {
+   "name": "space",
+   "rule": {
+    "path": "/a b.php"
+   },
+   "ok": false,
+   "error": "Path: letters, digits and - . _ ~ ! $ & ' ( ) + , ; = : @ / * only"
+  },
+  {
+   "name": "quote",
+   "rule": {
+    "path": "/a\"b.php"
+   },
+   "ok": false,
+   "error": "Path: letters, digits and - . _ ~ ! $ & ' ( ) + , ; = : @ / * only"
+  },
+  {
+   "name": "backslash",
+   "rule": {
+    "path": "/a\\b.php"
+   },
+   "ok": false,
+   "error": "Path: letters, digits and - . _ ~ ! $ & ' ( ) + , ; = : @ / * only"
+  },
+  {
+   "name": "percent sign",
+   "rule": {
+    "path": "/%2egit/"
+   },
+   "ok": false,
+   "error": "Path: letters, digits and - . _ ~ ! $ & ' ( ) + , ; = : @ / * only"
+  },
+  {
+   "name": "query string",
+   "rule": {
+    "path": "/index.php?x"
+   },
+   "ok": false,
+   "error": "Path: letters, digits and - . _ ~ ! $ & ' ( ) + , ; = : @ / * only"
+  },
+  {
+   "name": "no slash at the start",
+   "rule": {
+    "path": ".env"
+   },
+   "ok": false,
+   "error": "Path: must start with / or **/"
+  },
+  {
+   "name": "single star at the start",
+   "rule": {
+    "path": "*/.env"
+   },
+   "ok": false,
+   "error": "Path: must start with / or **/"
+  },
+  {
+   "name": "double star in the middle",
+   "rule": {
+    "path": "/a/**/b.php"
+   },
+   "ok": false,
+   "error": "Path: ** only at the start, as **/"
+  },
+  {
+   "name": "empty segment",
+   "rule": {
+    "path": "/a//b.php"
+   },
+   "ok": false,
+   "error": "Path: no empty segment (//)"
+  },
+  {
+   "name": "dot segment",
+   "rule": {
+    "path": "/a/../b.php"
+   },
+   "ok": false,
+   "error": "Path: no . or .. segments"
+  },
+  {
+   "name": "only wildcards",
+   "rule": {
+    "path": "/*.*"
+   },
+   "ok": false,
+   "error": "Path: at least 2 letters or digits"
+  },
+  {
+   "name": "too few letters",
+   "rule": {
+    "path": "/x/"
+   },
+   "ok": false,
+   "error": "Path: at least 2 letters or digits"
+  },
+  {
+   "name": "hits robots.txt",
+   "rule": {
+    "path": "/robots.*"
+   },
+   "ok": false,
+   "error": "This pattern hits paths ordinary visitors request"
+  },
+  {
+   "name": "hits the Next.js assets",
+   "rule": {
+    "path": "/_next/"
+   },
+   "ok": false,
+   "error": "This pattern hits paths ordinary visitors request"
+  },
+  {
+   "name": "hits the health path",
+   "rule": {
+    "path": "**/health"
+   },
+   "ok": false,
+   "error": "This pattern hits paths ordinary visitors request"
+  },
+  {
+   "name": "note too long",
+   "rule": {
+    "path": "/.env",
+    "note": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "ok": false,
+   "error": "Note: at most 200 characters"
+  },
+  {
+   "name": "note with a line break",
+   "rule": {
+    "path": "/.env",
+    "note": "a\nb"
+   },
+   "ok": false,
+   "error": "Note: at most 200 characters"
+  },
+  {
+   "name": "bad user",
+   "rule": {
+    "path": "/.env",
+    "by": ""
+   },
+   "ok": false,
+   "error": "Invalid user"
+  },
+  {
+   "name": "bad date",
+   "rule": {
+    "path": "/.env",
+    "at": "yesterday"
+   },
+   "ok": false,
+   "error": "Invalid date"
+  },
+  {
+   "name": "not an object",
+   "rule": "x",
+   "ok": false,
+   "error": "Rule missing"
+  }
+ ],
+ "sets": [
+  {
+   "name": "empty list",
+   "set": {
+    "rules": []
+   },
+   "ok": true
+  },
+  {
+   "name": "two rules",
+   "set": {
+    "rules": [
+     {
+      "path": "/.env"
+     },
+     {
+      "path": "**/.git/"
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "duplicate in another case",
+   "set": {
+    "rules": [
+     {
+      "path": "/.env"
+     },
+     {
+      "path": "/.ENV"
+     }
+    ]
+   },
+   "ok": false,
+   "error": "Duplicate rule"
+  },
+  {
+   "name": "rules missing",
+   "set": {},
+   "ok": false,
+   "error": "Rules are not a list"
+  },
+  {
+   "name": "not an object",
+   "set": [],
+   "ok": false,
+   "error": "Rules missing"
+  },
+  {
+   "name": "exactly the maximum",
+   "generate": 200,
+   "ok": true
+  },
+  {
+   "name": "one more than the maximum",
+   "generate": 201,
+   "ok": false,
+   "error": "At most 200 rules"
+  }
+ ],
+ "match": [
+  {
+   "path": "/.env",
+   "hits": [
+    "/.env",
+    "/.ENV",
+    "/.env/",
+    "/.env;jsessionid=1"
+   ],
+   "misses": [
+    "/app/.env",
+    "/.env.local",
+    "/.envx",
+    "/x/.env",
+    "/.en"
+   ]
+  },
+  {
+   "path": "/.git/",
+   "hits": [
+    "/.git",
+    "/.git/",
+    "/.git/HEAD",
+    "/.git/config",
+    "/.GIT/Config",
+    "/.git;x/HEAD",
+    "/.git/objects/ab/cdef"
+   ],
+   "misses": [
+    "/.github/workflows/ci.yml",
+    "/.gitignore",
+    "/x/.git/config",
+    "/a.git/config"
+   ]
+  },
+  {
+   "path": "**/.git/",
+   "hits": [
+    "/.git/config",
+    "/app/.git/HEAD",
+    "/a/b/c/.git",
+    "/backend/.git/logs/HEAD"
+   ],
+   "misses": [
+    "/.github/",
+    "/app/.gitignore",
+    "/my.git/config"
+   ]
+  },
+  {
+   "path": "**/.env",
+   "hits": [
+    "/.env",
+    "/app/.env",
+    "/api/v1/.env",
+    "/laravel/.env/"
+   ],
+   "misses": [
+    "/.env.local",
+    "/app/x.env",
+    "/.environment"
+   ]
+  },
+  {
+   "path": "**/.env.*",
+   "hits": [
+    "/.env.local",
+    "/.env.production",
+    "/app/.env.bak",
+    "/.env."
+   ],
+   "misses": [
+    "/.env",
+    "/.env/x.js",
+    "/x.env.local"
+   ]
+  },
+  {
+   "path": "/*.sql",
+   "hits": [
+    "/dump.sql",
+    "/backup.SQL",
+    "/.sql"
+   ],
+   "misses": [
+    "/db/dump.sql",
+    "/dump.sql.gz",
+    "/sql"
+   ]
+  },
+  {
+   "path": "**/wp-config.php*",
+   "hits": [
+    "/wp-config.php",
+    "/wp-config.php.bak",
+    "/blog/wp-config.php~",
+    "/wp-config.php.save"
+   ],
+   "misses": [
+    "/wp-config.json",
+    "/wp-config/php"
+   ]
+  },
+  {
+   "path": "/+CSCOE+/",
+   "hits": [
+    "/+CSCOE+/logon.html",
+    "/+cscoe+/"
+   ],
+   "misses": [
+    "/ CSCOE /",
+    "/CSCOE/"
+   ]
+  }
+ ],
+ "render": {
+  "rules": [
+   {
+    "path": "/.env"
+   },
+   {
+    "path": "**/.git/"
+   },
+   {
+    "path": "/*.sql"
+   },
+   {
+    "path": "/a'b(c)$.php"
+   }
+  ],
+  "lines": [
+   "# ban paths – written by cordon-control from ban-paths.json, do not edit (changes are overwritten)",
+   "\"~*^1:/\\x2eenv/?(?:;[^/]*)?$\" 1;",
+   "\"~*^1:(?:/.*)?/\\x2egit(?:[/;].*)?$\" 1;",
+   "\"~*^1:/[^/]*\\x2esql/?(?:;[^/]*)?$\" 1;",
+   "\"~*^1:/a\\x27b\\x28c\\x29\\x24\\x2ephp/?(?:;[^/]*)?$\" 1;"
+  ]
+ }
+}
