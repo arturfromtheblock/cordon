@@ -46,20 +46,26 @@ export function helperSpec({ image, edge, agent, arg, logName = 'update.log' }) 
   };
 }
 
-/** deploy.sh --check → { current, tags, images } (only well-formed lines; at most 30 tags; images: name → new|current|error) */
+/** deploy.sh --check → { current, tags, images, imageVersions } (only well-formed lines; at most 30 tags; images: name →
+ *  new|current|error; imageVersions: name → { running, latest } – each a version or null when unknown) */
 export function parseTags(out) {
   let current = null;
   const tags = [];
   const images = {};
+  const imageVersions = {};
+  const ver = (v) => (v === '-' ? null : v);
   for (const line of String(out ?? '').split('\n')) {
     const m = line.match(/^CURRENT ([A-Za-z0-9._-]{1,64})$/);
     if (m) current = m[1];
     const t = line.match(/^TAG (v\d{1,3}\.\d{1,3}\.\d{1,3})$/);
     if (t && tags.length < 30 && !tags.includes(t[1])) tags.push(t[1]);
-    const im = line.match(/^IMAGE ([a-z0-9]{1,20}) (new|current|error)$/);
-    if (im && IMAGE_NAMES.includes(im[1])) images[im[1]] = im[2];
+    const im = line.match(/^IMAGE ([a-z0-9]{1,20}) (new|current|error)(?: ([A-Za-z0-9._+-]{1,40}) ([A-Za-z0-9._+-]{1,40}))?$/);
+    if (im && IMAGE_NAMES.includes(im[1])) {
+      images[im[1]] = im[2];
+      if (im[3]) imageVersions[im[1]] = { running: ver(im[3]), latest: ver(im[4]) };
+    }
   }
-  return { current, tags, images };
+  return { current, tags, images, imageVersions };
 }
 
 /** the end of the log for the dashboard: colour codes and other control characters removed */

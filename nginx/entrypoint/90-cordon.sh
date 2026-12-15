@@ -9,7 +9,7 @@
 #  5. Background: geo update (daily) and watcher (block list/certificate/geo/mode/site changed → reload nginx)
 # ─────────────────────────────────────────────────────────────
 set -eu
-log() { echo "[edge] $*"; }
+log() { echo "[cordon] $*"; }
 
 # ── value checks (same rules as monitor/control/sites.mjs) – nothing unchecked reaches an nginx file ──
 # one DNS name: lowercase labels [a-z0-9-] (1–63, no hyphen at either end), at least two labels, ≤ 253 characters,

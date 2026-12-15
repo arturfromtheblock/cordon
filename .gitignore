@@ -6,7 +6,7 @@
 *.key
 *.crt
 
-# local additions to docker-compose.yml (e.g. the Docker networks of the applications behind the edge)
+# local additions to docker-compose.yml (e.g. the Docker networks of the applications behind the proxy)
 docker-compose.override.yml
 
 # Runtime data (database, backups, country database, deploy log)

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { currentStep, newImages, newerVersion, parseVersion, sortTags, TAG_RE } from '../lib/updates.ts';
+import { currentStep, imageVersionView, newImages, newerVersion, parseVersion, sortTags, TAG_RE } from '../lib/updates.ts';
 
 test('parseVersion reads release tags and describe output', () => {
   assert.deepEqual(parseVersion('v0.8.0'), [0, 8, 0]);
@@ -35,4 +35,17 @@ test('currentStep: the last "== …" heading of the deploy log, short and plain'
   assert.equal(currentStep(''), null);
   assert.equal(currentStep(`== ${'x'.repeat(200)}`)?.length, 120);
   assert.equal(currentStep('==not a heading\n== \n'), null);
+});
+
+test('imageVersionView: version in use, "in use → newer" only when the registry has another one', () => {
+  assert.deepEqual(imageVersionView('new', { running: '1.30.7', latest: '1.30.9' }), { text: '1.30.7 → 1.30.9', rebuild: false });
+  assert.deepEqual(imageVersionView('new', { running: null, latest: '1.30.9' }), { text: '→ 1.30.9', rebuild: false });
+  assert.deepEqual(imageVersionView('new', { running: '1.1.1', latest: '1.1.1' }), { text: '1.1.1', rebuild: true });
+  assert.deepEqual(imageVersionView('current', { running: '22.24.0', latest: '22.24.0' }), { text: '22.24.0', rebuild: false });
+  assert.deepEqual(imageVersionView('current', { running: null, latest: '2026-12-14' }), { text: '2026-12-14', rebuild: false });
+  assert.equal(imageVersionView('error', { running: null, latest: null }), null);
+  assert.equal(imageVersionView('current', null), null);
+  assert.equal(imageVersionView('current', undefined), null);
+  // anything that is not a plain version (an older agent, a broken file) is not shown
+  assert.equal(imageVersionView('current', { running: '<b>1</b>', latest: 'x'.repeat(41) }), null);
 });

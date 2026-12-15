@@ -1,5 +1,5 @@
 # ─────────────────────────────────────────────────────────────
-# Edge – hardened entry point (reverse proxy) for a web application
+# Cordon – hardened entry point (reverse proxy) for web applications
 #
 #   Internet → router (TCP 443 only) → cordon-nginx ${CORDON_IP}:443 → sites (dashboard) or ${UPSTREAM} (fallback)
 #   LAN / VPN → straight to ${CORDON_IP} (internal DNS record)

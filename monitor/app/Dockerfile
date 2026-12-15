@@ -1,7 +1,7 @@
 # Cordon (Next.js, standalone)
-# Exact Node version instead of "22-alpine": a floating tag can lag behind security releases (22.23.4 = Node.js
-# security release of 2026-10-21) and makes rebuilds/rollbacks non-reproducible. Keep in sync with monitor/control.
-ARG NODE_IMAGE=node:22.23.4-alpine3.24
+# Exact Node version instead of "22-alpine": a floating tag can lag behind security releases (22.24.0 = Node.js
+# security release of 2026-12-07) and makes rebuilds/rollbacks non-reproducible. Keep in sync with monitor/control.
+ARG NODE_IMAGE=node:22.24.0-alpine3.24
 FROM ${NODE_IMAGE} AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./

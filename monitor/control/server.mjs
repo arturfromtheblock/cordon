@@ -1041,8 +1041,9 @@ const UPDATE_LAST = path.join(AGENT_DIR, 'update-last.json');
 const UPDATE_VERSIONS = path.join(AGENT_DIR, 'update-versions.json');
 const UPDATE_LOG = path.join(AGENT_DIR, 'update.log');
 const CHECK_LOG = path.join(AGENT_DIR, 'update-check.log');
-// automatic check for new versions: once a day (tests may shorten it, never below 1 s)
-const UPDATE_CHECK_MS = Math.min(86400000, Math.max(1000, Number(process.env.UPDATE_CHECK_MS) || 86400000));
+// automatic check for new versions: every 3 hours (tests may shorten it, never below 1 s). Each check pulls the base
+// images from Docker Hub – far below its limit for anonymous pulls.
+const UPDATE_CHECK_MS = Math.min(10800000, Math.max(1000, Number(process.env.UPDATE_CHECK_MS) || 10800000));
 // how often a running job is looked at (tests may shorten it)
 const UPDATE_WATCH_MS = Math.min(60000, Math.max(200, Number(process.env.UPDATE_WATCH_MS) || 5000));
 const readJson = async (f) => { try { const t = await readRegular(f); return t ? JSON.parse(t) : null; } catch { return null; } };
@@ -1076,13 +1077,13 @@ async function reconcileUpdate() {
       const v = parseTags(await readRegular(CHECK_LOG).catch(() => ''));
       const old = await readJson(UPDATE_VERSIONS);
       const next = ok && v.tags.length ? { ...v, checkedAt: new Date().toISOString(), failedAt: null }
-        : { current: old?.current ?? null, tags: Array.isArray(old?.tags) ? old.tags : [], images: old?.images ?? null, checkedAt: old?.checkedAt ?? null, failedAt: new Date().toISOString() };
+        : { current: old?.current ?? null, tags: Array.isArray(old?.tags) ? old.tags : [], images: old?.images ?? null, imageVersions: old?.imageVersions ?? null, checkedAt: old?.checkedAt ?? null, failedAt: new Date().toISOString() };
       await writeAtomic(UPDATE_VERSIONS, JSON.stringify(next, null, 2), 0o600);
     } else {
       // the running code changed (or may have): the checked "current" is no longer true until the next check
       // and the image states are stale too: forget both, the next tick checks again
       const old = await readJson(UPDATE_VERSIONS);
-      if (old) await writeAtomic(UPDATE_VERSIONS, JSON.stringify({ ...old, current: null, images: null, checkedAt: null, failedAt: null }, null, 2), 0o600);
+      if (old) await writeAtomic(UPDATE_VERSIONS, JSON.stringify({ ...old, current: null, images: null, imageVersions: null, checkedAt: null, failedAt: null }, null, 2), 0o600);
       setTimeout(() => { updateTick().catch((e) => log('update check failed:', e.message)); }, 5000).unref();
       await writeAtomic(UPDATE_LAST, JSON.stringify({ ...job, finishedAt: c?.State?.FinishedAt ?? new Date().toISOString(), exitCode, ok }, null, 2), 0o600);
     }
@@ -1172,7 +1173,7 @@ async function startUpdate(kind, tag, meta) {
   });
 }
 
-/** daily: fetch the version list when the last check is older than UPDATE_CHECK_MS and nothing runs */
+/** every UPDATE_CHECK_MS: fetch the version list when the last check is older than UPDATE_CHECK_MS and nothing runs */
 async function updateTick() {
   const v = await readJson(UPDATE_VERSIONS);
   const at = Math.max(Date.parse(v?.checkedAt ?? '') || 0, Date.parse(v?.failedAt ?? '') || 0) || NaN;

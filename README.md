@@ -436,7 +436,7 @@ dashboard stops with a message, the version check waits. Containers that Docker 
 after an interrupted recreate are removed before the stack is started again.
 
 Admins can do the same from the dashboard (Control › Updates): the control agent checks GitHub and the base images
-(OWASP nginx, Fail2Ban, acme.sh, Node) once a day, shows a hint in the header when a newer version or newer images exist, and installs it or updates the base images on request (password asked). It
+(OWASP nginx, Fail2Ban, acme.sh, Node) every 3 hours, shows a hint in the header when a newer version or newer images exist (with the version of each image in use and in the registry), and installs it or updates the base images on request (password asked). It
 starts a short-lived helper container (`cordon-updater`, privileged, host PID namespace) that runs this `deploy.sh` on the
 host, so backup, checks and rollback are the same. Only versions newer than the running one can be installed there; a
 rollback to an older version stays a step on the server (`sudo ./deploy.sh <tag>`).

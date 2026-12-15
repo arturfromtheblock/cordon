@@ -1,6 +1,6 @@
 # cordon-control: control agent (Node only, no packages)
-# Exact Node version (security release 2026-10-21) – keep in sync with monitor/app/Dockerfile
-ARG NODE_IMAGE=node:22.23.4-alpine3.24
+# Exact Node version (security release 2026-12-07) – keep in sync with monitor/app/Dockerfile
+ARG NODE_IMAGE=node:22.24.0-alpine3.24
 FROM ${NODE_IMAGE}
 ARG APP_VERSION=dev
 WORKDIR /app

@@ -22,7 +22,7 @@ export interface UpdatesView {
   log: string;
   agentDown: boolean;
   /** per base image: label + state (new | current | error), empty before the first check */
-  images: { key: string; label: string; state: 'new' | 'current' | 'error' }[];
+  images: { key: string; label: string; state: 'new' | 'current' | 'error'; version: string | null; rebuild: boolean }[];
 }
 
 export function UpdatesCard({ v }: { v: UpdatesView }) {
@@ -97,11 +97,14 @@ export function UpdatesCard({ v }: { v: UpdatesView }) {
           {v.images.length ? (
             <div className="upd-images" aria-label={t('updates.images')}>
               <span className="small muted">{t('updates.images')}</span>
-              {v.images.map((i) => (
-                <span key={i.key} className={`badge ${i.state === 'new' ? 'rej' : i.state === 'error' ? 'ban' : 'pass'}`} title={t(`updates.imageState.${i.state}`)}>
-                  {i.label} · {t(`updates.imageState.${i.state}`)}
-                </span>
-              ))}
+              {v.images.map((i) => {
+                const state = t(i.rebuild ? 'updates.imageState.rebuild' : `updates.imageState.${i.state}`);
+                return (
+                  <span key={i.key} className={`badge ${i.state === 'new' ? 'rej' : i.state === 'error' ? 'ban' : 'pass'}`} title={state}>
+                    {i.label}{i.version ? <> <span className="mono">{i.version}</span></> : null} · {state}
+                  </span>
+                );
+              })}
             </div>
           ) : null}
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 8 }}>

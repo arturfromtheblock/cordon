@@ -12,13 +12,28 @@ export function newImages(s: UpdateStatus | null | undefined): ImageName[] {
   return im ? IMAGE_NAMES.filter((n) => im[n] === 'new') : [];
 }
 
+export interface ImageVersions { running: string | null; latest: string | null }
+const VERSION_RE = /^[A-Za-z0-9._+-]{1,40}$/;
+const okVersion = (v: unknown): string | null => (typeof v === 'string' && VERSION_RE.test(v) ? v : null);
+
+/** what the image badge shows: the version in use, "in use → newer" when the registry has another one; same version but
+ *  state new = a rebuild of that version (e.g. Alpine fixes). null when nothing is known. */
+export function imageVersionView(state: 'new' | 'current' | 'error', v: Partial<ImageVersions> | null | undefined): { text: string; rebuild: boolean } | null {
+  const running = okVersion(v?.running), latest = okVersion(v?.latest);
+  if (state === 'new' && latest && latest !== running) return { text: running ? `${running} → ${latest}` : `→ ${latest}`, rebuild: false };
+  const shown = running ?? (state === 'current' ? latest : null);
+  return shown ? { text: shown, rebuild: state === 'new' } : null;
+}
+
 export interface UpdateJob { kind: 'check' | 'install' | 'pull'; target: string | null; by: string | null; startedAt: string }
 export interface UpdateStatus {
   running: boolean;
   job: UpdateJob | null;
   last: (UpdateJob & { finishedAt: string; exitCode: number | null; ok: boolean }) | null;
   /** checkedAt: last successful check; failedAt: the last check failed (the list is the older one) */
-  versions: { current: string | null; tags: string[]; images?: Partial<Record<ImageName, 'new' | 'current' | 'error'>> | null; checkedAt: string | null; failedAt?: string | null } | null;
+  versions: { current: string | null; tags: string[]; images?: Partial<Record<ImageName, 'new' | 'current' | 'error'>> | null;
+    /** per image: version in use and in the registry (null = unknown); missing before 1.0.1 */
+    imageVersions?: Partial<Record<ImageName, ImageVersions>> | null; checkedAt: string | null; failedAt?: string | null } | null;
   log: string;
 }
 

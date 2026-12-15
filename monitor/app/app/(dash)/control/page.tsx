@@ -1,7 +1,7 @@
 import { paginate, parsePaging } from '@/lib/paging';
 import { Pager } from '@/components/Pager';
 import { readMode, serviceStatus, updateStatus, type Mode } from '@/lib/control';
-import { IMAGE_NAMES, newerVersion, sortTags } from '@/lib/updates';
+import { IMAGE_NAMES, imageVersionView, newerVersion, sortTags } from '@/lib/updates';
 import { UpdatesCard, type UpdatesView } from '@/components/UpdatesCard';
 import { auditCount, auditList } from '@/lib/queries';
 import { ConfirmAction } from '@/components/ConfirmAction';
@@ -52,7 +52,12 @@ export default async function Control({ searchParams }: { searchParams: Promise<
       running: !!up?.running,
       runningText: up?.job ? t('updates.jobRunning', { what: what(up.job.kind, up.job.target), when: f.when(Date.parse(up.job.startedAt)) }) : null,
       log: up?.log ?? '',
-      images: IMAGE_NAMES.flatMap((k) => { const st = up?.versions?.images?.[k]; return st ? [{ key: k, label: t(k === 'fail2ban' ? 'updates.image.bans' : `updates.image.${k}`), state: st }] : []; }),
+      images: IMAGE_NAMES.flatMap((k) => {
+        const st = up?.versions?.images?.[k];
+        if (!st) return [];
+        const ver = imageVersionView(st, up?.versions?.imageVersions?.[k]);
+        return [{ key: k, label: t(k === 'fail2ban' ? 'updates.image.bans' : `updates.image.${k}`), state: st, version: ver?.text ?? null, rebuild: !!ver?.rebuild }];
+      }),
     };
   }
   const mode = readMode();

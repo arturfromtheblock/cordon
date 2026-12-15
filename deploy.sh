@@ -1,6 +1,6 @@
 #!/bin/sh
 # ─────────────────────────────────────────────────────────────
-# Update or roll back the edge proxy stack and Cordon on the server
+# Update or roll back Cordon (proxy stack and dashboard) on the server
 #
 #   sudo ./deploy.sh              → latest state from GitHub (main)
 #   sudo ./deploy.sh v0.2.0       → specific version (tag)
@@ -152,23 +152,38 @@ fi
 # ── Checks for the dashboard (machine-readable lines, nothing is changed in the running stack) ─────────────
 # image_layers IMAGE → its layer digests, one per line
 image_layers() { docker image inspect -f '{{range .RootFS.Layers}}{{println .}}{{end}}' "$1" 2>/dev/null | grep . || true; }
-# base_state NAME BASE BUILT… → "IMAGE NAME new|current|error": pulls BASE; new when a built image does not contain
-# BASE's top layer (it was built on an older base)
+# img_version IMAGE → its version for the dashboard: NGINX_VERSION / NODE_VERSION of the image, else its OCI version
+# label (not "master"/"latest"/"main"), else the day it was built; "-" when unknown. Only [A-Za-z0-9._+-], ≤ 40 characters.
+img_version() {
+  v=$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null | sed -n -e 's/^NGINX_VERSION=//p' -e 's/^NODE_VERSION=//p' | head -n 1)
+  if [ -z "$v" ]; then
+    v=$(docker image inspect -f '{{with .Config.Labels}}{{index . "org.opencontainers.image.version"}}{{end}}' "$1" 2>/dev/null || true)
+    case "$v" in master|latest|main|"<no value>") v= ;; esac
+  fi
+  [ -n "$v" ] || v=$(docker image inspect -f '{{.Created}}' "$1" 2>/dev/null | cut -c1-10)
+  v=$(printf '%s' "$v" | tr -cd 'A-Za-z0-9._+-' | cut -c1-40)
+  echo "${v:--}"
+}
+# base_state NAME BASE BUILT… → "IMAGE NAME new|current|error RUNNING LATEST": pulls BASE; new when a built image does
+# not contain BASE's top layer (it was built on an older base). RUNNING is the version of the first built image.
 base_state() {
   name=$1; base=$2; shift 2
   if ! docker pull -q "$base" >/dev/null 2>&1; then echo "IMAGE $name error"; return 0; fi
   top=$(image_layers "$base" | tail -n 1)
   [ -n "$top" ] || { echo "IMAGE $name error"; return 0; }
+  vers="$(img_version "$1") $(img_version "$base")"
   for img in "$@"; do
-    image_layers "$img" | grep -qx "$top" || { echo "IMAGE $name new"; return 0; }
+    image_layers "$img" | grep -qx "$top" || { echo "IMAGE $name new $vers"; return 0; }
   done
-  echo "IMAGE $name current"
+  echo "IMAGE $name current $vers"
 }
 # pulled_state NAME CONTAINER → pulls the container's image tag; new when the running container uses an older image
 pulled_state() {
   name=$1; ref=$(docker inspect -f '{{.Config.Image}}' "$2" 2>/dev/null || true)
   [ -n "$ref" ] && docker pull -q "$ref" >/dev/null 2>&1 || { echo "IMAGE $name error"; return 0; }
-  if [ "$(docker inspect -f '{{.Image}}' "$2")" = "$(docker image inspect -f '{{.Id}}' "$ref")" ]; then echo "IMAGE $name current"; else echo "IMAGE $name new"; fi
+  running=$(docker inspect -f '{{.Image}}' "$2" 2>/dev/null || true)
+  vers="$(img_version "$running") $(img_version "$ref")"
+  if [ "$running" = "$(docker image inspect -f '{{.Id}}' "$ref")" ]; then echo "IMAGE $name current $vers"; else echo "IMAGE $name new $vers"; fi
 }
 if [ "$TARGET" = "--tags" ] || [ "$TARGET" = "--check" ]; then
   # the running code, then the version tags, newest first
@@ -323,7 +338,11 @@ NGINX_OFF=0
 grep -q '"mode": *"off"' data/control/state.json 2>/dev/null \
   && [ "$(docker inspect -f '{{.State.Running}}' cordon-nginx 2>/dev/null)" != "true" ] && NGINX_OFF=1
 
+# scripts that run inside the containers need their execute bit – some NAS shares drop it on checkout (nginx then skips
+# its start script "not executable" and stops on missing files)
+exec_bits() { chmod 755 nginx/entrypoint/90-cordon.sh nginx/scripts/logs.sh nginx/scripts/watch.sh cordon.sh cert.sh 2>/dev/null || true; }
 stack_up() {
+  exec_bits
   clear_leftovers
   if [ "$NGINX_OFF" = 1 ]; then
     echo "Operating mode \"off\" – nginx stays stopped, only Fail2Ban is recreated."

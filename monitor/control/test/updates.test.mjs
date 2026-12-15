@@ -30,8 +30,16 @@ test('the helper runs deploy.sh with the argument as a value, never as shell tex
 
 test('parseTags keeps only well-formed lines', () => {
   const out = '== Fetching\nCURRENT v0.8.0-3-gabc123\nTAG v0.9.0\nTAG v0.8.0\nTAG v0.8.0\nTAG v1.0.0; rm -rf /\nTAG latest\nIMAGE fail2ban new\nIMAGE nginx current\nIMAGE evil new\nIMAGE acme maybe\nnoise';
-  assert.deepEqual(parseTags(out), { current: 'v0.8.0-3-gabc123', tags: ['v0.9.0', 'v0.8.0'], images: { fail2ban: 'new', nginx: 'current' } });
-  assert.deepEqual(parseTags(''), { current: null, tags: [], images: {} });
+  assert.deepEqual(parseTags(out), { current: 'v0.8.0-3-gabc123', tags: ['v0.9.0', 'v0.8.0'], images: { fail2ban: 'new', nginx: 'current' }, imageVersions: {} });
+  assert.deepEqual(parseTags(''), { current: null, tags: [], images: {}, imageVersions: {} });
+});
+
+test('parseTags reads the versions of the images (running, latest), "-" = unknown, odd values dropped', () => {
+  const out = 'IMAGE nginx new 1.30.7 1.30.9\nIMAGE acme current 2026-12-14 2026-12-14\nIMAGE node current - 22.24.0\n'
+    + 'IMAGE fail2ban new 1.1.1 $(id)\nIMAGE evil new 1 2\nIMAGE nginx2 new 1 2 3';
+  const r = parseTags(out);
+  assert.deepEqual(r.images, { nginx: 'new', acme: 'current', node: 'current' });
+  assert.deepEqual(r.imageVersions, { nginx: { running: '1.30.7', latest: '1.30.9' }, acme: { running: '2026-12-14', latest: '2026-12-14' }, node: { running: null, latest: '22.24.0' } });
 });
 
 test('newerThan: only forward, numerically', () => {

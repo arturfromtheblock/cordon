@@ -1,5 +1,5 @@
 # ─────────────────────────────────────────────────────────────
-# Fail2Ban for the edge proxy
+# Fail2Ban for the Cordon proxy
 #
 # Stages (counted across all jails): 1st ban 10 min → 2nd one hour → 3rd one day (and every further one)
 # Anyone banned 4 times within 7 days is banned permanently (jail "cordon-recidive").

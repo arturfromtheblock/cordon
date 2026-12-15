@@ -1,6 +1,6 @@
 #!/bin/sh
 # ─────────────────────────────────────────────────────────────
-# Set up the edge stack (POSIX sh, run as root)
+# Set up Cordon (POSIX sh, run as root)
 #
 #   sudo ./setup.sh               first install without .env (in a terminal): asks for the values step by step,
 #                                 writes .env and monitor/.env, creates folders and networks, runs monitor/setup.sh;
@@ -283,6 +283,10 @@ fi
 
 chmod 600 .env   # contains DESEC_TOKEN
 echo "== Creating folders"
+# scripts that run inside the containers need their execute bit – some NAS shares drop it on checkout (nginx then skips
+# its start script "not executable" and stops on missing files)
+exec_bits() { chmod 755 nginx/entrypoint/90-cordon.sh nginx/scripts/logs.sh nginx/scripts/watch.sh cordon.sh cert.sh 2>/dev/null || true; }
+exec_bits
 mkdir -p data/certs data/acme data/logs data/geo data/blocklist data/fail2ban data/control
 # create log files up front – otherwise Fail2Ban does not start while nginx has not written anything yet.
 # data/logs and data/fail2ban are writable by the nginx and Fail2Ban containers, so nothing there is opened by path

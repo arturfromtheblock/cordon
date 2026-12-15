@@ -12,6 +12,7 @@ import { makeT, type T } from './i18n/index';
 import { hostFilter, REJECTED } from './site-stats';
 import { BLOCKED_403 } from './request-mark';
 import { requestBuckets, requestsByCountry, requestTotals } from './rollup';
+import { reqMessage, reqReason } from './req-reason';
 
 const SUMMARY = [...SUMMARY_RULES].map((r) => `'${r}'`).join(',');
 // REJECTED lives in lib/site-stats.ts (testable without the app)
@@ -75,34 +76,7 @@ export function buckets(r: Range): Bucket[] {
 export interface LiveEvent { key: string; ts: number; kind: string; tone: 'ban' | 'rej' | 'rate' | 'waf' | 'ok' | 'neutral'; ip: string; cc: string | null; msg: string;
   /** allowlist flags of a request (access log allow=), '' for none and for WAF/Fail2Ban events */ allow: string }
 
-type ReasonInput = { status: number; method: string | null; uri: string | null; geo: number | null; ban: number | null; mode: number | null; uar: number | null; bot: string | null };
-
-/** why the edge turned a request away (or that the application failed), in one or two words; '' for a normal answer */
-export function reqReason(e: ReasonInput, t: T['t']): string {
-  if (e.status === 400 && !e.method) return t('evt.tlsNoSni');
-  if (e.status === 429) return t('evt.rateLimit');
-  // the bot check's own answers: refused without a check page (no page view), forged solution
-  if (e.bot === 'd') return t('evt.botRefused');
-  if (e.bot === 'f') return t('evt.botForged');
-  if (e.status === 444) {
-    // uar=1 is only logged when nothing else (ban, country, mode) refused the request
-    if (e.uar === 1) return t('evt.userAgent');
-    if (e.ban === 1) return t('evt.bannedIp');
-    if (e.ban === 2) return t('evt.threatList');
-    if (e.geo === 0) return t('evt.countryBlocked');
-    if (e.mode === 444) return t('evt.lockdown');
-    return t('evt.probe');
-  }
-  if (e.status >= 500) return t('evt.serverError');
-  return '';
-}
-
-function reqMessage(e: ReasonInput, t: T['t']): string {
-  const path = e.uri ? `${e.method ?? ''} ${e.uri}`.trim() : '';
-  const why = reqReason(e, t);
-  if (e.status === 400 && !e.method) return why;
-  return why ? `${why} · ${path}` : path;
-}
+export { reqReason };
 
 /** `t` (default English) translates the texts built here; `kind` stays an identifier (Ban, Unban, WAF, status code) */
 export function liveEvents(limit = 30, sinceMs = Date.now() - 86400000, ip?: string, t: T['t'] = makeT('en').t): LiveEvent[] {

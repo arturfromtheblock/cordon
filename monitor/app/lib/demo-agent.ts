@@ -59,7 +59,8 @@ function updates(now: number) {
   return {
     running: false, job: null,
     last: { kind: 'install', target: 'v0.8.0', by: 'demo@example.com', startedAt: new Date(at).toISOString(), finishedAt: new Date(at + 214000).toISOString(), exitCode: 0, ok: true },
-    versions: { current: 'v0.8.0', tags: ['v0.9.0', 'v0.8.0', 'v0.7.1', 'v0.7.0'], images: { nginx: 'current', fail2ban: 'new', acme: 'current', node: 'current' }, checkedAt: new Date(now - 2 * 3600000).toISOString(), failedAt: null },
+    versions: { current: 'v0.8.0', tags: ['v0.9.0', 'v0.8.0', 'v0.7.1', 'v0.7.0'], images: { nginx: 'new', fail2ban: 'current', acme: 'current', node: 'current' },
+      imageVersions: { nginx: { running: '1.30.7', latest: '1.30.9' }, fail2ban: { running: '1.1.1', latest: '1.1.1' }, acme: { running: '2026-12-14', latest: '2026-12-14' }, node: { running: '22.24.0', latest: '22.24.0' } }, checkedAt: new Date(now - 2 * 3600000).toISOString(), failedAt: null },
     log: '== Fetching from GitHub\nSwitching from 32719ff to 51ad015 (v0.8.0):\nProxy stack: unchanged\nMonitor:     will be updated\n\n== Building monitor images v0.8.0 (takes a few minutes the first time)\n\n== Backing up the monitor database\nSaved: monitor/data/backups/monitor-demo.db (2.1M)\n\n== Switching code to v0.8.0\n\n== Updating monitor\nMonitor is running (v0.8.0).\n\n== Done: v0.8.0\n',
   };
 }

@@ -767,6 +767,6 @@ test('HTTP/2: on in every rendered server and template, HTTP/3 off, image build 
   assert.ok(awk, 'awk program present');
   // same awk program, fed with versions: only fixed releases pass
   const ok = (v) => spawnSync('awk', ['-F.', awk], { input: `${v}\n` }).status === 0;
-  for (const v of ['1.30.7', '1.30.12', '1.31.9', '1.31.10', '1.32.0', '1.40.1', '2.0.0']) assert.ok(ok(v), `${v} passes`);
-  for (const v of ['1.30.6', '1.30.0', '1.31.8', '1.31.0', '1.29.9', '1.28.3', '0.9.9', '', 'x']) assert.ok(!ok(v), `${v} is refused`);
+  for (const v of ['1.30.9', '1.30.12', '1.31.11', '1.31.12', '1.32.0', '1.40.1', '2.0.0']) assert.ok(ok(v), `${v} passes`);
+  for (const v of ['1.30.8', '1.30.7', '1.30.0', '1.31.10', '1.31.9', '1.31.0', '1.29.9', '1.28.3', '0.9.9', '', 'x']) assert.ok(!ok(v), `${v} is refused`);
 });
