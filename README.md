@@ -286,6 +286,11 @@ address, the browser's `User-Agent` and the site (`HttpOnly`, `Secure`, `SameSit
   page), `bot=p` (passed) and `bot=f` (wrong or forged solution); the site card counts them.
 - Attack and probe paths (`/.env`, `/wp-login.php` …) are not checked: they keep their 444, so scanners are banned as
   before.
+- Site icons and web app manifests are never checked (GET and HEAD only, exactly these names at the root):
+  `/favicon.ico|svg|png`, `/icon.svg|png`, `/apple-icon.png`, `/apple-touch-icon.png` with its size and `-precomposed`
+  variants, `/manifest.webmanifest`, `/site.webmanifest`. Browsers fetch them in a context of their own (Safari: without
+  the site's cookies and with another `User-Agent`), so they could never pass the check. WAF, bans, country filter,
+  limits and modes still apply to them.
 - A path without check cannot start with `*`.
 
 The check runs in nginx's script module (njs, part of the nginx image, loaded by the container's entrypoint). The signing
@@ -525,7 +530,8 @@ Was Cordon tut:
 - Web Application Firewall (ModSecurity + OWASP CRS) pro Site an, nur protokollieren oder aus.
 - Fail2Ban sperrt Adressen, die scannen, Passwörter durchprobieren oder die Firewall auslösen – in Stufen bis dauerhaft.
 - Sperrpfade (`/.git/config`, `/.env`, `/wp-login.php` …) sperren beim zweiten Treffer, User-Agent-Regeln und eine
-  Bot-Prüfung ohne Fremddienst halten Scanner fern.
+  Bot-Prüfung ohne Fremddienst halten Scanner fern. Site-Icons (`/favicon.ico`, `/apple-touch-icon.png` …) und
+  Web-App-Manifeste sind von der Bot-Prüfung ausgenommen, weil Browser sie ohne Cookie abrufen.
 - Dashboard mit Live-Weltkarte, Anfragen, Firewall-Treffern, Bans, IP-Seiten mit Abuse-Bericht, Betriebsmodi, Benutzern
   und Passkeys; auf dem Handy voll nutzbar, auf Deutsch und Englisch.
 

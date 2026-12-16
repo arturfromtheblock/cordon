@@ -86,6 +86,14 @@ const PROBE_RES = [
 ];
 const probe = (uri) => PROBE_RES.some((re) => re.test(uri));
 
+// Site icons and web app manifests: browsers fetch them in a context of their own – Safari through
+// com.apple.WebKit.Networking (macOS) or NetworkingExtension (iOS), without the site's cookies and with another
+// User-Agent – so they could never pass the check. They are public by nature and never checked; only GET and HEAD, only
+// these names at the root ($uri: decoded and normalised by nginx, without query string). Everything else of the edge
+// (WAF, bans, country filter, limits, modes, LAN only) applies to them as to any request.
+const ICON_RE = /^\/(?:favicon\.(?:ico|svg|png)|(?:apple-)?icon\d?\.(?:svg|png)|apple-touch-icon(?:-\d{2,3}x\d{2,3})?(?:-precomposed)?\.png|(?:manifest|site)\.webmanifest)$/;
+const icon = (method, uri) => (method === 'GET' || method === 'HEAD') && ICON_RE.test(uri);
+
 const SITE_RE = /^[a-z][a-z0-9-]{0,30}$/;
 const ctx = (r) => ({ site: r.variables.cordon_bot_site || '', ip: r.remoteAddress, ua: r.headersIn['User-Agent'] || '' });
 
@@ -99,6 +107,7 @@ function decide(r) {
     if (v.cordon_internal === '1' || v.cordon_allow) return '';
     if (v.cordon_bot_skip === '1' || r.uri === '/__cordon-check') return '';
     if (probe(r.uri)) return '';
+    if (icon(r.method, r.uri)) return '';
     const c = ctx(r);
     if (!SITE_RE.test(c.site)) return '';
     const h = r.headersIn;
@@ -253,4 +262,4 @@ const PAGE = `<!doctype html>
 </html>
 `;
 
-export default { decide, page, verify, deny, probe, PROBE_RES, suspicious, zeroBits, same, cookieValue, cookieOk, workOk, mac };
+export default { decide, page, verify, deny, probe, PROBE_RES, icon, suspicious, zeroBits, same, cookieValue, cookieOk, workOk, mac };

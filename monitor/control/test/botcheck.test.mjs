@@ -88,3 +88,19 @@ test('probe paths: the same expressions as includes/block-probes.conf – they k
   for (const p of ['/', '/shop', '/api/items', '/env', '/php', '/a.phpx/b', '/blog/wp', '/static/app.js'])
     assert.equal(bot.probe(p), false, p);
 });
+
+test('site icons and manifests: never checked – browsers fetch them in a context of their own, without the cookie and with another User-Agent', () => {
+  // what Next.js, Safari (com.apple.WebKit.Networking, iOS NetworkingExtension) and other browsers ask for
+  for (const uri of ['/favicon.ico', '/favicon.svg', '/favicon.png', '/icon.svg', '/icon.png', '/icon0.svg', '/icon1.png', '/apple-icon.png',
+    '/apple-icon1.png', '/apple-touch-icon.png', '/apple-touch-icon-precomposed.png', '/apple-touch-icon-120x120.png',
+    '/apple-touch-icon-180x180-precomposed.png', '/manifest.webmanifest', '/site.webmanifest'])
+    for (const m of ['GET', 'HEAD']) assert.equal(bot.icon(m, uri), true, `${m} ${uri}`);
+  // only these names at the root, only GET and HEAD
+  for (const uri of ['/', '/favicon', '/favicon.ico/', '/favicon.ico/x', '/x/favicon.ico', '/favicon.icox', '/favicon.ico;x', '/FAVICON.ICO',
+    '/icon.svg.html', '/icon.js', '/icons/icon.png', '/apple-touch-icon.png.php', '/apple-touch-icon-1200x1200.png', '/apple-touch-icon-x.png',
+    '/favicon.ico%00', '//favicon.ico', '/api/favicon.ico', '/app.webmanifest', '/manifest.json'])
+    assert.equal(bot.icon('GET', uri), false, uri);
+  for (const m of ['POST', 'PUT', 'DELETE', 'OPTIONS', '']) assert.equal(bot.icon(m, '/favicon.ico'), false, m);
+  // decide() lets them through before anything else is read (key, cookie, headers)
+  assert.ok(/if \(icon\(r\.method, r\.uri\)\) return '';\n[\s\S]*const key = readKey\(\);/.test(SRC.slice(SRC.indexOf('function decide'))));
+});
