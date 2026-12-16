@@ -48,6 +48,7 @@ const RULES: Rule[] = [
   R(/^At most (\d+) exceptions$/, 'siteErr.wafExceptionCount', n(1)),
   R(/^Invalid exception$/, 'siteErr.wafException'),
   R(/^This rule cannot be excluded$/, 'siteErr.wafExceptionRule'),
+  R(/^The WAF rules of this site are too long$/, 'siteErr.wafRulesTooLong'),
   R(/^Invalid exception target$/, 'siteErr.wafExceptionTarget'),
   R(/^Duplicate exception$/, 'siteErr.wafExceptionDuplicate'),
   R(/^Invalid bot check settings$/, 'siteErr.botCheck'),

@@ -111,7 +111,8 @@ server {
     # WAF: ModSecurity + OWASP CRS (rules are loaded globally by the image; MODSEC_RULE_ENGINE sets the mode)
     modsecurity on;
     # exclusions of this site only (the same as a site with profile nextjs saved before v0.11.0 – see wafRules in
-    # monitor/control/sites.mjs; one rule per line, quotes escaped for nginx)
+    # monitor/control/sites.mjs; one rule per line, quotes escaped for nginx). Several directives, split between rules
+    # (never inside a chain): nginx reads a parameter into a buffer of 4096 bytes (modsecTokens, MODSEC_TOKEN_MAX)
     modsecurity_rules 'SecAction "id:11000,phase:1,pass,nolog,setvar:tx.cordon_site_waf=1"
 SecRule REQUEST_FILENAME "@rx (?:^/api/c/[^/]+/imports$|^/api/c/[^/]+/dsfinvk$|^/api/c/[^/]+/documents$|^/api/c/[^/]+/packages$|^/api/c/[^/]+/exports/inspect$|^/api/feedback/[^/]+/screens$|^/api/admin/company-import$)" "id:11001,phase:1,pass,nolog,ctl:requestBodyAccess=Off"
 SecAction "id:11002,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=attack-sqli;REQUEST_COOKIES:better-auth.session_token,ctl:ruleRemoveTargetByTag=attack-sqli;REQUEST_COOKIES:__Secure-better-auth.session_token,ctl:ruleRemoveTargetByTag=attack-xss;REQUEST_COOKIES:better-auth.session_token,ctl:ruleRemoveTargetByTag=attack-xss;REQUEST_COOKIES:__Secure-better-auth.session_token,ctl:ruleRemoveTargetByTag=attack-protocol;REQUEST_COOKIES:better-auth.session_token,ctl:ruleRemoveTargetByTag=attack-protocol;REQUEST_COOKIES:__Secure-better-auth.session_token"
@@ -126,8 +127,8 @@ SecRule QUERY_STRING "@rx \A(?:[\w.,~+ /=&-]|(?<=\d):(?=\d))*\z" "t:none,t:urlDe
 SecRule TX:CORDON_SERVER_ACTION "@eq 1" "id:11012,phase:2,deny,status:403,log,msg:\'SQL injection in the query string of a server action\',tag:\'attack-sqli\',chain"
 SecRule ARGS_GET|ARGS_GET_NAMES "@detectSQLi" "t:none,t:urlDecodeUni"
 SecRule TX:CORDON_SERVER_ACTION "@eq 1" "id:11013,phase:2,deny,status:403,log,msg:\'XSS in the query string of a server action\',tag:\'attack-xss\',chain"
-SecRule ARGS_GET|ARGS_GET_NAMES "@detectXSS" "t:none,t:urlDecodeUni,t:htmlEntityDecode"
-SecRule REQUEST_HEADERS:Next-Action "@rx ^[0-9a-f]{20,}$" "id:11008,phase:1,pass,nolog,chain"
+SecRule ARGS_GET|ARGS_GET_NAMES "@detectXSS" "t:none,t:urlDecodeUni,t:htmlEntityDecode"';
+    modsecurity_rules 'SecRule REQUEST_HEADERS:Next-Action "@rx ^[0-9a-f]{20,}$" "id:11008,phase:1,pass,nolog,chain"
 SecRule REQUEST_METHOD "@streq POST" "chain"
 SecRule REQUEST_HEADERS:Next-Action "@rx \A[0-9a-f]{40,42}\z" "chain"
 SecRule REQUEST_FILENAME "!@beginsWith /api/" "t:none,t:urlDecodeUni,t:lowercase,setvar:\'tx.allowed_request_content_type=|application/x-www-form-urlencoded| |multipart/form-data| |multipart/related| |text/xml| |application/xml| |application/soap+xml| |application/json| |application/cloudevents+json| |application/cloudevents-batch+json| |text/plain|\'"

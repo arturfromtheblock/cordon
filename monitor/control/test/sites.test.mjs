@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import {
   checkSite, checkSites, checkStack, checkStackValue, ingestSuffix, pathRegex, renderEnvAllow, renderIngest, renderSite, STACK_KEYS, CORDON_LOG_FORMAT, LEGACY_WAF, SITE_WAF_MARK, wafRules, BASE_HEADERS, MAX_WAF_EXCEPTIONS, WAF_EXCEPTION_ID, WAF_RULE_RE,
+  MODSEC_TOKEN_MAX, RAW_BODY_MORE_ID, MAX_WAF_ARGS, MAX_WAF_PATHS, MAX_PATH, MAX_BOT_SKIP, MAX_HIDDEN_PATHS, MAX_AUTH_PATHS, MAX_SPECIAL, MAX_INGEST_PATHS, modsecTokens, ruleGroups,
 } from '../sites.mjs';
 
 const F = JSON.parse(readFileSync(new URL('../../app/test/fixtures/site-cases.json', import.meta.url), 'utf8'));
@@ -314,7 +315,8 @@ test('migrated main site renders the same directives as the v0.7.1 application s
   const rendered = all.filter((x) => x.d === 'server').map((srv) => ({ ...srv, b: srv.b.filter((x) => !x.d.startsWith('modsecurity_rules ') && x.d !== 'if ($cordon_uar_main = 1)' && !TRAP.includes(x.d))
     .map((x) => (x.d === 'access_log /var/log/nginx/cordon.access.log cordon_site_main' ? { d: 'access_log /var/log/nginx/cordon.access.log cordon' } : x))
     .map((x) => (x.d.startsWith('location ~* "^/(login|') ? { ...x, b: x.b.filter((y) => y.d !== mark.d) } : x)) }));
-  assert.equal(srvAll.b.filter((x) => x.d.startsWith('modsecurity_rules ')).length, 1);
+  // the site's rules may stand in several directives (nginx reads a parameter into 4096 bytes) – see the split tests
+  assert.ok(srvAll.b.filter((x) => x.d.startsWith('modsecurity_rules ')).length >= 1);
   assert.ok(srvAll.b.find((x) => x.d.startsWith('location ~* "^/(login|')).b.some((y) => y.d === mark.d));
   assert.equal(rendered.length, 1);
   assert.equal(rendered[0].d, 'server');
@@ -487,7 +489,11 @@ test('proxy.conf: the edge sets the client address itself and clears every other
 // ── WAF exceptions per site (rendered into the site's server block) ──
 /** what nginx makes of a single-quoted string: the backslash before a quote or a backslash is dropped */
 const nginxUnquote = (q) => q.slice(1, -1).replace(/\\(["'\\])/g, '$1');
-const ownRules = (out) => { const m = /^    modsecurity_rules ('(?:[^'\\]|\\[\s\S])*');$/m.exec(out); return m ? nginxUnquote(m[1]) : null; };
+/** the site's rules as nginx reads them: every modsecurity_rules directive, in order, one rule per line */
+const ownRules = (out) => {
+  const all = [...out.matchAll(/^    modsecurity_rules ('(?:[^'\\]|\\[\s\S])*');$/gm)].map((m) => nginxUnquote(m[1]));
+  return all.length ? all.join('\n') : null;
+};
 const ids = (rules) => rules.flatMap((r) => [...r.matchAll(/\bid:(\d+)/g)].map((m) => Number(m[1])));
 
 test('wafRules: nothing for a site without exceptions; every setting adds only its own rules', () => {
@@ -533,8 +539,13 @@ test('wafRules: better-auth frees "token" on the two sign-in paths only – path
 test('renderSite: the site\'s rules stand once in its server block, before the first check; nginx reads them back unchanged', () => {
   const s = checkSite(build({ wafSets: ['nextjs', 'better-auth'], wafTextArgs: ['q'], wafRawBodyPaths: ['/upload/*/raw'] }));
   const out = renderSite(s);
-  assert.equal(out.split('modsecurity_rules ').length, 2);
-  assert.ok(out.indexOf('server {') < out.indexOf('modsecurity_rules ') && out.indexOf('modsecurity_rules ') < out.indexOf('if ($cordon_block)'));
+  // several directives, one after the other (nothing between them), all before the first check
+  const L = out.split('\n');
+  const at = L.flatMap((l, i) => (l.startsWith('    modsecurity_rules ') ? [i] : []));
+  assert.ok(at.length > 1, 'this rule set is longer than one directive takes');
+  const firstAt = L.findIndex((l) => l.startsWith('    modsecurity_rules ')), lastEnd = out.lastIndexOf('    modsecurity_rules ');
+  assert.ok(out.indexOf('server {') < out.indexOf('modsecurity_rules ') && lastEnd < out.indexOf('if ($cordon_block)'));
+  assert.ok(L[firstAt - 1] === '    modsecurity on;');
   assert.equal(ownRules(out), [SITE_WAF_MARK, ...wafRules(s)].join('\n'));
   // the three places where escaping matters: a regex with backslashes, quotes inside a rule, \" and \$ in a pattern
   const back = ownRules(out);
@@ -860,4 +871,113 @@ test('renderSite: the cross-site mark is a map of the site file itself – xs=1 
   // it decides nothing about the request: no if/return on it, only the log line carries it
   assert.deepEqual(l.filter((x) => x.includes('$cordon_xs_my_app')).filter((x) => !x.startsWith('map ') && !x.startsWith("'allow=")), []);
   assert.ok(out.includes(' xs=$cordon_xs_my_app\';'), 'last field of the log format');
+});
+
+// ── nginx reads every parameter of a directive into a buffer of 4096 bytes ──
+/** the parameters of an nginx file as nginx reads them: quoted strings (with their quotes) and bare words */
+function nginxTokens(text) {
+  const out = [];
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (/[\s;{}]/.test(c)) { i++; continue; }
+    if (c === '#') { while (i < text.length && text[i] !== '\n') i++; continue; }
+    const st = i;
+    if (c === "'" || c === '"') { i++; while (i < text.length && text[i] !== c) { if (text[i] === '\\') i++; i++; } i++; }
+    else while (i < text.length && !/[\s;{}]/.test(text[i])) { if (text[i] === '\\') i++; i++; }
+    out.push(text.slice(st, i));
+  }
+  return out;
+}
+const longestToken = (text) => Math.max(...nginxTokens(text).map((t) => Buffer.byteLength(t)));
+/** a site with every list at its maximum and the longest values the checks let through */
+function biggestSite() {
+  // "/r1/a.a.a…a" (every dot escaped) or "/w2/*/*/…/*" (every "*" becomes [^/]+), exactly MAX_PATH characters or one less
+  const long = (head, unit) => { let p = head; while (p.length + unit.length + 1 <= MAX_PATH) p += unit; return unit === '/*' ? p : `${p}a`; };
+  const rules = ['942100', '941100', '932100', '920100', '933100', '930100'];
+  return build({
+    domains: Array.from({ length: 10 }, (_, i) => `${'d'.repeat(60)}${i}.${'e'.repeat(60)}.example.com`),
+    wafSets: ['nextjs', 'better-auth'],
+    wafTextArgs: Array.from({ length: MAX_WAF_ARGS }, (_, i) => `${'a'.repeat(38)}${String(i).padStart(2, '0')}`),
+    // dots are escaped and wildcards become [^/]+ – the regex is longer than the path
+    wafRawBodyPaths: Array.from({ length: MAX_WAF_PATHS }, (_, i) => (i % 2 ? long(`/r${i}/a`, '.a') : long(`/w${i}`, '/*'))),
+    wafExceptions: Array.from({ length: MAX_WAF_EXCEPTIONS }, (_, i) => ({
+      rule: rules[i % rules.length], path: long(`/x${i}/b`, '.b'), target: `REQUEST_COOKIES:${'c'.repeat(78)}${String(i).padStart(2, '0')}`,
+      msg: 'm'.repeat(200), by: 'b'.repeat(200), at: '2026-12-16T10:00:00.000Z',
+    })),
+    hiddenPaths: Array.from({ length: MAX_HIDDEN_PATHS }, (_, i) => long(`/h${i}/c`, '.c')),
+    authPaths: Array.from({ length: MAX_AUTH_PATHS }, (_, i) => long(`/l${i}`, '/*')),
+    special: Array.from({ length: MAX_SPECIAL }, (_, i) => ({ path: long(`/u${i}`, '/*'), kind: i % 2 ? 'upload' : 'webhook', maxBodyMB: 16, timeoutS: 60 })),
+    ingest: { ...clone(F.baseIngest), paths: Array.from({ length: MAX_INGEST_PATHS }, (_, i) => long(`/i${i}/a`, '.a')) },
+    botCheck: { mode: 'all', ttlH: 24, skipPaths: Array.from({ length: MAX_BOT_SKIP }, (_, i) => long(`/s${i}`, '/*')) },
+  });
+}
+
+test('renderSite: no parameter longer than nginx reads (4096 bytes) – every fixture site and the biggest site the checks allow', () => {
+  const sites = F.sites.filter((c) => c.ok && !c.others && !c.ctx).map((c) => caseInput(c).site).filter((x) => checkSite(x, [], {}).enabled);
+  assert.ok(sites.length > 50);
+  for (const site of [...sites, biggestSite(), { ...biggestSite(), waf: 'detect' }]) {
+    const out = renderSite(site, { ownCert: true });
+    assert.ok(longestToken(out) < 3600, `${site.id}: ${longestToken(out)} bytes`);
+    for (const t of nginxTokens(out).filter((x) => x.startsWith("'SecRule") || x.startsWith("'SecAction") || x.startsWith("'SecRuleEngine")))
+      assert.ok(Buffer.byteLength(t) <= MODSEC_TOKEN_MAX);
+  }
+  // the biggest site really needs several directives – and they hold exactly the rules, in order
+  const big = checkSite(biggestSite(), [], {});
+  const out = renderSite(big);
+  assert.ok(out.split('modsecurity_rules ').length > 5);
+  assert.equal(ownRules(out), [SITE_WAF_MARK, ...wafRules(big)].join('\n'));
+  assert.ok(longestToken(renderIngest(big, { token: 'a'.repeat(40) })) < 3600);
+  // a long login path list: several locations, each with the full content, together every path once and in order
+  const logins = [...out.matchAll(/^    location ~\* "\^\/\((.*)\)\(\/\|;\|\$\)" \{\n((?:        .*\n)+?)    \}$/gm)];
+  assert.ok(logins.length > 1);
+  assert.equal(logins.map((m) => m[1]).join('|'), big.authPaths.map((p) => pathRegex(p, false).slice(2, -'(/|;|$)'.length)).join('|'));
+  for (const m of logins) assert.equal(m[2], logins[0][2]);
+  assert.ok(logins[0][2].includes('limit_req zone=cordon_auth burst=10 nodelay;') && logins[0][2].includes('cordon_login_main'));
+});
+
+test('modsecTokens: split only between rules, a chain stays in one directive, order and text unchanged', () => {
+  const s = checkSite(build({ waf: 'detect', wafSets: ['nextjs', 'better-auth'], wafTextArgs: ['q'], wafRawBodyPaths: ['/upload/*/raw'],
+    wafExceptions: [{ rule: '942100', path: '/a', target: null }] }));
+  const lines = ['SecRuleEngine DetectionOnly', SITE_WAF_MARK, ...wafRules(s)];
+  const tokens = modsecTokens(lines);
+  assert.ok(tokens.length > 1);
+  const back = tokens.map(nginxUnquote);
+  assert.equal(back.join('\n'), lines.join('\n'));
+  for (const t of tokens) assert.ok(Buffer.byteLength(t) <= MODSEC_TOKEN_MAX);
+  // every directive starts a rule (never a chain link) and ends with a rule that does not continue
+  for (const b of back) {
+    const L = b.split('\n');
+    assert.ok(/\bid:\d+/.test(L[0]) || L[0] === 'SecRuleEngine DetectionOnly', L[0]);
+    assert.ok(!/[",]chain[",]/.test(L.at(-1)), L.at(-1));
+  }
+  // groups: a rule with its chain, the engine switch alone
+  const g = ruleGroups(lines);
+  assert.deepEqual(g[0], ['SecRuleEngine DetectionOnly']);
+  assert.equal(g.find((x) => x[0].includes('id:11005,')).length, 6);
+  assert.equal(g.find((x) => x[0].includes('id:11010,')).length, 3);
+  assert.throws(() => ruleGroups(['SecRule A "b" "id:1,chain"']));
+  // a set that fits stays one directive (sites with few rules render as before)
+  assert.equal(modsecTokens([SITE_WAF_MARK]).length, 1);
+});
+
+test('wafRules: long raw-body path lists go on in rules 11040…, each path in exactly one rule', () => {
+  const paths = biggestSite().wafRawBodyPaths;
+  const rules = wafRules(checkSite(build({ ...NO_WAF_X, wafRawBodyPaths: paths })));
+  assert.ok(rules.length > 1);
+  assert.deepEqual(ids(rules), [11001, ...Array.from({ length: rules.length - 1 }, (_, i) => RAW_BODY_MORE_ID + i)]);
+  const res = rules.map((r) => /"@rx \(\?:(.*)\)" "id:/.exec(r)[1]).join('|').split('|');
+  assert.deepEqual(res, paths.map((p) => pathRegex(p, true)));
+  for (const r of rules) assert.ok(r.endsWith(',phase:1,pass,nolog,ctl:requestBodyAccess=Off"'));
+  // the most raw-body rules a site can have stay below the exception ids
+  assert.ok(RAW_BODY_MORE_ID + MAX_WAF_PATHS - 2 < WAF_EXCEPTION_ID);
+});
+
+test('fallback template: the rules of a nextjs site saved before v0.11.0, split the same way, no parameter too long', () => {
+  const fb = readFileSync(new URL('../../../nginx/templates-fallback/site-env.conf.template', import.meta.url), 'utf8');
+  const legacy = checkSite(build({ profile: 'nextjs', ...clone(LEGACY_WAF.nextjs) }));
+  const want = modsecTokens([SITE_WAF_MARK, ...wafRules(legacy)]);
+  const got = [...fb.matchAll(/^    modsecurity_rules ('(?:[^'\\]|\\[\s\S])*');$/gm)].map((m) => m[1]);
+  assert.deepEqual(got, want);
+  assert.ok(longestToken(fb) <= MODSEC_TOKEN_MAX);
 });

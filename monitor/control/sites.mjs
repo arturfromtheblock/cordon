@@ -382,14 +382,17 @@ const exceptionPathRegex = (p) => (p === '/' ? '^/$' : pathRegex(p, true));
 /**
  * ModSecurity rules of one site, one rule per line (chains: consecutive lines). They run in the site's server block
  * before the Core Rule Set. Everything variable comes from checked values: parameter names [A-Za-z0-9_.-], paths
- * through pathRegex. IDs 11001–11013 (each server has its own rule set, so sites can share them; 10001–10013 are the same rules in the
+ * through pathRegex. IDs 11001–11013 and 11040–11058 (each server has its own rule set, so sites can share them; 10001–10013 are the same rules in the
  * global file's transition block).
  */
 export function wafRules(s) {
   const R = [];
   if (s.wafRawBodyPaths.length) {
-    // matched on REQUEST_FILENAME (path only): REQUEST_URI includes the query string
-    R.push(`SecRule REQUEST_FILENAME "@rx (?:${s.wafRawBodyPaths.map((p) => pathRegex(p, true)).join('|')})" "id:11001,phase:1,pass,nolog,ctl:requestBodyAccess=Off"`);
+    // matched on REQUEST_FILENAME (path only): REQUEST_URI includes the query string. One rule as long as the
+    // expressions fit into ALT_MAX; longer lists go on in rules 11040… (nginx reads each part as one token)
+    altGroups(s.wafRawBodyPaths.map((p) => pathRegex(p, true))).forEach((g, i) => {
+      R.push(`SecRule REQUEST_FILENAME "@rx (?:${g.join('|')})" "id:${i ? RAW_BODY_MORE_ID + i - 1 : 11001},phase:1,pass,nolog,ctl:requestBodyAccess=Off"`);
+    });
   }
   if (s.wafSets.includes('better-auth')) {
     // session cookie (signed random value) and the token of a sign-in link
@@ -447,6 +450,57 @@ export function wafRules(s) {
 export const SITE_WAF_MARK = 'SecAction "id:11000,phase:1,pass,nolog,setvar:tx.cordon_site_waf=1"';
 /** rules → one nginx string in single quotes: "\\" and "'" escaped the way nginx reads them back */
 const nginxQuote = (text) => `'${text.replace(/\\(?=["'\\])/g, '\\\\').replace(/'/g, "\\'")}'`;
+
+/** nginx reads every parameter of a directive into one buffer of 4096 bytes ("too long parameter, probably missing
+ *  terminating quote" otherwise). A site's rules are therefore written as several modsecurity_rules directives – they
+ *  all add to the same rule set of the server, in order – each one far below that size. */
+export const MODSEC_TOKEN_MAX = 3000;
+/** regex alternatives that go into one expression (a raw-body rule, the login location, a map entry): with the rest
+ *  of the line well within nginx's 4096 bytes per parameter. A longer list is written as several expressions. */
+const ALT_MAX = 2400;
+/** ids of the raw-body rules after 11001 (at most MAX_WAF_PATHS - 1 of them; 11040–11058) */
+export const RAW_BODY_MORE_ID = 11040;
+/** regex alternatives → groups in their order, each group joined with "|" at most ALT_MAX characters (one alone may be
+ *  longer – a single path stays far below nginx's limit) */
+export function altGroups(res) {
+  const groups = [];
+  for (const re of res) {
+    const g = groups.at(-1);
+    if (g && [...g, re].join('|').length <= ALT_MAX) g.push(re);
+    else groups.push([re]);
+  }
+  return groups;
+}
+
+/** rule lines → rules: a rule with id and the lines of its chain (a line whose actions hold "chain" continues on the
+ *  next line). A chain never spans two directives: ModSecurity parses each directive on its own. */
+export function ruleGroups(lines) {
+  const out = [];
+  let open = false;
+  for (const l of lines) {
+    if (open) out.at(-1).push(l);
+    else out.push([l]);
+    open = /[",]chain[",]/.test(l);
+  }
+  if (open) throw new Error('ModSecurity chain without its last rule');
+  return out;
+}
+
+/** rule lines → nginx strings (single-quoted), each at most MODSEC_TOKEN_MAX bytes, rules in their order. A rule that
+ *  alone is longer cannot be written (validation keeps every rule far below). */
+export function modsecTokens(lines) {
+  const out = [];
+  let cur = [];
+  for (const g of ruleGroups(lines)) {
+    const next = nginxQuote([...cur, ...g].join('\n'));
+    if (Buffer.byteLength(next) <= MODSEC_TOKEN_MAX) { cur.push(...g); continue; }
+    if (cur.length) out.push(nginxQuote(cur.join('\n')));
+    if (Buffer.byteLength(nginxQuote(g.join('\n'))) > MODSEC_TOKEN_MAX) throw siteErr('waf', 'The WAF rules of this site are too long');
+    cur = [...g];
+  }
+  if (cur.length) out.push(nginxQuote(cur.join('\n')));
+  return out;
+}
 
 /** path the health probe asks on the target (v0.13.0): "/" (default when missing) or a plain path like the hidden ones,
  *  without wildcard. Only the monitor's probe uses it – it never reaches the nginx configuration. */
@@ -686,7 +740,7 @@ export function renderSite(raw, { ownCert = false } = {}) {
   // 11000 marks the site as carrying its own exceptions – the global file's transition block is skipped for it
   const own = s.waf === 'off' ? [] : [...(s.waf === 'detect' ? ['SecRuleEngine DetectionOnly'] : []), SITE_WAF_MARK, ...wafRules(s)];
   const waf = s.waf === 'off' ? ['    modsecurity off;']
-    : own.length ? ['    modsecurity on;', `    modsecurity_rules ${nginxQuote(own.join('\n'))};`]
+    : own.length ? ['    modsecurity on;', ...modsecTokens(own).map((t) => `    modsecurity_rules ${t};`)]
     : ['    modsecurity on;'];
   const hdr = siteHeaders(s);
   const proxy = (ind) => proxyLines(ind, hdr.hide);
@@ -711,8 +765,8 @@ export function renderSite(raw, { ownCert = false } = {}) {
     L.push(
       `map $uri $cordon_bot_skip_${sfx} {`,
       '    default 0;',
-      ...(s.botCheck.skipPaths.length ? [`    "~*^/(${s.botCheck.skipPaths.map(paramBody).join('|')})(/|;|$)" 1;`] : []),
-      ...(hooks.length ? [`    "~*^/(${hooks.map((h) => paramBody(h.path)).join('|')})(;[^/]*)?$" 1;`] : []),
+      ...altGroups(s.botCheck.skipPaths.map(paramBody)).map((g) => `    "~*^/(${g.join('|')})(/|;|$)" 1;`),
+      ...altGroups(hooks.map((h) => paramBody(h.path))).map((g) => `    "~*^/(${g.join('|')})(;[^/]*)?$" 1;`),
       '}');
   }
   // webhook rate limit: a zone of the site's own, so the global template (also after a rollback) need not know it
@@ -847,10 +901,11 @@ export function renderSite(raw, { ownCert = false } = {}) {
       '        expires 365d;',
       '    }');
   }
-  if (s.authPaths.length) {
+  // any case and with path parameters, like the hidden paths ("/LOGIN", "/login;x"); a very long list in several
+  // locations with the same content, one after the other
+  for (const g of altGroups(s.authPaths.map(paramBody))) {
     L.push(
-      // any case and with path parameters, like the hidden paths ("/LOGIN", "/login;x")
-      `    location ~* "^/(${s.authPaths.map(paramBody).join('|')})(/|;|$)" {`,
+      `    location ~* "^/(${g.join('|')})(/|;|$)" {`,
       '        limit_req zone=cordon_auth burst=10 nodelay;',
       '        limit_req zone=cordon_general burst=200 nodelay;',
       ...(loginLog ? [`        access_log /var/log/nginx/cordon.access.log ${loginLog};`] : []),

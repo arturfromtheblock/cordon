@@ -427,6 +427,7 @@ export const deSites: Record<keyof typeof enSites, string> = {
   // v0.12.0: response headers per site, single exceptions for false positives
   'siteErr.wafException': 'Diese Ausnahme ist ungültig.',
   'siteErr.wafExceptionRule': 'Diese Regel lässt sich nicht ausnehmen.',
+  'siteErr.wafRulesTooLong': 'Die WAF-Regeln dieser Site sind zu lang. Einige Ausnahmen oder Pfade entfernen.',
   'siteErr.wafExceptionTarget': 'Dieser Parameter, Cookie oder Header lässt sich nicht einzeln ausnehmen.',
   'siteErr.wafExceptionDuplicate': 'Diese Ausnahme gibt es schon.',
   'siteErr.wafExceptionCount': 'Höchstens {n} Ausnahmen je Site.',

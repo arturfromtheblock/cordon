@@ -432,6 +432,7 @@ export const enSites = {
   // v0.12.0: response headers per site, single exceptions for false positives
   'siteErr.wafException': 'This exception is not valid.',
   'siteErr.wafExceptionRule': 'This rule cannot be excluded.',
+  'siteErr.wafRulesTooLong': 'The WAF rules of this site are too long. Remove a few exceptions or paths.',
   'siteErr.wafExceptionTarget': 'This parameter, cookie or header cannot be excluded on its own.',
   'siteErr.wafExceptionDuplicate': 'This exception already exists.',
   'siteErr.wafExceptionCount': 'At most {n} exceptions per site.',
