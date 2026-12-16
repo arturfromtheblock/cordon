@@ -37,6 +37,17 @@ test('access log: TLS without domain ("- - -" 400)', () => {
   assert.equal(e.ua, null);
 });
 
+test('access log: methods with "-" or "_" (nginx accepts and logs them as sent) are read like GET', () => {
+  for (const m of ['M-SEARCH', 'G_ET', '-', '_']) {
+    const e = parseAccess(`203.0.113.10 - [15/Dec/2026:22:35:02 +0000] "${m} /missing-a HTTP/1.1" 404 5 rt=0.005 geo=1 ban=0 mode=0 allow= host="app.example.com" ua="curl/8.23.0" up="404" uar=0 bot=-`);
+    assert.ok(e, m);
+    assert.equal(e.method, m);
+    assert.equal(e.uri, '/missing-a');
+    assert.equal(e.status, 404);
+    assert.equal(e.uar, 0);
+  }
+});
+
 test('access log: garbage is ignored', () => {
   assert.equal(parseAccess('not a log line'), null);
 });
