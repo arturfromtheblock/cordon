@@ -412,8 +412,10 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
   upstream. Pinning waits for a verified tag.
 - Every certificate request runs with `--force`. Repeated requests for the same domains can hit Let's Encrypt's limit
   for duplicate certificates; use the staging switch while you try things out.
-- The application-specific exclusions in `modsecurity/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf` apply to every site,
-  not only to the application they were written for. Per-site WAF profiles are planned.
+- Site files rendered by a version before v0.11.0 (no WAF settings of their own) still get the old application
+  exclusions from the transition block in `modsecurity/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf` until the site is
+  saved again. The Referer header is excluded on every site from four rules only (921140, 941100, 941101, 941110 in
+  `modsecurity/RESPONSE-999-EXCLUSION-RULES-AFTER-CRS.conf`): notice texts with line breaks in a page URL set them off.
 - Disabling or deleting the last site brings back the site from `DOMAIN`/`UPSTREAM` in `.env` (if set), so that domain
   stays online until those values are removed.
 

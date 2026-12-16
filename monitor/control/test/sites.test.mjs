@@ -566,11 +566,26 @@ test('global exclusion file: application rules only inside the transition block,
   // both phases are skipped (the block has phase 1 and phase 2 rules)
   assert.ok(g.includes('SecRule TX:cordon_site_waf "@eq 1" "id:10021,phase:2,pass,nolog,skipAfter:END_CORDON_LEGACY_EXCLUSIONS"'));
   assert.deepEqual(idsOf(g.slice(start, end)), [10001, 10002, 10003, 10004, 10005, 10008, 10009, 10010, 10011, 10012, 10013, 10020, 10021]);
-  assert.deepEqual(idsOf(g.slice(0, start) + g.slice(end)), [10006, 10007, 10050, 10051, 10900, 10901, 10902]);
+  assert.deepEqual(idsOf(g.slice(0, start) + g.slice(end)), [10006, 10050, 10051, 10900, 10901, 10902]);
   // the rules of a site never reuse an id of the global file (both are loaded together)
   const site = ids([SITE_WAF_MARK, ...wafRules(checkSite(build({ wafSets: ['nextjs', 'better-auth'], wafTextArgs: ['q'], wafRawBodyPaths: ['/a'] })))]);
   assert.deepEqual(site.filter((x) => idsOf(g).includes(x)), []);
   assert.ok(site.includes(11000) && site.every((x) => x >= 11000 && x <= 11013));
+});
+
+test('global exclusion files: the Referer is never taken out of the whole Core Rule Set, only out of the rules that misread notice texts', () => {
+  const before = readFileSync(new URL('../../../modsecurity/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf', import.meta.url), 'utf8');
+  const after = readFileSync(new URL('../../../modsecurity/RESPONSE-999-EXCLUSION-RULES-AFTER-CRS.conf', import.meta.url), 'utf8');
+  const rules = (txt) => txt.split('\n').filter((l) => l.trim() && !l.trim().startsWith('#'));
+  for (const l of [...rules(before), ...rules(after)]) {
+    // no exclusion of the Referer by tag (OWASP_CRS, attack-…) – that switches off whole attack classes for the header
+    assert.ok(!/ruleRemoveTargetByTag=[^;,"]+;REQUEST_HEADERS:referer/i.test(l), l);
+    assert.ok(!/SecRuleUpdateTargetByTag\b.*referer/i.test(l), l);
+  }
+  // by id: exactly the four rules, in both spellings of the header name (HTTP/2 sends it in lower case)
+  const byId = rules(after).filter((l) => /referer/i.test(l)).map((l) => /^SecRuleUpdateTargetById (\d+) "!REQUEST_HEADERS:(Referer|referer)"$/.exec(l)?.slice(1).join(' '));
+  assert.deepEqual(byId.sort(), ['921140 Referer', '921140 referer', '941100 Referer', '941100 referer', '941101 Referer', '941101 referer', '941110 Referer', '941110 referer']);
+  assert.ok(!rules(before).some((l) => /referer/i.test(l)));
 });
 
 test('WAF exceptions: values that would change rule or nginx syntax never reach the file', () => {
