@@ -295,7 +295,7 @@ test('migrated main site renders the same directives as the v0.7.1 application s
   const site = { id: 'main', enabled: true, domains: ['app.example.com'], upstream: 'app:3000', profile: 'nextjs', waf: 'on', maxBodyMB: 25,
     cert: 'shared', authPaths: ['/login', '/api/auth'], hiddenPaths: ['/api/health'], special: [], ingest: null };
   // since the login mark: map + log_format stand before the server block, and the login location logs with that format
-  const all = parse(renderSite(site));
+  const all = parse(renderSite(site)).filter((x) => !x.d.startsWith('map $http_sec_fetch_site ')); // cross-site mark: own test below
   assert.deepEqual(all.map((x) => x.d.split(' ')[0]), ['map', 'map', 'map', 'map', 'map', 'log_format', 'map', 'log_format', 'server']);
   const mark = { d: 'access_log /var/log/nginx/cordon.access.log cordon_login_main' };
   // since v0.22.0 ban paths: a hit is closed and logged to cordon.trap.log as well
@@ -415,7 +415,7 @@ test('renderSite: login paths log with the login mark, built from the site\'s st
   assert.ok(i >= 0 && i < l.indexOf('server {'), 'map stands before the server block (http context)');
   assert.deepEqual(l.slice(i + 1, i + 4), ['default 0;', '"~^POST:(401|422):$" 1;', '}']);
   const fmt = out.slice(out.indexOf('log_format cordon_login_my_app '), out.indexOf('server {'));
-  assert.deepEqual([...fmt.matchAll(/'([^']*)'/g)].map((x) => x[1]).join(''), `${CORDON_LOG_FORMAT.join('')} login=$cordon_login_fail_my_app uar=$cordon_uar_my_app bot=$sent_http_x_cordon_check`);
+  assert.deepEqual([...fmt.matchAll(/'([^']*)'/g)].map((x) => x[1]).join(''), `${CORDON_LOG_FORMAT.join('')} login=$cordon_login_fail_my_app uar=$cordon_uar_my_app bot=$sent_http_x_cordon_check xs=$cordon_xs_my_app`);
   // only the login location logs with it – everything else keeps the server's access_log
   assert.equal(l.filter((x) => x === 'access_log /var/log/nginx/cordon.access.log cordon_login_my_app;').length, 1);
   const loc = out.slice(out.indexOf('location ~* "^/(signin'));
@@ -675,10 +675,10 @@ test('healthPath: only the probe uses it – the rendered configuration does not
 });
 
 // ── user-agent rules and bot check (v0.14.0) ──
-test('renderSite: every site logs with the format "cordon" plus the user-agent rule and the bot check mark at the line end', () => {
+test('renderSite: every site logs with the format "cordon" plus the user-agent rule, the bot check mark and the cross-site mark at the line end', () => {
   const out = renderSite(build({ id: 'my-app' }));
   const fmt = out.slice(out.indexOf('log_format cordon_site_my_app '), out.indexOf('map "$request_method'));
-  assert.equal([...fmt.matchAll(/'([^']*)'/g)].map((x) => x[1]).join(''), `${CORDON_LOG_FORMAT.join('')} uar=$cordon_uar_my_app bot=$sent_http_x_cordon_check`);
+  assert.equal([...fmt.matchAll(/'([^']*)'/g)].map((x) => x[1]).join(''), `${CORDON_LOG_FORMAT.join('')} uar=$cordon_uar_my_app bot=$sent_http_x_cordon_check xs=$cordon_xs_my_app`);
   // nothing but variables every nginx knows or this file defines: the file also loads in a stack one version older
   const vars = new Set([...out.matchAll(/\$(cordon_[a-z0-9_]+)/g)].map((m) => m[1]));
   const own = new Set([...out.matchAll(/^(?:map .* |\s*set )\$(cordon_[a-z0-9_]+)/gm)].map((m) => m[1]));
@@ -788,4 +788,16 @@ test('HTTP/2: on in every rendered server and template, HTTP/3 off, image build 
   const ok = (v) => spawnSync('awk', ['-F.', awk], { input: `${v}\n` }).status === 0;
   for (const v of ['1.30.9', '1.30.12', '1.31.11', '1.31.12', '1.32.0', '1.40.1', '2.0.0']) assert.ok(ok(v), `${v} passes`);
   for (const v of ['1.30.8', '1.30.7', '1.30.0', '1.31.10', '1.31.9', '1.31.0', '1.29.9', '1.28.3', '0.9.9', '', 'x']) assert.ok(!ok(v), `${v} is refused`);
+});
+
+// ── cross-site mark (item 09) ──
+test('renderSite: the cross-site mark is a map of the site file itself – xs=1 only for Sec-Fetch-Site cross-site or same-site', () => {
+  const out = renderSite(build({ id: 'my-app' }));
+  const l = lines(out);
+  const i = l.indexOf('map $http_sec_fetch_site $cordon_xs_my_app {');
+  assert.ok(i >= 0 && i < l.indexOf('server {'), 'map stands before the server block (http context)');
+  assert.deepEqual(l.slice(i + 1, i + 5), ['default 0;', 'cross-site 1;', 'same-site 1;', '}']);
+  // it decides nothing about the request: no if/return on it, only the log line carries it
+  assert.deepEqual(l.filter((x) => x.includes('$cordon_xs_my_app')).filter((x) => !x.startsWith('map ') && !x.startsWith("'allow=")), []);
+  assert.ok(out.includes(' xs=$cordon_xs_my_app\';'), 'last field of the log format');
 });

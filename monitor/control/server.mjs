@@ -39,8 +39,11 @@ const POLICY_FILE = path.join(CONTROL_DIR, 'f2b-policy.json');
 const THREAT_SRC = process.env.THREAT_SRC || '/monitor-threat/threat.conf';
 const GEO_POLICY_FILE = path.join(CONTROL_DIR, 'geo.policy');
 const JAILS = ['cordon-probe', 'cordon-notfound', 'cordon-limit', 'cordon-auth', 'cordon-modsec', 'cordon-trap'];
+// the same jails for requests a browser sent for another site (xs=1 in the log, fail2ban/filter.d/cordon-*-xs.conf): they
+// follow the rule of the jail without "-xs" and are not shown on their own in the ban rules
+const XS_JAILS = JAILS.map((j) => `${j}-xs`);
 // v0.22.0: a policy saved before the jail existed has no entry for it – it gets the values of fail2ban/jail.d/cordon.local
-const JAIL_DEFAULTS = { 'cordon-trap': { enabled: true, maxretry: 1, findtime: 10 } };
+const JAIL_DEFAULTS = { 'cordon-trap': { enabled: true, maxretry: 2, findtime: 10 } };
 
 if (TOKEN.length < 32) {
   console.error('[cordon-control] CONTROL_TOKEN missing or too short (min. 32 characters) – exiting');
@@ -493,9 +496,12 @@ function renderPolicy(p, meta) {
   // "cordon-trap" (v0.22.0) is enabled by jail.d/cordon.local only: after a rollback to a stack without that jail, a line
   // "enabled = true" here would make Fail2Ban look for a filter that does not exist (errors on every start); without it
   // the section is inert there
+  // The jails *-xs get the rule of their jail; the same holds for them: "enabled = false" only (a stack without them – an
+  // older version after a rollback – reads the section as inert), enabled by jail.d/cordon.local
   for (const k of JAILS) {
     const on = k === 'cordon-trap' && p.jails[k].enabled ? [] : [`enabled = ${p.jails[k].enabled}`];
     out.push(`[${k}]`, ...on, `maxretry = ${p.jails[k].maxretry}`, `findtime = ${p.jails[k].findtime}m`, '');
+    out.push(`[${k}-xs]`, ...(p.jails[k].enabled ? [] : ['enabled = false']), `maxretry = ${p.jails[k].maxretry}`, `findtime = ${p.jails[k].findtime}m`, '');
   }
   out.push('[cordon-recidive]', `enabled = ${p.recidive.enabled}`, `maxretry = ${p.recidive.count}`, `findtime = ${p.recidive.days}d`, '');
   return out.join('\n');
@@ -678,7 +684,7 @@ function nestingProblem(entries) {
 const allowFlags = (e) => (e.f2b ? 'f' : '') + (e.rate ? 'r' : '') + (e.bans ? 'b' : '') + (e.geo ? 'g' : '');
 // Fail2Ban: "%(known/ignoreip)s" works only inside a jail section (in [DEFAULT] it recurses), so every edge jail gets
 // its own line; known/ resolves to the [DEFAULT] list of 00-ignore.local (setup.sh, F2B_IGNORE_IP), which stays in force.
-const ALLOW_JAILS = [...JAILS, 'cordon-recidive'];
+const ALLOW_JAILS = [...JAILS, ...XS_JAILS, 'cordon-recidive'];
 function renderAllowlist(entries) {
   // every entry gets a line, also one without nginx flags ("-": no letter, so no map lifts anything) – otherwise geo's
   // longest-prefix match would fall back to a surrounding network and hand its flags to the narrower entry

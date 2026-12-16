@@ -93,7 +93,7 @@ export const enB = {
   'bans.figBanned': 'banned addresses',
   'bans.figToday': 'new bans today',
   'bans.stages': 'Stages: {a}, {b}, then {c}.',
-  'bans.recidive': '{count} bans within {days} days make it permanent.',
+  'bans.recidive': '{count} bans within {days} days make it permanent – from at least two different triggers.',
   'bans.change': 'Change',
   'bans.manualTitle': 'Ban an address by hand',
   'bans.manualFoot': 'Manual bans are permanent and survive restarts. Every ban and unban is written to the action log.',

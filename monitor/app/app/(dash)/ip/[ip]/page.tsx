@@ -15,6 +15,7 @@ import { statusTone } from '@/lib/explain';
 import { pageUser } from '@/lib/auth';
 import { abuseContactQuick } from '@/lib/rdap';
 import { banLevelLabel } from '@/lib/policy';
+import { isCrossSiteJail } from '@/lib/jail-xs';
 import { getT } from '@/lib/i18n/server';
 import type { T } from '@/lib/i18n';
 
@@ -24,7 +25,7 @@ export const dynamic = 'force-dynamic';
 const LONG = 120;
 const DOT: Record<string, string> = { ban: 'var(--ban)', waf: 'var(--waf)', rej: 'var(--rej)', rate: 'var(--rate)', ok: 'var(--ok)', neutral: 'var(--faint)' };
 function story(e: LiveEvent, t: T['t']): { title: string; detail: string } {
-  if (e.kind === 'Ban') return { title: t('ip.storyBan'), detail: t('ip.storyBanDetail', { jail: e.msg || t('ip.storyUnknownJail') }) };
+  if (e.kind === 'Ban') return { title: t('ip.storyBan'), detail: isCrossSiteJail(e.msg) ? t('jail.xsStory', { jail: e.msg }) : t('ip.storyBanDetail', { jail: e.msg || t('ip.storyUnknownJail') }) };
   if (e.kind === 'Unban') return { title: t('ip.storyUnban'), detail: t('ip.storyUnbanDetail') };
   if (e.kind.startsWith('WAF')) return { title: e.kind === 'WAF' ? t('ip.storyWafBlocked') : t('ip.storyWafMatched'), detail: e.msg };
   const [head, ...rest] = e.msg.split(' · ');
@@ -139,7 +140,7 @@ export default async function IpPage({ params }: { params: Promise<{ ip: string 
             {waf.length === 0 && hist.length === 0 ? <p className="empty">{t('ip.noRulesBans')}</p> : (
               <div className="list">
                 {waf.map((w) => <div key={`w${w.id}`} className="li" style={{ minHeight: 38 }}><span className="c-accent">{w.rule_id}</span><span className="ellipsis muted" style={{ flex: '1 1 0' }} title={w.msg ?? undefined}>{w.msg}</span></div>)}
-                {hist.slice(0, 6).map((h) => <div key={`h${h.id}`} className="li" style={{ minHeight: 38 }}><span className="faint nowrap">{f.when(h.ts)}</span><span>{h.action === 'unban' ? t('evt.banLifted') : t('ip.histBan')}</span><span className="muted ellipsis" title={h.jail}>{h.jail}</span></div>)}
+                {hist.slice(0, 6).map((h) => <div key={`h${h.id}`} className="li" style={{ minHeight: 38 }}><span className="faint nowrap">{f.when(h.ts)}</span><span>{h.action === 'unban' ? t('evt.banLifted') : t('ip.histBan')}</span><span className="muted ellipsis" title={isCrossSiteJail(h.jail) ? `${h.jail} – ${t('jail.xsHint')}` : h.jail}>{h.jail}{isCrossSiteJail(h.jail) ? ` · ${t('jail.xsHint')}` : ''}</span></div>)}
               </div>
             )}
           </section>

@@ -15,8 +15,9 @@ log_format cordon '$remote_addr - [$time_local] "$request_method $request_uri $s
 # The address Fail2Ban bans is always $remote_addr at the start of the line, never text a client sent.
 # geo= and ban= stay the raw values (they show the address would be blocked); allow= shows the allowlist flags
 # that applied (empty = not allowlisted).
-# Sites log with their own format: this one plus " uar=… bot=…" at the line end (user-agent rule that applied, mark of the
-# bot check) – after " login=…" on login paths. The maps and formats stand in the site files (renderSite() in
+# Sites log with their own format: this one plus " uar=… bot=… xs=…" at the line end (user-agent rule that applied, mark of
+# the bot check, cross-site mark) – after " login=…" on login paths. Lines of this format carry no xs= and count in the
+# Fail2Ban jails without "-xs". The maps and formats stand in the site files (renderSite() in
 # monitor/control/sites.mjs, templates-fallback/site-env.conf.template); nothing in this file refers to them.
 
 # ── Block lists: Fail2Ban (automatic), permanent (manual) and threat lists ─────

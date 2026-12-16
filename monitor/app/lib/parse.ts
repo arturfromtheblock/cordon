@@ -32,16 +32,17 @@ export interface AccessEntry {
 }
 
 // $remote_addr - [$time_local] "$request_method $request_uri $server_protocol" $status $body_bytes_sent
-//   rt=$request_time geo=$geo_ok ban=$cordon_banned [mode=$cordon_lock] [allow=$cordon_allow] host="$host" ua="$http_user_agent" [up="$upstream_status"] [login=0|1] [uar=0|1|2 bot=-|c|d|p|f]
+//   rt=$request_time geo=$geo_ok ban=$cordon_banned [mode=$cordon_lock] [allow=$cordon_allow] host="$host" ua="$http_user_agent" [up="$upstream_status"] [login=0|1] [uar=0|1|2 bot=-|c|d|p|f] [xs=0|1]
 //   (login= only on a site's login paths: 1 = the application refused a sign-in, see fail2ban/filter.d/cordon-auth.conf;
 //   uar= and bot= only together, on lines of a site, always last – they are read at the line end after the quoted
-//   fields, so the same text inside a path or a User-Agent is never taken for them)
+//   fields, so the same text inside a path or a User-Agent is never taken for them; xs= – the cross-site mark that
+//   only Fail2Ban uses (jails *-xs) – follows them on lines of newer site files)
 /** allow= of an access line: only the known flags, each at most once and in the fixed order nginx writes them
  *  (f r b g); anything else counts as "no exemption". The ingest stores exactly this value in requests.allow. */
 export function allowFlags(v: string | undefined): string {
   return v && /^f?r?b?g?$/.test(v) ? v : '';
 }
-const ACCESS_RE = /^(\S+) - \S* ?\[([^\]]+)\] "(.*?)" (\d{3}) (\d+) rt=(\S+) geo=(\S*) ban=(\S*)(?: mode=(\S*))?(?: allow=(\S*))? host="((?:[^"\\]|\\.)*)" ua="((?:[^"\\]|\\.)*)"(?: up="[^"]*")?(?: login=[01])?(?: uar=([012]) bot=([-cdpf]))?\s*$/;
+const ACCESS_RE = /^(\S+) - \S* ?\[([^\]]+)\] "(.*?)" (\d{3}) (\d+) rt=(\S+) geo=(\S*) ban=(\S*)(?: mode=(\S*))?(?: allow=(\S*))? host="((?:[^"\\]|\\.)*)" ua="((?:[^"\\]|\\.)*)"(?: up="[^"]*")?(?: login=[01])?(?: uar=([012]) bot=([-cdpf])(?: xs=[01])?)?\s*$/;
 
 const num = (s: string | undefined) => (s === undefined || s === '' || s === '-' ? null : Number.isFinite(+s) ? +s : null);
 const unesc = (s: string) => s.replace(/\\x([0-9A-Fa-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\"/g, '"').replace(/\\\\/g, '\\');

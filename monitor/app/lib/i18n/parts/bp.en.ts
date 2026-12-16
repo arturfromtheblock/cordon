@@ -2,7 +2,7 @@
 export const enBp = {
   'bp.tab': 'Ban paths',
   'bp.title': 'Ban paths',
-  'bp.lead': 'A request for one of these paths is closed without an answer, and its address is banned on the first hit – for every site, with the ban lengths set under Rules. Own network, allowlisted and already banned addresses are never affected.',
+  'bp.lead': 'A request for one of these paths is closed without an answer, and its address is banned on the second hit (default) – for every site, with the ban lengths set under Rules. Own network, allowlisted and already banned addresses are never affected.',
   'bp.unavailable': 'The ban paths cannot be read right now: the control agent did not answer. Nothing was changed.',
   'bp.foot': 'Upper and lower case do not matter; encoded requests (%2e) are decoded first. The jail "Ban paths" under Rules can be switched off or given a higher threshold.',
   'bp.syntax': '/.env exactly this path · /.git/ the folder and everything in it · * any characters within one part (/.env.*) · **/ at the start: at any depth (**/.env)',
@@ -59,6 +59,9 @@ export const enBp = {
   'bp.err.notFound': 'This ban path no longer exists.',
   'bp.err.nothing': 'Nothing to change.',
   'jail.trap.label': 'Ban paths',
-  'jail.trap.what': 'Requests for a ban path (Bans › Ban paths: /.git/, /.env …). Banned on the first request.',
+  'jail.trap.what': 'Requests for a ban path (Bans › Ban paths: /.git/, /.env …).',
   'jail.trap.counts': 'requests for ban paths',
+  'jail.xsHint': 'possibly triggered by another site',
+  'jail.xsStory': 'Jail {jail} – possibly triggered by another site.',
+  'bpf.recidiveRule': 'Counted are only bans of an address that a different trigger banned as well. Bans of requests a browser sent for another site are never counted.',
 } as const;

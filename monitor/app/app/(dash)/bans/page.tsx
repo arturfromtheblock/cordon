@@ -10,6 +10,7 @@ import { ConfirmAction } from '@/components/ConfirmAction';
 import { BanForm } from '@/components/BanForm';
 import { BanPolicyForm } from '@/components/BanPolicyForm';
 import { DEFAULT_POLICY, banLevelLabel, fMinutes, jailInfo, readPolicy } from '@/lib/policy';
+import { isCrossSiteJail } from '@/lib/jail-xs';
 import { getT } from '@/lib/i18n/server';
 import { pageUser } from '@/lib/auth';
 import { firstParams } from '@/lib/range';
@@ -111,7 +112,7 @@ export default async function Bans({ searchParams }: { searchParams: Promise<Rec
                       <tr key={b.ip}>
                         <td><Ip ip={b.ip} /></td>
                         <td className="muted nowrap"><span aria-hidden="true" style={{ marginRight: 6 }}>{flagEmoji(b.cc)}</span>{countryName(b.cc, locale)}</td>
-                        <td className="muted">{b.jail ?? (b.kind === 'manual' ? t('bans.manualReason') : '–')}</td>
+                        <td className="muted">{b.jail ?? (b.kind === 'manual' ? t('bans.manualReason') : '–')}{isCrossSiteJail(b.jail) ? <span className="faint small" style={{ display: 'block' }}>{t('jail.xsHint')}</span> : null}</td>
                         <td><span className={`badge ${stageTone(b.stage)}`}>{banLevelLabel(b.bantime, b.kind, t)}</span>{b.bancount && b.bancount > 1 ? <span className="faint small"> {t('bans.banCount', { n: b.bancount })}</span> : null}</td>
                         <td className="muted nowrap m-hide">{b.since ? f.when(b.since) : '–'}</td>
                         <td className="muted nowrap m-hide">{b.kind === 'temporary' ? f.until(b.until) : '—'}</td>
@@ -146,7 +147,7 @@ export default async function Bans({ searchParams }: { searchParams: Promise<Rec
                     <td className="faint nowrap">{f.when(h.ts)}</td>
                     <td><span className={`badge ${h.action === 'unban' ? 'ok' : 'ban'}`}>{h.action === 'unban' ? t('bans.histUnban') : h.action === 'restore' ? t('bans.histRestore') : t('bans.histBan')}</span></td>
                     <td><Ip ip={h.ip} cc={h.cc} /></td>
-                    <td className="muted">{h.jail}</td>
+                    <td className="muted">{h.jail}{isCrossSiteJail(h.jail) ? <span className="faint small" style={{ display: 'block' }}>{t('jail.xsHint')}</span> : null}</td>
                   </tr>))}
                 </tbody>
               </table>

@@ -90,6 +90,7 @@ export function BanPolicyForm({ initial, defaults, jails, custom, savedNote }: {
               <div className="field" style={{ flex: '1 1 140px' }}><label htmlFor="rd">{t('bpf.withinDays')}</label>
                 <input id="rd" className="input" type="number" min={1} max={90} disabled={!p.recidive.enabled} value={p.recidive.days} onChange={(e) => setP({ ...p, recidive: { ...p.recidive, days: Number(e.target.value) } })} /></div>
             </div>
+            <p className="small faint" style={{ margin: 0, lineHeight: 1.5 }}>{t('bpf.recidiveRule')}</p>
           </div>
           <p className="card-foot">{custom ? savedNote : t('bpf.defaultsNote')}</p>
         </section>

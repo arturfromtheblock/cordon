@@ -32,7 +32,8 @@ export async function abuseReport(ip: string) {
     // all WAF reports of the address (upper bound only against runaway mails)
     waf: all<AbuseWafHit>(`SELECT ts, unique_id, method, uri, http_code, rule_id, msg, data, matched FROM waf WHERE ip = ? AND rule_id NOT IN (${SUMMARY}) ORDER BY ts DESC LIMIT 3000`, ip),
     wafTotal: wafFirst.n,
-    bans: all<AbuseBan>("SELECT ts, jail FROM f2b_events WHERE ip = ? AND action = 'ban' ORDER BY ts DESC LIMIT 50", ip),
+    // bans of the jails *-xs left out: the request may have been sent by the visitor's browser for another site
+    bans: all<AbuseBan>("SELECT ts, jail FROM f2b_events WHERE ip = ? AND action = 'ban' AND jail NOT LIKE 'cordon-%-xs' ORDER BY ts DESC LIMIT 50", ip),
     manualBan: !!ban && ban.kind !== 'temporary',
     requests: all<AbuseRequest>('SELECT ts, method, uri, status, ua FROM requests WHERE ip = ? ORDER BY ts DESC LIMIT 30', ip),
     contact: await abuseContact(ip, isPrivate),

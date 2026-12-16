@@ -4,7 +4,7 @@ import type { enBp } from './bp.en.ts';
 export const deBp: Record<keyof typeof enBp, string> = {
   'bp.tab': 'Sperrpfade',
   'bp.title': 'Sperrpfade',
-  'bp.lead': 'Eine Anfrage nach einem dieser Pfade wird ohne Antwort geschlossen, und die Adresse wird beim ersten Treffer gebannt – für alle Sites, mit den Sperrdauern unter Regeln. Eigenes Netz, Adressen der Allowlist und bereits gebannte Adressen sind nie betroffen.',
+  'bp.lead': 'Eine Anfrage nach einem dieser Pfade wird ohne Antwort geschlossen, und die Adresse wird beim zweiten Treffer (Standard) gebannt – für alle Sites, mit den Sperrdauern unter Regeln. Eigenes Netz, Adressen der Allowlist und bereits gebannte Adressen sind nie betroffen.',
   'bp.unavailable': 'Die Sperrpfade lassen sich gerade nicht lesen: Der Control-Agent hat nicht geantwortet. Nichts wurde geändert.',
   'bp.foot': 'Groß- und Kleinschreibung spielt keine Rolle; kodierte Anfragen (%2e) werden vorher aufgelöst. Der Jail „Sperrpfade“ unter Regeln lässt sich abschalten oder auf mehr Treffer stellen.',
   'bp.syntax': '/.env genau dieser Pfad · /.git/ der Ordner und alles darin · * beliebige Zeichen innerhalb eines Teils (/.env.*) · **/ am Anfang: in jeder Tiefe (**/.env)',
@@ -61,6 +61,9 @@ export const deBp: Record<keyof typeof enBp, string> = {
   'bp.err.notFound': 'Diesen Sperrpfad gibt es nicht mehr.',
   'bp.err.nothing': 'Nichts zu ändern.',
   'jail.trap.label': 'Sperrpfade',
-  'jail.trap.what': 'Anfragen nach einem Sperrpfad (Bans › Sperrpfade: /.git/, /.env …). Gebannt beim ersten Treffer.',
+  'jail.trap.what': 'Anfragen nach einem Sperrpfad (Bans › Sperrpfade: /.git/, /.env …).',
   'jail.trap.counts': 'Anfragen nach Sperrpfaden',
+  'jail.xsHint': 'möglicherweise von einer fremden Seite ausgelöst',
+  'jail.xsStory': 'Jail {jail} – möglicherweise von einer fremden Seite ausgelöst.',
+  'bpf.recidiveRule': 'Gezählt werden nur Sperren einer Adresse, die auch ein anderer Auslöser gesperrt hat. Sperren durch Anfragen, die ein Browser für eine fremde Seite geschickt hat, zählen nie.',
 };

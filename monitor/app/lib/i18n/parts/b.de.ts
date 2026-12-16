@@ -93,7 +93,7 @@ export const deB: Record<keyof typeof enB, string> = {
   'bans.figBanned': 'gesperrte Adressen',
   'bans.figToday': 'neue Sperren heute',
   'bans.stages': 'Stufen: {a}, {b}, danach {c}.',
-  'bans.recidive': '{count} Sperren innerhalb von {days} Tagen machen sie dauerhaft.',
+  'bans.recidive': '{count} Sperren innerhalb von {days} Tagen machen sie dauerhaft – durch mindestens zwei verschiedene Auslöser.',
   'bans.change': 'Ändern',
   'bans.manualTitle': 'Adresse von Hand sperren',
   'bans.manualFoot': 'Manuelle Sperren sind dauerhaft und überstehen Neustarts. Jede Sperre und Aufhebung steht im Aktionslog.',

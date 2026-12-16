@@ -38,14 +38,17 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
 - User-agent rules: requests are closed by a part of their `User-Agent` header (scanners, crawlers, script libraries,
   requests without one), with suggestions to pick from and a preview of what a rule would have hit.
 - Ban paths: a request for a path only scanners ask for (`/.git/config`, `/.env`, `/wp-login.php` …) is closed and its
-  address is banned on the first hit. Version control and secret files are on from the start; groups for WordPress,
+  address is banned on the second hit. Version control and secret files are on from the start; groups for WordPress,
   PHP tools, admin consoles and backups are one click away.
 - Bot check per site: suspicious visitors, or all of them, solve a short proof-of-work task in the browser before the
   site answers. Self-hosted, no pictures to click, no third-party service.
 - Local network only per site: the app keeps a valid certificate, but only LAN and VPN addresses reach it.
 - ModSecurity v3 with the OWASP Core Rule Set, per site `on`, `detect` (log only) or `off`.
 - Fail2Ban jails for probes, 404 floods, rate-limit hits, failed logins, WAF blocks and ban paths. Bans go in stages (10 min,
-  1 hour, 1 day) and become permanent after repeated offences; stages and triggers are editable in the dashboard.
+  1 hour, 1 day) and become permanent after repeated offences from at least two different triggers; stages and triggers
+  are editable in the dashboard. Requests a browser sent for another site (`Sec-Fetch-Site: cross-site` or `same-site`:
+  an image or a form on a foreign page or in an HTML mail) are banned the same way, but in jails of their own (`*-xs`)
+  whose bans never become permanent; the dashboard labels them "possibly triggered by another site".
 
 **Dashboard**
 - Live world map with arcs from the source country to the proxy, plus layers for rejected traffic, rate limits, WAF
@@ -296,7 +299,8 @@ a script written to compute the task – the check filters, it does not prove a 
 ## Ban paths
 
 **Ban paths** (Bans › Ban paths) are one list for all sites, up to 200 rules. A request for one of these paths is closed
-without an answer (444), and Fail2Ban's jail `cordon-trap` bans the address on the first hit, with the usual stages. A rule
+without an answer (444), and Fail2Ban's jail `cordon-trap` bans the address on the second hit within 10 minutes, with
+the usual stages (one request alone – a link or an image on a foreign page – does not ban). A rule
 is a path pattern, compared without regard to case after nginx has decoded the path (`/%2egit/config` hits `/.git/`):
 
 | Pattern | Hits |
@@ -517,7 +521,7 @@ Was Cordon tut:
 - Länderfilter, Sperrlisten (eigene Bans, öffentliche Threat-Listen), Ratenlimits pro Adresse.
 - Web Application Firewall (ModSecurity + OWASP CRS) pro Site an, nur protokollieren oder aus.
 - Fail2Ban sperrt Adressen, die scannen, Passwörter durchprobieren oder die Firewall auslösen – in Stufen bis dauerhaft.
-- Sperrpfade (`/.git/config`, `/.env`, `/wp-login.php` …) sperren beim ersten Treffer, User-Agent-Regeln und eine
+- Sperrpfade (`/.git/config`, `/.env`, `/wp-login.php` …) sperren beim zweiten Treffer, User-Agent-Regeln und eine
   Bot-Prüfung ohne Fremddienst halten Scanner fern.
 - Dashboard mit Live-Weltkarte, Anfragen, Firewall-Treffern, Bans, IP-Seiten mit Abuse-Bericht, Betriebsmodi, Benutzern
   und Passkeys; auf dem Handy voll nutzbar, auf Deutsch und Englisch.

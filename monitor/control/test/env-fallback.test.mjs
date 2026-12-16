@@ -59,11 +59,11 @@ for (const [domain, upstream] of [['app.example.com', 'app:3000'], ['app.example
   test(`env fallback = renderSite (${domain} → ${upstream})`, () => {
     const fromEnv = parse(envRender({ domain, upstream }));
     const rendered = parse(renderSite(site(domain.split(' '), upstream)));
-    // http context first: user-agent rule maps, ban-path maps, the site's log format, the login mark (map + log_format) –
-    // then the one server block
-    assert.deepEqual(fromEnv.map((x) => x.d.split(' ')[0]), ['map', 'map', 'map', 'map', 'map', 'log_format', 'map', 'log_format', 'server']);
+    // http context first: user-agent rule maps, ban-path maps, the cross-site mark, the site's log format, the login mark
+    // (map + log_format) – then the one server block
+    assert.deepEqual(fromEnv.map((x) => x.d.split(' ')[0]), ['map', 'map', 'map', 'map', 'map', 'map', 'log_format', 'map', 'log_format', 'server']);
     const locs = (list) => list.filter((x) => x.d.startsWith('location')).map((x) => x.d);
-    assert.deepEqual(locs(fromEnv[8].b), locs(rendered[8].b));
+    assert.deepEqual(locs(fromEnv[9].b), locs(rendered[9].b));
     assert.deepEqual(fromEnv, rendered);
   });
 }

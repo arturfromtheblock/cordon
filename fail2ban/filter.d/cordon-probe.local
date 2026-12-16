@@ -1,0 +1,7 @@
+# Cross-site mark (xs=, the last field of a site's line, written by nginx – see xsMap() in monitor/control/sites.mjs).
+# Fail2Ban reads this file over cordon-probe.conf. Lines with xs=1 count in the jail "cordon-probe-xs" instead (filter
+# cordon-probe-xs.conf, same thresholds; its bans never lead to a permanent ban). The field is cut off here, so the rules
+# of cordon-probe.conf read the line as before; lines without the field (default servers, site files of an older agent)
+# count here. Without this file (older versions) the filter reads every line as before.
+[Definition]
+prefregex = ^(?!.*\sxs=1$)<F-CONTENT>.+?</F-CONTENT>(?:\sxs=0)?$

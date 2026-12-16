@@ -558,8 +558,24 @@ export const ingestSuffix = (id) => id.replace(/-/g, '_');
  *  f = forged solution). The access log reads it back as bot=…; nginx/includes/proxy.conf drops an application's header
  *  of that name. */
 export const BOT_HEADER = 'X-Cordon-Check';
-/** the two fields every site appends to the access log format "cordon" (after login= on login paths) */
-export const siteLogTail = (sfx) => ` uar=$cordon_uar_${sfx} bot=$sent_http_x_cordon_check`;
+/** the fields every site appends to the access log format "cordon" (after login= on login paths): the user-agent rule,
+ *  the bot check's mark and the cross-site mark (xs=, see xsMap) – always last */
+export const siteLogTail = (sfx) => ` uar=$cordon_uar_${sfx} bot=$sent_http_x_cordon_check xs=$cordon_xs_${sfx}`;
+
+/** the http-level map in front of a site's server block for the cross-site mark: xs=1 when the browser says it sent the
+ *  request for another site (Sec-Fetch-Site cross-site or same-site – an <img>, a form or a link on a foreign page or in
+ *  an HTML mail). A client can send that header itself, so it decides nothing about the request: the line counts and
+ *  bans as before, only in the jail "<jail>-xs" (fail2ban/filter.d/cordon-*-xs.conf), whose bans never lead to a
+ *  permanent ban. Defined in the site file, so it also loads in a stack one version older. */
+export function xsMap(sfx) {
+  return [
+    `map $http_sec_fetch_site $cordon_xs_${sfx} {`,
+    '    default 0;',
+    '    cross-site 1;',
+    '    same-site 1;',
+    '}',
+  ];
+}
 
 /** the http-level lines in front of a site's server block for the user-agent rules. A rule never applies to LAN/VPN or
  *  allowlisted addresses, and it is only recorded for requests that no block list, country filter or mode refuses
@@ -589,7 +605,7 @@ export function uaMaps(sfx, { rules = true, check = false } = {}) {
  *  file is no error). A rule applies to every address outside LAN/VPN that has no allowlist entry and is not banned
  *  already ($cordon_trap_ok_…): that is the first part of the key the rules are matched against, so for any other address
  *  no expression runs over the path. A hit is closed with 444 and written to a log of its own (cordon.trap.log, the
- *  site's format) – Fail2Ban's jail "cordon-trap" reads only that file and bans on the first line. */
+ *  site's format) – Fail2Ban's jail "cordon-trap" reads only that file and bans on the second line within its window. */
 export function trapMaps(sfx) {
   return [
     `map "$cordon_internal:$cordon_allow:$cordon_block" $cordon_trap_ok_${sfx} {`,
@@ -663,6 +679,7 @@ export function renderSite(raw, { ownCert = false } = {}) {
   const siteLog = `cordon_site_${sfx}`;
   L.push(...uaMaps(sfx, { rules: s.uaRules, check: bot }));
   L.push(...trapMaps(sfx));
+  L.push(...xsMap(sfx));
   const hooks = s.special.filter((sp) => sp.kind === 'webhook');
   const botSkip = bot && (s.botCheck.skipPaths.length > 0 || hooks.length > 0);
   if (botSkip) {
@@ -731,7 +748,7 @@ export function renderSite(raw, { ownCert = false } = {}) {
   if (s.lanOnly) L.push('    if ($cordon_internal = 0) { return 444; }');
   L.push(
     '    if ($cordon_block)      { return 444; }',
-    // ban path: closed without answer; the address is banned by Fail2Ban (jail "cordon-trap") on this first hit
+    // ban path: closed without answer; the address is banned by Fail2Ban (jail "cordon-trap") on the second hit
     `    if ($cordon_trap_${sfx}) { return 444; }`,
     '    if ($cordon_geo_ok = 0) { return 444; }',
     '    if ($cordon_lock = 444) { return 444; }',

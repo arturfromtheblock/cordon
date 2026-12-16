@@ -29,7 +29,7 @@ map $cordon_ua_rule_env $cordon_uar_env {
 }
 # ban paths (Cordon → Bans → Ban paths): never for LAN/VPN, allowlisted or already banned addresses – decided first
 # and part of the key the rules are matched against (every entry is anchored at "1:"). A hit is closed with 444 and
-# written to cordon.trap.log, which Fail2Ban's jail "cordon-trap" reads (ban on the first line). A glob, so a missing rule
+# written to cordon.trap.log, which Fail2Ban's jail "cordon-trap" reads (ban on the second line). A glob, so a missing rule
 # file is no error.
 map "$cordon_internal:$cordon_allow:$cordon_block" $cordon_trap_ok_env {
     default 0;
@@ -39,11 +39,18 @@ map "$cordon_trap_ok_env:$uri" $cordon_trap_env {
     default 0;
     include /etc/nginx/control/ban-paths*.conf;
 }
-# the site's access log: the format "cordon" of default.conf.template plus the user-agent rule that applied (uar=) and the
-# mark of the bot check (bot=, never set here: the fallback site has no bot check)
+# cross-site mark (xs=1: the browser sent the request for another site – Sec-Fetch-Site cross-site or same-site). Decides
+# nothing about the request; Fail2Ban counts such lines in the jails "cordon-*-xs", whose bans never become permanent
+map $http_sec_fetch_site $cordon_xs_env {
+    default 0;
+    cross-site 1;
+    same-site 1;
+}
+# the site's access log: the format "cordon" of default.conf.template plus the user-agent rule that applied (uar=), the
+# mark of the bot check (bot=, never set here: the fallback site has no bot check) and the cross-site mark (xs=)
 log_format cordon_site_env '$remote_addr - [$time_local] "$request_method $request_uri $server_protocol" '
                 '$status $body_bytes_sent rt=$request_time geo=$geo_ok ban=$cordon_banned mode=$cordon_lock '
-                'allow=$cordon_allow host="$host" ua="$http_user_agent" up="$upstream_status" uar=$cordon_uar_env bot=$sent_http_x_cordon_check';
+                'allow=$cordon_allow host="$host" ua="$http_user_agent" up="$upstream_status" uar=$cordon_uar_env bot=$sent_http_x_cordon_check xs=$cordon_xs_env';
 # failed sign-ins: the login paths log with " login=1" when the application answers a POST with 401 or 403 – Fail2Ban's
 # jail "cordon-auth" keys on that mark (same format plus the mark)
 map "$request_method:$status:$sent_http_x_cordon_check" $cordon_login_fail_env {
@@ -52,7 +59,7 @@ map "$request_method:$status:$sent_http_x_cordon_check" $cordon_login_fail_env {
 }
 log_format cordon_login_env '$remote_addr - [$time_local] "$request_method $request_uri $server_protocol" '
                 '$status $body_bytes_sent rt=$request_time geo=$geo_ok ban=$cordon_banned mode=$cordon_lock '
-                'allow=$cordon_allow host="$host" ua="$http_user_agent" up="$upstream_status" login=$cordon_login_fail_env uar=$cordon_uar_env bot=$sent_http_x_cordon_check';
+                'allow=$cordon_allow host="$host" ua="$http_user_agent" up="$upstream_status" login=$cordon_login_fail_env uar=$cordon_uar_env bot=$sent_http_x_cordon_check xs=$cordon_xs_env';
 
 server {
     listen 443 ssl;
@@ -136,7 +143,7 @@ SecAction "id:11011,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=attack-rce;ARGS
 
     # banned IPs and foreign countries: close without answer, unless an allowlist entry lifts that check
     if ($cordon_block)      { return 444; }
-    # ban path: closed without answer; Fail2Ban (jail "cordon-trap") bans the address on this first hit
+    # ban path: closed without answer; Fail2Ban (jail "cordon-trap") bans the address on the second hit
     if ($cordon_trap_env) { return 444; }
     if ($cordon_geo_ok = 0) { return 444; }
     # operating mode (Cordon): lockdown → 444, maintenance → maintenance page – external clients only

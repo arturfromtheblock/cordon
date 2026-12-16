@@ -25,13 +25,13 @@ export const DEFAULT_POLICY: BanPolicy = {
   stages: [10, 60, 1440],
   recidive: { enabled: true, count: 4, days: 7 },
   jails: {
-    'cordon-probe': { enabled: true, maxretry: 5, findtime: 10 },
+    'cordon-probe': { enabled: true, maxretry: 10, findtime: 10 },
     'cordon-notfound': { enabled: true, maxretry: 40, findtime: 5 },
     'cordon-limit': { enabled: true, maxretry: 20, findtime: 5 },
     'cordon-auth': { enabled: true, maxretry: 5, findtime: 15 },
-    'cordon-modsec': { enabled: true, maxretry: 3, findtime: 10 },
-    // v0.22.0 ban paths: banned on the first request
-    'cordon-trap': { enabled: true, maxretry: 1, findtime: 10 },
+    'cordon-modsec': { enabled: true, maxretry: 5, findtime: 10 },
+    // v0.22.0 ban paths: banned on the second request (one request alone – a link or an image on a foreign page – does not ban)
+    'cordon-trap': { enabled: true, maxretry: 2, findtime: 10 },
   },
 };
 
