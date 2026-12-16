@@ -290,7 +290,10 @@ test('migrated main site renders the same directives as the v0.7.1 application s
       : x.d === 'location ~ ^/(login|api/auth)(/|$)' ? { ...x, d: 'location ~* "^/(login|api(;[^/]*)?/auth)(/|;|$)"' } : x))
     // since v0.12.0 the edge's own pages (errors, maintenance) are never shown in a frame
     .map((x) => (/^location (~ \^\/__error-|= \/__maintenance)/.test(x.d) ? { ...x, b: x.b.flatMap((y) => (y.d === 'include /etc/nginx/cordon/headers.conf'
-      ? [y, { d: 'add_header X-Frame-Options "DENY" always' }, { d: 'add_header Content-Security-Policy "frame-ancestors \'none\'" always' }] : [y])) } : x));
+      ? [y, { d: 'add_header X-Frame-Options "DENY" always' }, { d: 'add_header Content-Security-Policy "frame-ancestors \'none\'" always' }] : [y])) } : x))
+    // the static location (WAF off) only takes a raw path that starts with its prefix, GET/HEAD and a plain query string
+    .map((x) => (x.d === 'location ^~ /_next/static/' ? { ...x, b: [{ d: 'if ($request_uri !~ "^/_next/static/[^?]*(\\?[\\w.=&-]*)?$")', b: [{ d: 'return 400' }] },
+      { d: 'limit_except GET', b: [{ d: 'deny all' }] }, ...x.b] } : x));
   assert.equal(expected.length, legacy[0].b.length - 1);
   const site = { id: 'main', enabled: true, domains: ['app.example.com'], upstream: 'app:3000', profile: 'nextjs', waf: 'on', maxBodyMB: 25,
     cert: 'shared', authPaths: ['/login', '/api/auth'], hiddenPaths: ['/api/health'], special: [], ingest: null };
@@ -390,6 +393,29 @@ test('dot-segment guard: encoded slash before the dots is caught, normal paths a
     assert.ok(re.test(bad), bad);
   for (const ok of ['/', '/x/c', '/a.b/c..d', '/x?q=/../y', '/x%2Fc', '/_next/static/a..b.js', '/x/..y', '/x;a=1/y', '/a..;b'])
     assert.ok(!re.test(ok), ok);
+});
+
+test('static location (WAF off): only a raw path with the prefix itself, GET/HEAD and a plain query string', () => {
+  const L = renderSite(build({ profile: 'nextjs' })).split('\n');
+  const at = L.indexOf('    location ^~ /_next/static/ {');
+  assert.ok(at > 0);
+  const m = /^ {8}if \(\$request_uri !~ "(.+)"\) \{ return 400; \}$/.exec(L[at + 1]);
+  assert.ok(m, L[at + 1]);
+  assert.equal(L[at + 2], '        limit_except GET { deny all; }');
+  assert.equal(L[at + 3], '        modsecurity off;');
+  const guard = new RegExp(m[1]);
+  /** roughly what nginx picks the location by: the path part, decoded, slashes merged */
+  const decoded = (raw) => decodeURIComponent(raw.split('?')[0]).replace(/\/{2,}/g, '/');
+  // all of these land in the location (decoded path under /_next/static/) – the raw form must not pass
+  for (const raw of ['/_next%2Fstatic%2Fx/account', '/_next%2fstatic/x/account', '/_next/static%2Fx/account', '/_next/stati%63/x/account', '/%5Fnext/static/x',
+    '//_next/static/x', '/_next//static/x', '/_next/static/x/orders?sort=1%27%20OR%201=1', '/_next/static/x?q=<script>', '/_next/static/x?a=b;c']) {
+    assert.ok(decoded(raw).startsWith('/_next/static/'), `${raw} lands in the location`);
+    assert.ok(!guard.test(raw), `${raw} refused`);
+  }
+  // chunk names as Next.js writes them (encodeURIPath: "[locale]" → "%5Blocale%5D", route groups, "@slot"), deployment ids
+  for (const raw of ['/_next/static/chunks/app/%5Blocale%5D/page-0a1b2c.js', '/_next/static/chunks/app/(shop)/%40modal/page-1.js', '/_next/static/media/font.p.woff2',
+    '/_next/static/chunks/main.js?dpl=dpl_abc-123', '/_next/static/css/app.css?v=1.2&x=y', '/_next/static/x.js?'])
+    assert.ok(guard.test(raw), `${raw} passes`);
 });
 
 test('renderEnvAllow: one "<cidr> 1;" line per entry, normalised, invalid rejected', () => {

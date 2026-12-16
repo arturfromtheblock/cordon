@@ -187,6 +187,10 @@ SecAction "id:11011,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=attack-rce;ARGS
     include /etc/nginx/cordon/block-probes.conf;
     # Next.js static files: long caching, no WAF, still rate limited
     location ^~ /_next/static/ {
+        # nginx picks this location on the decoded path, the application routes the raw one: the raw path must start with
+        # the prefix itself, only GET/HEAD, no query string beyond plain words (deployment id)
+        if ($request_uri !~ "^/_next/static/[^?]*(\?[\w.=&-]*)?$") { return 400; }
+        limit_except GET { deny all; }
         modsecurity off;
         limit_req zone=cordon_general burst=300 nodelay;
         proxy_pass $app_up;

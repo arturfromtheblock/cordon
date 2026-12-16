@@ -809,6 +809,11 @@ export function renderSite(raw, { ownCert = false } = {}) {
   if (s.profile === 'nextjs') {
     L.push(
       '    location ^~ /_next/static/ {',
+      // WAF off: nginx picks this location on the decoded path, the application routes the raw one – so the raw path
+      // must start with the prefix itself ("/_next%2Fstatic%2Fx/page" could reach a dynamic page), only file reads
+      // (GET/HEAD) and no query string beyond plain words (a deployment id such as "?dpl=…")
+      '        if ($request_uri !~ "^/_next/static/[^?]*(\\?[\\w.=&-]*)?$") { return 400; }',
+      '        limit_except GET { deny all; }',
       '        modsecurity off;',
       '        limit_req zone=cordon_general burst=300 nodelay;',
       ...proxy('        '),
