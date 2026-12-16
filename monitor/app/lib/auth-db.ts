@@ -20,6 +20,19 @@ export function sessionCookieOptions(secure: boolean) {
   return { httpOnly: true, sameSite: 'lax' as const, path: '/', secure, maxAge: SESSION_MS / 1000 };
 }
 
+/** The text login_failures stores for a failed sign-in, passkey or link attempt (lib/auth.ts recordFailure):
+ *  trimmed, lower-case, at most 200 characters. */
+export function failureKey(email: string): string {
+  return email.trim().toLowerCase().slice(0, 200);
+}
+
+/** The key of a person's failed password prompts (step-up) in login_failures. It contains capital letters, which
+ *  failureKey never leaves, and the column compares case-sensitively: no sign-in attempt, whatever email text an
+ *  anonymous client sends, can add to this count and so lock a person out of every password-confirmed action. */
+export function stepUpFailKey(userId: number): string {
+  return `STEP-UP:${userId}`;
+}
+
 export interface User {
   id: number;
   email: string;

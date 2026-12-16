@@ -4,7 +4,7 @@ import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { db, get, run } from './db';
 import { audit } from './audit';
-import { loadUser, sessionCookieOptions, sessionIdOf, SESSION_MS, type User } from './auth-db';
+import { failureKey, loadUser, sessionCookieOptions, sessionIdOf, SESSION_MS, stepUpFailKey, type User } from './auth-db';
 import { emailOk } from './email';
 import { can, type Permission } from './permissions';
 import { ROLE_ADMIN } from './schema';
@@ -72,7 +72,7 @@ export async function failureDelay() {
   if (t.n >= MAX_FAILS_TOTAL) await new Promise((r) => setTimeout(r, 1500));
 }
 export function recordFailure(email: string, ip = '-') {
-  run('INSERT INTO login_failures(ts, ip, email) VALUES (?,?,?)', Date.now(), ip, email.trim().toLowerCase().slice(0, 200));
+  run('INSERT INTO login_failures(ts, ip, email) VALUES (?,?,?)', Date.now(), ip, failureKey(email));
 }
 
 /** The person with current role and permissions; null when unknown or blocked */
@@ -216,12 +216,15 @@ export async function currentSessionId(): Promise<string> {
  *  so a stolen session cannot be used to guess the password. */
 const MAX_STEPUP_FAILS = 10;
 export function passwordOk(userId: number, pw: string): boolean {
-  const key = `step-up:${userId}`;
+  // a key no sign-in attempt can write (lib/auth-db.ts stepUpFailKey): with 'step-up:<id>', anonymous sign-ins with
+  // that text as email counted here and refused the person's correct password
+  const key = stepUpFailKey(userId);
   const fails = get<{ n: number }>('SELECT COUNT(*) AS n FROM login_failures WHERE ts > ? AND email = ?', Date.now() - FAIL_WINDOW_MS, key)!.n;
   if (fails >= MAX_STEPUP_FAILS) return false;
   // a locked person's password no longer confirms anything (a request opened before the lock must not finish)
   const u = get<{ pw_hash: string }>('SELECT pw_hash FROM users WHERE id = ? AND disabled_at IS NULL', userId);
   const ok = !!u && typeof pw === 'string' && pw.length <= 200 && verifyPassword(pw, u.pw_hash);
-  if (!ok) recordFailure(key);
+  // not through recordFailure: it lower-cases, which would put the key back within reach of sign-in input
+  if (!ok) run('INSERT INTO login_failures(ts, ip, email) VALUES (?,?,?)', Date.now(), '-', key);
   return ok;
 }
