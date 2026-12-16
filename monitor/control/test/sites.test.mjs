@@ -302,7 +302,8 @@ test('migrated main site renders the same directives as the v0.7.1 application s
   assert.deepEqual(all.map((x) => x.d.split(' ')[0]), ['map', 'map', 'map', 'map', 'map', 'log_format', 'map', 'log_format', 'server']);
   const mark = { d: 'access_log /var/log/nginx/cordon.access.log cordon_login_main' };
   // since v0.22.0 ban paths: a hit is closed and logged to cordon.trap.log as well
-  const TRAP = ['if ($cordon_trap_main)', 'access_log /var/log/nginx/cordon.trap.log cordon_site_main if=$cordon_trap_main'];
+  // since the segment guard: a path segment that starts with ";" is refused (segment-guard.test.mjs)
+  const TRAP = ['if ($cordon_trap_main)', 'access_log /var/log/nginx/cordon.trap.log cordon_site_main if=$cordon_trap_main', 'if ($uri ~ "/;")'];
   // since v0.11.0 the exclusions that were global stand in the server block (modsecurity_rules) – checked in their own tests
   // since v0.14.0 the site logs with its own format (user-agent rule and bot check mark at the line end) and closes
   // requests a user-agent rule blocks

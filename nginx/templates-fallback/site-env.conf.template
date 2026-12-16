@@ -153,6 +153,9 @@ SecAction "id:11011,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=attack-rce;ARGS
     if ($cordon_uar_env = 1) { return 444; }
     # dot segments ("/..", "%2e%2e", "%2F..", "..;") and backslashes in the raw path – no real page needs them
     if ($request_uri ~* "^[^?]*((/|%2f)(\.|%2e)(\.|%2e)(/|%2f|;|%3b|\x5c|%5c|\?|$)|\x5c|%5c)") { return 400; }
+    # a path segment that starts with ";" ("/;/api/health"): servlet containers drop it and land on the path behind it,
+    # which the hidden and sign-in locations would not see
+    if ($uri ~ "/;") { return 400; }
 
     limit_conn cordon_conn 60;
     client_max_body_size 25m;

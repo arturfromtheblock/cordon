@@ -755,7 +755,10 @@ export function renderSite(raw, { ownCert = false } = {}) {
     '    if ($cordon_lock = 503) { return 503; }',
     // user-agent rule "block": closed without answer, like a ban
     `    if ($cordon_uar_${sfx} = 1) { return 444; }`,
-    '    if ($request_uri ~* "^[^?]*((/|%2f)(\\.|%2e)(\\.|%2e)(/|%2f|;|%3b|\\x5c|%5c|\\?|$)|\\x5c|%5c)") { return 400; }');
+    '    if ($request_uri ~* "^[^?]*((/|%2f)(\\.|%2e)(\\.|%2e)(/|%2f|;|%3b|\\x5c|%5c|\\?|$)|\\x5c|%5c)") { return 400; }',
+    // a path segment that starts with ";" ("/;/api/health", "/api/;x/health"): servlet containers drop it with its
+    // parameters and land on the path behind it, which the hidden and sign-in locations would not see – no real page needs it
+    '    if ($uri ~ "/;") { return 400; }');
   if (bot) {
     // Bot check: the settings travel as variables, the check itself is the include the nginx container writes when its
     // script module is loaded (entrypoint/90-cordon.sh). A glob: without the file (module missing, older stack after a
