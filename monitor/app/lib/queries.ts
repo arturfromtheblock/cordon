@@ -4,7 +4,6 @@ import crypto from 'node:crypto';
 import { all, db, get } from './db';
 import { SUMMARY_RULES } from './parse';
 import type { Range } from './range';
-import { CORDON_REJECT_STATUSES } from './waf';
 import { readRegularFileSync } from './safe-file';
 import { CORDON_CERTS } from './paths';
 import type { CountryTraffic } from './worldmap';
@@ -13,6 +12,7 @@ import { hostFilter, REJECTED } from './site-stats';
 import { BLOCKED_403 } from './request-mark';
 import { requestBuckets, requestsByCountry, requestTotals } from './rollup';
 import { reqMessage, reqReason } from './req-reason';
+import { wafKpis } from './waf-kpis.ts';
 
 const SUMMARY = [...SUMMARY_RULES].map((r) => `'${r}'`).join(',');
 // REJECTED lives in lib/site-stats.ts (testable without the app)
@@ -28,9 +28,6 @@ const CORDON_STATUS = `(SELECT q.status FROM requests q WHERE q.ip = waf.ip AND 
 /** the host name of that access log line – tells which site a hit belongs to */
 const CORDON_HOST = `(SELECT q.host FROM requests q WHERE q.ip = waf.ip AND q.ts BETWEEN waf.ts - ${CORDON_WINDOW_MS} AND waf.ts + ${CORDON_WINDOW_MS} AND ${NOT_BOT}
   ORDER BY (q.uri IS waf.uri) DESC, ABS(q.ts - waf.ts) LIMIT 1)`;
-const CORDON_REJECTED = `EXISTS (SELECT 1 FROM requests q WHERE q.ip = waf.ip AND q.ts BETWEEN waf.ts - ${CORDON_WINDOW_MS} AND waf.ts + ${CORDON_WINDOW_MS}
-  AND q.status IN (${CORDON_REJECT_STATUSES.join(', ')}))`;
-
 export interface Kpis {
   total: number; prevTotal: number; rejected: number; r444: number; r429: number; r400: number;
   /** of the 444: closed by a user-agent rule (access log uar=1) */
@@ -44,11 +41,8 @@ export function kpis(r: Range): Kpis {
   // r.to lies up to one bar in the future – compare with an equally long stretch before r.from, not a full range
   const span = Math.max(0, Math.min(r.ms, Date.now() - r.from));
   const prev = get<{ n: number }>('SELECT COUNT(*) AS n FROM requests WHERE ts >= ? AND ts < ?', r.from - span, r.from)!;
-  const w = get<Record<string, number>>(`SELECT COUNT(DISTINCT CASE WHEN http_code = 403 THEN unique_id END) AS blocked,
-      COUNT(DISTINCT unique_id) AS detected,
-      COUNT(DISTINCT CASE WHEN COALESCE(http_code, 0) <> 403 AND ${CORDON_REJECTED} THEN unique_id END) AS dropped,
-      COUNT(DISTINCT CASE WHEN rule_id NOT IN (${SUMMARY}) THEN rule_id END) AS rules, COUNT(DISTINCT ip) AS ips
-    FROM waf WHERE ts >= ? AND ts < ?`, r.from, r.to)!;
+  // WAF figures: bounded per transaction, see lib/waf-kpis.ts
+  const w = wafKpis(db(), r.from, r.to);
   const z = (v: number | null | undefined) => v ?? 0;
   return {
     total: z(a.total), prevTotal: z(prev.n), rejected: z(a.rejected), r444: z(a.r444), rUa: z(a.rUa), r429: z(a.r429), r400: z(a.r400),

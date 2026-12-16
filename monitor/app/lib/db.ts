@@ -53,6 +53,8 @@ CREATE TABLE IF NOT EXISTS requests (
 CREATE INDEX IF NOT EXISTS requests_ts ON requests(ts);
 CREATE INDEX IF NOT EXISTS requests_ip_ts ON requests(ip, ts);
 CREATE INDEX IF NOT EXISTS requests_status_ts ON requests(status, ts);
+-- only turned-away requests (444, 429, 400): the WAF key figures look up "was this hit's request turned away" here (lib/waf-kpis.ts)
+CREATE INDEX IF NOT EXISTS requests_rejected_ip_ts ON requests(ip, ts) WHERE status IN (444, 429, 400);
 
 CREATE TABLE IF NOT EXISTS waf (
   id INTEGER PRIMARY KEY,
