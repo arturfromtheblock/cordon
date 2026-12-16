@@ -520,6 +520,9 @@ export function checkSite(raw, others = [], ctx = {}) {
   // sites saved before v0.19.0 have no such field: reachable from anywhere, as before
   const lanOnly = raw.lanOnly === undefined ? false : raw.lanOnly;
   if (typeof lanOnly !== 'boolean') throw siteErr('lanOnly', 'Invalid setting');
+  // sites saved before v1.0.1 have no such field: the application decides how browsers cache its pages, as before
+  const htmlNoCache = raw.htmlNoCache === undefined ? false : raw.htmlNoCache;
+  if (typeof htmlNoCache !== 'boolean') throw siteErr('htmlNoCache', 'Invalid setting');
   const botCheck = checkBotCheck(raw.botCheck, raw.profile);
   const hiddenPaths = pathList(raw.hiddenPaths ?? [], 'hiddenPaths', MAX_HIDDEN_PATHS, true, raw.profile);
   const healthPath = checkHealthPath(raw.healthPath);
@@ -534,7 +537,7 @@ export function checkSite(raw, others = [], ctx = {}) {
   if (updatedBy !== null && (typeof updatedBy !== 'string' || !updatedBy || updatedBy.length > 200 || BAD_CHARS.test(updatedBy)))
     throw siteErr('updatedBy', 'Invalid user');
   return { id: raw.id, enabled: raw.enabled, domains, upstream, profile: raw.profile, waf: raw.waf, maxBodyMB: raw.maxBodyMB,
-    cert: raw.cert, authPaths, authFail, hiddenPaths, healthPath, special, ...wafX, wafExceptions, headers, uaRules, botCheck, lanOnly, ingest, updated, updatedBy };
+    cert: raw.cert, authPaths, authFail, hiddenPaths, healthPath, special, ...wafX, wafExceptions, headers, uaRules, botCheck, lanOnly, htmlNoCache, ingest, updated, updatedBy };
 }
 
 /** the whole sites.json ({version: 1, sites: [...]} or a plain list) → { version: 1, sites } – every site checked
@@ -621,6 +624,25 @@ export function trapMaps(sfx) {
 /** the log of ban-path hits (Fail2Ban jail "cordon-trap"); the variable is read when the line is written */
 export const TRAP_LOG = '/var/log/nginx/cordon.trap.log';
 
+/** "HTML not cached": pages (Content-Type text/html) carry "Cache-Control: no-cache", so a browser asks the application
+ *  again before it shows a stored page – after an update it no longer starts a page whose scripts are gone. Server-level
+ *  `expires` replaces the application's own Cache-Control (one header, never two) and also applies to 304 answers;
+ *  a 304 without Content-Type and without Cache-Control is a revalidated page (assets keep sending their Cache-Control).
+ *  An application's "no-store" stays as it is: it already forbids what the setting is for.
+ *  Anything else is left alone ("off"), and a location with its own `expires` (/_next/static/) keeps it. */
+function htmlCacheMap(s, sfx) {
+  if (!s.htmlNoCache) return [];
+  return [
+    `map "$upstream_http_content_type:$status:$upstream_http_cache_control" $cordon_html_exp_${sfx} {`,
+    '    default off;',
+    // an application that forbids storing the page at all keeps its no-store (stronger than no-cache)
+    '    "~*:[0-9]*:.*no-store" off;',
+    '    "~*^text/html" epoch;',
+    '    "~^:304:$" epoch;',
+    '}',
+  ];
+}
+
 /** proxy to the application. `hide`: response headers of the application the edge replaces with its own for this site
  *  (proxy_hide_header is only inherited as a whole, and proxy.conf sets some in every location – so they stand here) */
 function proxyLines(ind, hide = []) {
@@ -680,6 +702,7 @@ export function renderSite(raw, { ownCert = false } = {}) {
   L.push(...uaMaps(sfx, { rules: s.uaRules, check: bot }));
   L.push(...trapMaps(sfx));
   L.push(...xsMap(sfx));
+  L.push(...htmlCacheMap(s, sfx));
   const hooks = s.special.filter((sp) => sp.kind === 'webhook');
   const botSkip = bot && (s.botCheck.skipPaths.length > 0 || hooks.length > 0);
   if (botSkip) {
@@ -714,6 +737,7 @@ export function renderSite(raw, { ownCert = false } = {}) {
   L.push('    include /etc/nginx/cordon/base.conf;');
   L.push(`    ssl_certificate     ${cert[0]};`, `    ssl_certificate_key ${cert[1]};`);
   L.push('    include /etc/nginx/cordon/tls.conf;', ...hdr.lines.map((l) => `    ${l}`), '');
+  if (s.htmlNoCache) L.push(`    expires $cordon_html_exp_${sfx};`, '');
   L.push(`    access_log /var/log/nginx/cordon.access.log ${siteLog};`, `    access_log ${TRAP_LOG} ${siteLog} if=$cordon_trap_${sfx};`,
     '    error_log  /var/log/nginx/cordon.error.log warn;', '');
   L.push(`    set $app_up http://${s.upstream};`, '');

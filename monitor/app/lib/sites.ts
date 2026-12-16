@@ -39,6 +39,8 @@ export interface Site {
   botCheck: SiteBotCheck;
   /** reachable from the local network only (LAN/VPN): nginx closes every other connection without answer */
   lanOnly: boolean;
+  /** HTML pages carry "Cache-Control: no-cache": browsers ask the application again before they show a stored page */
+  htmlNoCache: boolean;
   ingest: SiteIngest | null;
   updated: string | null; updatedBy: string | null;
 }
@@ -422,6 +424,9 @@ export function checkSite(raw: unknown, others: Site[] = [], ctx: SiteCtx = {}):
   // sites saved before v0.19.0 have no such field: reachable from anywhere, as before
   const lanOnly = raw.lanOnly === undefined ? false : raw.lanOnly;
   if (typeof lanOnly !== 'boolean') throw err('lanOnly', 'Invalid setting');
+  // sites saved before v1.0.1 have no such field: the application decides how browsers cache its pages, as before
+  const htmlNoCache = raw.htmlNoCache === undefined ? false : raw.htmlNoCache;
+  if (typeof htmlNoCache !== 'boolean') throw err('htmlNoCache', 'Invalid setting');
   const botCheck = checkBotCheck(raw.botCheck, raw.profile);
   const hiddenPaths = pathList(raw.hiddenPaths ?? [], 'hiddenPaths', MAX_HIDDEN_PATHS, true, raw.profile);
   const healthPath = checkHealthPath(raw.healthPath);
@@ -435,7 +440,7 @@ export function checkSite(raw: unknown, others: Site[] = [], ctx: SiteCtx = {}):
     throw err('updatedBy', 'Invalid user');
   return {
     id, enabled: raw.enabled, domains, upstream, profile: raw.profile as SiteProfile, waf: raw.waf as SiteWaf, maxBodyMB: raw.maxBodyMB,
-    cert: raw.cert as SiteCert, authPaths, authFail, hiddenPaths, healthPath, special, ...wafX, wafExceptions, headers, uaRules, botCheck, lanOnly, ingest, updated: updated as string | null, updatedBy: updatedBy as string | null,
+    cert: raw.cert as SiteCert, authPaths, authFail, hiddenPaths, healthPath, special, ...wafX, wafExceptions, headers, uaRules, botCheck, lanOnly, htmlNoCache, ingest, updated: updated as string | null, updatedBy: updatedBy as string | null,
   };
 }
 

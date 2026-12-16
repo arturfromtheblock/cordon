@@ -130,6 +130,7 @@
     "headers",
     "healthPath",
     "hiddenPaths",
+    "htmlNoCache",
     "id",
     "ingest",
     "lanOnly",
@@ -6852,6 +6853,66 @@
    },
    "ok": false,
    "field": "lanOnly"
+  },
+  {
+   "name": "htmlNoCache missing: the application decides",
+   "patch": {},
+   "ok": true,
+   "expect": {
+    "htmlNoCache": false
+   }
+  },
+  {
+   "name": "htmlNoCache true",
+   "patch": {
+    "htmlNoCache": true
+   },
+   "ok": true,
+   "expect": {
+    "htmlNoCache": true
+   }
+  },
+  {
+   "name": "htmlNoCache false",
+   "patch": {
+    "htmlNoCache": false
+   },
+   "ok": true,
+   "expect": {
+    "htmlNoCache": false
+   }
+  },
+  {
+   "name": "htmlNoCache as text",
+   "patch": {
+    "htmlNoCache": "yes"
+   },
+   "ok": false,
+   "field": "htmlNoCache"
+  },
+  {
+   "name": "htmlNoCache as number",
+   "patch": {
+    "htmlNoCache": 1
+   },
+   "ok": false,
+   "field": "htmlNoCache"
+  },
+  {
+   "name": "htmlNoCache null",
+   "patch": {
+    "htmlNoCache": null
+   },
+   "ok": false,
+   "field": "htmlNoCache"
+  },
+  {
+   "name": "htmlNoCache an object",
+   "patch": {
+    "htmlNoCache": {}
+   },
+   "ok": false,
+   "field": "htmlNoCache"
   },
   {
    "name": "botCheck: every setting",

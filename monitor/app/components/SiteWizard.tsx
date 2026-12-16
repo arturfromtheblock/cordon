@@ -282,7 +282,7 @@ function Review({ d, fp, botState, acmeReady, onEdit }: { d: Draft; fp: FP; botS
     ] },
     { k: 'cert', rows: [
       [t('sites.cert'), t(`sites.certMode.${d.cert}`)], [t('sites.frame'), t(`sites.frame.${d.headers.frame}`)],
-      [t('sites.noindex'), onOff(d.headers.noindex)], [t('sites.permissions'), onOff(d.headers.permissions)],
+      [t('sites.noindex'), onOff(d.headers.noindex)], [t('sites.permissions'), onOff(d.headers.permissions)], [t('sites.htmlNoCache'), onOff(d.htmlNoCache)],
     ] },
     { k: 'ingest', rows: [[t('ingest.title'), d.ingest ? d.ingest.hostname.trim() || '–' : t('wizard.ingestNone'), !!d.ingest]] },
   ];

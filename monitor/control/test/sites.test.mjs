@@ -767,6 +767,24 @@ test('renderSite: local network only – every other address closed first, nothi
   for (const bad of ['yes', 1, null, {}]) assert.throws(() => renderSite(build({ lanOnly: bad })), JSON.stringify(bad));
 });
 
+test('renderSite: HTML not cached – a per-site map by content type and one server-level expires, nothing else changes', () => {
+  const off = lines(renderSite(build({ id: 'a' })));
+  assert.ok(!off.some((x) => x.includes('cordon_html_exp') || x.startsWith('expires $')), 'no trace without the setting');
+  const on = lines(renderSite(build({ id: 'a', profile: 'nextjs', htmlNoCache: true })));
+  const m = on.indexOf('map "$upstream_http_content_type:$status:$upstream_http_cache_control" $cordon_html_exp_a {');
+  assert.ok(m >= 0 && m < on.indexOf('server {'), 'the map stands before the server block (http context)');
+  assert.deepEqual(on.slice(m + 1, m + 6), ['default off;', '"~*:[0-9]*:.*no-store" off;', '"~*^text/html" epoch;', '"~^:304:$" epoch;', '}']);
+  const e = on.indexOf('expires $cordon_html_exp_a;');
+  assert.ok(e > on.indexOf('server {') && e < on.indexOf('location = /nginx-health {'), 'server level, inherited by every location');
+  assert.equal(on.filter((x) => x.startsWith('expires $cordon_html_exp')).length, 1);
+  // the hashed files of Next.js keep their own expires (a location's expires replaces the server's)
+  const st = on.indexOf('location ^~ /_next/static/ {');
+  assert.ok(st > e && on.slice(st, on.indexOf('}', st) + 1).includes('expires 365d;'));
+  const offNext = lines(renderSite(build({ id: 'a', profile: 'nextjs' })));
+  assert.deepEqual(on.filter((x, i) => !(i >= m && i <= m + 5) && x !== 'expires $cordon_html_exp_a;'), offNext);
+  for (const bad of ['yes', 1, null, {}]) assert.throws(() => renderSite(build({ htmlNoCache: bad })), JSON.stringify(bad));
+});
+
 test('renderSite: bot check off – no trace of it; on – settings as variables and the include as a glob', () => {
   const off = renderSite(build({ id: 'a' }));
   assert.ok(!off.includes('cordon_bot'));

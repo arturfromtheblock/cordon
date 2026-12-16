@@ -12,7 +12,7 @@ export interface Draft {
   id: string; enabled: boolean; domains: string[]; upstream: string; profile: Site['profile']; waf: Site['waf']; maxBodyMB: string;
   cert: Site['cert']; authPaths: string[]; authFail: number[]; hiddenPaths: string[]; healthPath: string; special: SpecialDraft[];
   wafSets: WafSet[]; wafTextArgs: string[]; wafRawBodyPaths: string[]; wafExceptions: WafException[]; headers: SiteHeaders; ingest: IngestDraft | null;
-  uaRules: boolean; botMode: BotMode; botTtlH: string; botSkip: string[]; lanOnly: boolean;
+  uaRules: boolean; botMode: BotMode; botTtlH: string; botSkip: string[]; lanOnly: boolean; htmlNoCache: boolean;
 }
 
 export const NEW_INGEST: Readonly<IngestDraft> = { enabled: true, hostname: '', paths: ['/api/ingest'], bodyMB: '4', rate: '5', allow: [''] };
@@ -22,7 +22,7 @@ export const NEW_DRAFT: Readonly<Draft> = {
   id: '', enabled: true, domains: [''], upstream: '', profile: 'generic', waf: 'on', maxBodyMB: '25', cert: 'shared',
   authPaths: ['/login'], authFail: [...AUTH_FAIL_DEFAULT], hiddenPaths: [], healthPath: '/', special: [],
   wafSets: [], wafTextArgs: [], wafRawBodyPaths: [], wafExceptions: [], headers: { ...HEADERS_DEFAULT }, ingest: null,
-  uaRules: true, botMode: BOT_DEFAULT.mode, botTtlH: String(BOT_DEFAULT.ttlH), botSkip: [], lanOnly: false,
+  uaRules: true, botMode: BOT_DEFAULT.mode, botTtlH: String(BOT_DEFAULT.ttlH), botSkip: [], lanOnly: false, htmlNoCache: false,
 };
 
 /** a fresh copy of the new-site values: no list shared with the constant */
@@ -50,6 +50,8 @@ export const toDraft = (s: Site): Draft => ({
   botSkip: [...(s.botCheck?.skipPaths ?? [])],
   // a site read from an agent before v0.19.0: reachable from anywhere
   lanOnly: s.lanOnly ?? false,
+  // a site read from an agent before v1.0.1: the application decides how pages are cached
+  htmlNoCache: s.htmlNoCache ?? false,
 });
 
 /** numbers typed as text: digits only → number, anything else is sent as it is (the server answers with the field) */
@@ -64,7 +66,7 @@ export function toSite(d: Draft) {
     // always sent, also empty: a site without these fields would get the exceptions that were global before v0.11.0
     wafSets: WAF_SETS.filter((x) => d.wafSets.includes(x)), wafTextArgs: clean(d.wafTextArgs), wafRawBodyPaths: clean(d.wafRawBodyPaths),
     wafExceptions: d.wafExceptions, headers: d.headers,
-    uaRules: d.uaRules, lanOnly: d.lanOnly, botCheck: { mode: d.botMode, ttlH: num(d.botTtlH), skipPaths: clean(d.botSkip) },
+    uaRules: d.uaRules, lanOnly: d.lanOnly, htmlNoCache: d.htmlNoCache, botCheck: { mode: d.botMode, ttlH: num(d.botTtlH), skipPaths: clean(d.botSkip) },
     special: d.special.filter((x) => x.path.trim()).map((x) => ({
       path: x.path.trim(), kind: x.kind, ...(x.kind !== 'download' ? { maxBodyMB: num(x.maxBodyMB) } : {}), timeoutS: num(x.timeoutS),
     })),

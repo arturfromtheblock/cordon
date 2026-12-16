@@ -450,6 +450,8 @@ export const enSites = {
   'sites.noindexHelp': 'Sends X-Robots-Tag: noindex and answers robots.txt with "Disallow: /". When off, robots.txt comes from the application.',
   'sites.permissions': 'Switch off browser features',
   'sites.permissionsHelp': 'Sends a Permissions-Policy that blocks camera, microphone, location, payment and USB, and replaces the application\'s own.',
+  'sites.htmlNoCache': 'Do not cache pages',
+  'sites.htmlNoCacheHelp': 'Sends Cache-Control: no-cache with every HTML page, also with 304 answers, and replaces the application\'s own value unless it is no-store. Scripts, styles and images keep their cache times.',
   'sites.wafExc': 'Single exceptions',
   'sites.wafExcHelp': 'False positives taken out on the Firewall page ("Exclude" on a hit). Each one switches one rule off for one path of this site. Removed entries are checked again after saving.',
   'sites.wafExcNone': 'None. A false positive can be excluded on the Firewall page.',

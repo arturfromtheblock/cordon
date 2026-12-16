@@ -225,6 +225,9 @@ export function HeaderToggles({ d, set, err, f }: FP) {
       <Toggle id={f('hd-pp')} on={d.headers.permissions} onChange={() => set({ headers: { ...d.headers, permissions: !d.headers.permissions } })} title={t('sites.permissions')}
         help={t('sites.permissionsHelp')} info={<InfoTip k="permissions" name={t('sites.permissions')} />} />
       <FieldErr err={err} field="headers" />
+      <Toggle id={f('hd-nc')} on={d.htmlNoCache} onChange={() => set({ htmlNoCache: !d.htmlNoCache })} title={t('sites.htmlNoCache')}
+        help={t('sites.htmlNoCacheHelp')} info={<InfoTip k="htmlNoCache" name={t('sites.htmlNoCache')} />} invalid={bad(err, 'htmlNoCache')} />
+      <FieldErr err={err} field="htmlNoCache" />
     </div>
   );
 }

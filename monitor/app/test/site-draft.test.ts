@@ -39,6 +39,7 @@ test('new site: the values the form always offered', () => {
   assert.equal(s.healthPath, '/');
   assert.equal(s.uaRules, true);
   assert.equal(s.lanOnly, false);
+  assert.equal(s.htmlNoCache, false);
   assert.deepEqual(s.botCheck, { mode: 'off', ttlH: 24, skipPaths: [] });
   assert.equal(s.ingest, null);
 });
@@ -59,4 +60,5 @@ test('isDirty: unchanged → false; a typed domain or a switched toggle → true
   assert.equal(isDirty({ ...newDraft('main'), domains: ['', ' '] }, start), false);
   assert.equal(isDirty({ ...newDraft('main'), domains: ['app.example.com'] }, start), true);
   assert.equal(isDirty({ ...newDraft('main'), lanOnly: true }, start), true);
+  assert.equal(isDirty({ ...newDraft('main'), htmlNoCache: true }, start), true);
 });

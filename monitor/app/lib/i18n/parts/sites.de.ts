@@ -445,6 +445,8 @@ export const deSites: Record<keyof typeof enSites, string> = {
   'sites.noindexHelp': 'Sendet X-Robots-Tag: noindex und beantwortet robots.txt mit „Disallow: /“. Ausgeschaltet kommt robots.txt von der Anwendung.',
   'sites.permissions': 'Browser-Funktionen abschalten',
   'sites.permissionsHelp': 'Sendet eine Permissions-Policy, die Kamera, Mikrofon, Standort, Zahlung und USB sperrt, und ersetzt die der Anwendung.',
+  'sites.htmlNoCache': 'Seiten nicht cachen',
+  'sites.htmlNoCacheHelp': 'Sendet bei jeder HTML-Seite Cache-Control: no-cache, auch bei 304-Antworten, und ersetzt den Wert der Anwendung, außer no-store. Skripte, Styles und Bilder behalten ihre Cache-Zeiten.',
   'sites.wafExc': 'Einzelne Ausnahmen',
   'sites.wafExcHelp': 'Fehlalarme, die auf der Firewall-Seite ausgenommen wurden („Ausnehmen“ am Treffer). Jede schaltet eine Regel für einen Pfad dieser Site ab. Entfernte Einträge werden nach dem Speichern wieder geprüft.',
   'sites.wafExcNone': 'Keine. Ein Fehlalarm lässt sich auf der Firewall-Seite ausnehmen.',

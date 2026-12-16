@@ -7,7 +7,7 @@ import { newDraft } from '../lib/site-draft.ts';
 test('every field the site form knows belongs to a step before the review', () => {
   for (const f of SITE_FIELDS) assert.notEqual(fieldStep(f), 'review', f);
   for (const f of ['id', 'enabled', 'domains', 'upstream', 'profile', 'waf', 'maxBodyMB', 'cert', 'authPaths', 'authFail', 'hiddenPaths', 'healthPath', 'special',
-    'wafSets', 'wafTextArgs', 'wafRawBodyPaths', 'wafExceptions', 'headers', 'uaRules', 'botCheck', 'lanOnly', 'ingest'].filter((x) => x !== 'enabled')) {
+    'wafSets', 'wafTextArgs', 'wafRawBodyPaths', 'wafExceptions', 'headers', 'uaRules', 'botCheck', 'lanOnly', 'htmlNoCache', 'ingest'].filter((x) => x !== 'enabled')) {
     assert.ok(SITE_FIELDS.includes(f), f);
   }
 });
@@ -18,6 +18,7 @@ test('fieldStep: the steps of the design', () => {
   for (const f of ['profile', 'waf', 'wafSets', 'wafTextArgs', 'wafRawBodyPaths']) assert.equal(fieldStep(f), 'app');
   for (const f of ['authPaths', 'authFail', 'botCheck', 'uaRules']) assert.equal(fieldStep(f), 'login');
   for (const f of ['maxBodyMB', 'healthPath', 'hiddenPaths', 'special']) assert.equal(fieldStep(f), 'paths');
+  for (const f of ['cert', 'headers', 'htmlNoCache']) assert.equal(fieldStep(f), 'cert');
   for (const f of ['cert', 'headers']) assert.equal(fieldStep(f), 'cert');
   for (const f of ['ingest', 'ingest.hostname', 'ingest.allow']) assert.equal(fieldStep(f), 'ingest');
   assert.equal(fieldStep('enabled'), 'review');

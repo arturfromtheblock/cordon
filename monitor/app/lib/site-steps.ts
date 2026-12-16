@@ -11,7 +11,7 @@ const OWNER: Record<string, Exclude<StepKey, 'review'>> = {
   profile: 'app', waf: 'app', wafSets: 'app', wafTextArgs: 'app', wafRawBodyPaths: 'app', wafExceptions: 'app',
   authPaths: 'login', authFail: 'login', botCheck: 'login', uaRules: 'login',
   maxBodyMB: 'paths', healthPath: 'paths', hiddenPaths: 'paths', special: 'paths',
-  cert: 'cert', headers: 'cert',
+  cert: 'cert', headers: 'cert', htmlNoCache: 'cert',
   ingest: 'ingest',
 };
 export const SITE_FIELDS: readonly string[] = Object.keys(OWNER);
@@ -45,7 +45,7 @@ const DRAFT_STEP: Record<keyof Draft, StepKey> = {
   profile: 'app', waf: 'app', wafSets: 'app', wafTextArgs: 'app', wafRawBodyPaths: 'app', wafExceptions: 'app',
   authPaths: 'login', authFail: 'login', botMode: 'login', botTtlH: 'login', botSkip: 'login', uaRules: 'login',
   maxBodyMB: 'paths', healthPath: 'paths', hiddenPaths: 'paths', special: 'paths',
-  cert: 'cert', headers: 'cert', ingest: 'ingest', enabled: 'review',
+  cert: 'cert', headers: 'cert', htmlNoCache: 'cert', ingest: 'ingest', enabled: 'review',
 };
 
 /** what "Next" on a step lets the server check: this and the earlier steps as entered, every later step with the
