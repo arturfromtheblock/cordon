@@ -5,17 +5,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import net from 'node:net';
-import dns from 'node:dns/promises';
 import { all, get, run, setting, setSetting, DATA_DIR } from './db';
-import { coverageProblem, parseList, parseNet, RESERVED, overlaps, type Net } from './cidr';
+import { coverageProblem, parseList, parseNet, overlaps, type Net } from './cidr';
+import { downloadList } from './threat-download.ts';
 import { agent } from './control';
 import { KeyedError } from './messages';
 
 export const THREAT_DIR = path.join(DATA_DIR, 'threat');
 const LIST_DIR = path.join(THREAT_DIR, 'lists');
 export const THREAT_FILE = path.join(THREAT_DIR, 'threat.conf');
-const MAX_BYTES = 25 * 1024 * 1024;   // per download
 export const MAX_ENTRIES = 300000;    // all lists together
 const TIMEOUT_MS = 45000;
 export const INTERVALS = [1, 2, 4, 6, 12, 24, 48, 168];
@@ -32,22 +30,7 @@ export function listThreatLists(): ThreatList[] {
 }
 
 // ── Validation ────────────────────────────────────────────────
-export function checkUrl(raw: string): URL {
-  let u: URL;
-  try { u = new URL(raw.trim()); } catch { throw new KeyedError('err.threat.url'); }
-  if (u.protocol !== 'https:') throw new KeyedError('err.threat.https');
-  if (u.username || u.password) throw new KeyedError('err.threat.credentials');
-  const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || !host.includes('.') && !net.isIP(host)) {
-    throw new KeyedError('err.threat.internal');
-  }
-  if (net.isIP(host)) {
-    const n = parseNet(host);
-    if (!n || RESERVED.some((r) => overlaps(r, n))) throw new KeyedError('err.threat.private');
-  }
-  if (u.href.length > 500) throw new KeyedError('err.threat.urlLong');
-  return u;
-}
+export { checkUrl } from './threat-download.ts';
 
 export function readExceptions(): { text: string; nets: Net[] } {
   const text = setting('threat_exceptions') ?? '';
@@ -61,61 +44,8 @@ export function checkExceptions(text: string): string {
   return text.trim().slice(0, 30000);
 }
 
-// ── Download ──────────────────────────────────────────────────
-async function readCapped(res: Response): Promise<string> {
-  const len = Number(res.headers.get('content-length') || 0);
-  if (len > MAX_BYTES) throw new Error(`List larger than ${MAX_BYTES / 1048576} MB`);
-  if (!res.body) return '';
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MAX_BYTES) { await reader.cancel(); throw new Error(`List larger than ${MAX_BYTES / 1048576} MB`); }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
-
-/** The host must resolve to public addresses only (no requests into the own network) */
-async function checkResolves(u: URL) {
-  const host = u.hostname.replace(/^\[|\]$/g, '');
-  const addrs = net.isIP(host) ? [{ address: host }] : await dns.lookup(host, { all: true, verbatim: true }).catch(() => { throw new Error(`Host ${host} not found`); });
-  for (const a of addrs) {
-    const n = parseNet(a.address);
-    if (!n || RESERVED.some((r) => overlaps(r, n))) throw new Error(`${host} points to a private address`);
-  }
-}
-
-async function download(l: { url: string; etag: string | null; last_modified: string | null }) {
-  let url = checkUrl(l.url);
-  const signal = AbortSignal.timeout(TIMEOUT_MS);
-  for (let hop = 0; hop < 5; hop++) {
-    await checkResolves(url);
-    const res = await fetch(url, {
-      redirect: 'manual', signal, cache: 'no-store',
-      headers: {
-        'User-Agent': 'cordon-monitor (threat list updater)', Accept: 'text/plain, */*',
-        ...(hop === 0 && l.etag ? { 'If-None-Match': l.etag } : {}),
-        ...(hop === 0 && l.last_modified ? { 'If-Modified-Since': l.last_modified } : {}),
-      },
-    });
-    if (res.status >= 300 && res.status < 400 && res.status !== 304) {
-      const loc = res.headers.get('location');
-      if (!loc) throw new Error(`Redirect without target (${res.status})`);
-      url = checkUrl(new URL(loc, url).href); // every hop must be https and public as well
-      continue;
-    }
-    if (res.status === 304) return { notModified: true as const };
-    if (!res.ok) throw new Error(`Server answered ${res.status}`);
-    const text = await readCapped(res);
-    if (/^\s*</.test(text)) throw new Error('The address returns a web page, not a list');
-    return { notModified: false as const, text, etag: res.headers.get('etag'), lastModified: res.headers.get('last-modified') };
-  }
-  throw new Error('Too many redirects');
-}
+// ── Download (lib/threat-download.ts: every hop resolved once, checked and pinned to the checked address) ──
+const download = (l: { url: string; etag: string | null; last_modified: string | null }) => downloadList(l, AbortSignal.timeout(TIMEOUT_MS));
 
 const cacheFile = (id: number) => path.join(LIST_DIR, `${id}.txt`);
 
