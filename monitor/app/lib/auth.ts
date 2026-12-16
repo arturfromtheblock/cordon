@@ -13,6 +13,7 @@ import { setUserPassword } from './tokens';
 import { demoRefuses } from './demo-flag';
 import { checkDemoConflict } from './demo-guard';
 import { originOk } from './origin';
+import { accountFailures, accountPaused, MAX_FAILS_ACCOUNT } from './login-limit';
 
 export const COOKIE = 'cordon_session';
 const MAX_FAILS = 5;
@@ -53,6 +54,9 @@ export function seedAdmin() {
 // same client address and 10 per client address. Counting per email alone would let anyone on the LAN lock an
 // operator out (5 wrong guesses → even the correct password is refused). The overall count only slows failing attempts down (failureDelay) – it never blocks
 // correct credentials, otherwise anyone on the LAN could lock every operator out.
+// Per account across all addresses (lib/login-limit.ts): 20 failures pause password sign-in for that account, so
+// rotating addresses no longer gives unbounded guesses. The pause never applies from the address of the account's
+// last successful sign-in, and passkey sign-in only counts per address – the person keeps a way in.
 const MAX_FAILS_IP = 10;
 const MAX_FAILS_TOTAL = 30;
 export async function clientIp(): Promise<string> {
@@ -64,7 +68,11 @@ export function tooManyFailures(email: string | null, ip = '-'): boolean {
   const since = Date.now() - FAIL_WINDOW_MS;
   const e = email === null ? { n: 0 } : get<{ n: number }>('SELECT COUNT(*) AS n FROM login_failures WHERE ts > ? AND email = ? AND ip = ?', since, email.trim().toLowerCase(), ip)!;
   const i = ip === '-' ? { n: 0 } : get<{ n: number }>('SELECT COUNT(*) AS n FROM login_failures WHERE ts > ? AND ip = ?', since, ip)!;
-  return e.n >= MAX_FAILS || i.n >= MAX_FAILS_IP;
+  return e.n >= MAX_FAILS || i.n >= MAX_FAILS_IP || (email !== null && accountPaused(db(), email, ip));
+}
+/** After a failed password sign-in: true once, when this failure paused the account (for the audit log) */
+export function accountJustPaused(email: string): boolean {
+  return accountFailures(db(), email) === MAX_FAILS_ACCOUNT;
 }
 /** Many failures overall: answer failing attempts a little later (does not affect correct sign-ins) */
 export async function failureDelay() {
