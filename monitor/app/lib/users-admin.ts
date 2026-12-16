@@ -7,7 +7,7 @@ import { AdminRuleError, requireActiveAdmin, target, type Target } from './admin
 import { appearanceKey } from './appearance.ts';
 import { localeKey } from './i18n/index.ts';
 import { ROLE_ADMIN } from './schema.ts';
-import { revokeResets } from './tokens.ts';
+import { revokeIssuedBy, revokeResets } from './tokens.ts';
 import { immediate } from './tx.ts';
 
 export { AdminRuleError, type AdminRuleCode } from './admin-rules.ts';
@@ -49,10 +49,13 @@ export function setRole(d: DatabaseSync, actorId: number, userId: number, roleId
     if (!d.prepare('SELECT 1 FROM roles WHERE id = ?').get(roleId)) throw new AdminRuleError('role');
     if (roleId !== ROLE_ADMIN) guardLastAdmin(d, t);
     d.prepare('UPDATE users SET role_id = ?, updated_at = ? WHERE id = ?').run(roleId, now, userId);
+    // no longer an admin: the invitation and reset links they created go too (lib/tokens.ts findOpen checks it again)
+    if (roleId !== ROLE_ADMIN) revokeIssuedBy(d, t.email);
   });
 }
 
-/** Sets disabled_at (keeps an earlier one), ends all sessions and invalidates open reset links */
+/** Sets disabled_at (keeps an earlier one), ends all sessions, invalidates open reset links for the person and the
+ *  invitation and reset links the person created */
 export function disableUser(d: DatabaseSync, actorId: number, userId: number, now: number = Date.now()): void {
   immediate(d, () => {
     const t = target(d, actorId, userId);
@@ -60,6 +63,7 @@ export function disableUser(d: DatabaseSync, actorId: number, userId: number, no
     d.prepare('UPDATE users SET disabled_at = COALESCE(disabled_at, ?), updated_at = ? WHERE id = ?').run(now, now, userId);
     d.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
     revokeResets(d, userId);
+    revokeIssuedBy(d, t.email);
   });
 }
 
@@ -73,12 +77,14 @@ export function enableUser(d: DatabaseSync, actorId: number, userId: number, now
 /** Settings keys that belong to one person (appearance, language); removed together with the person */
 const userSettingKeys = (userId: number) => [appearanceKey(userId), localeKey(userId)];
 
-/** Deletes the user; sessions, passkeys and tokens go by cascade, audit rows stay; per-person settings go too */
+/** Deletes the user; sessions, passkeys and tokens go by cascade, audit rows stay; per-person settings go too, and so
+ *  do the open invitation and reset links the person created (no cascade: created_by is an address) */
 export function removeUser(d: DatabaseSync, actorId: number, userId: number): void {
   immediate(d, () => {
     const t = target(d, actorId, userId);
     guardLastAdmin(d, t);
     d.prepare('DELETE FROM webauthn_challenges WHERE user_id = ?').run(userId); // no FK on this table
+    revokeIssuedBy(d, t.email);
     for (const k of userSettingKeys(userId)) d.prepare('DELETE FROM settings WHERE key = ?').run(k);
     d.prepare('DELETE FROM users WHERE id = ?').run(userId);
   });

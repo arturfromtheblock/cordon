@@ -25,7 +25,7 @@ export async function POST(req: Request) {
   const refused = stepUp(u, b.password, label, email, t);
   if (refused) return refused;
   try {
-    const { token, expiresAt } = createInvite(db(), { actorId: u.id, email, roleId, by: u.email });
+    const { token, expiresAt } = createInvite(db(), { actorId: u.id, email, roleId });
     const link = linkFor('invite', token, (await headers()).get('host'));
     const role = roleName(db(), roleId);
     const { mailed, mailError } = await deliverLink('invite', email, link, { by: u.email, role, expiresAt }, t); // the invitation is written in the sender's language

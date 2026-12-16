@@ -8,6 +8,7 @@ import { emailOk } from './email.ts';
 import { hashPassword, passwordProblem } from './password-rules.ts';
 import { immediate } from './tx.ts';
 import { KeyedError } from './messages.ts';
+import { ROLE_ADMIN } from './schema.ts';
 
 export const TOKEN_TTL_MS = 24 * 3600000;
 
@@ -27,36 +28,42 @@ const hashToken = (t: string) => crypto.createHash('sha256').update(String(t)).d
 
 interface TokenRow {
   id: string; email: string; user_id: number | null; role_id: number | null; role: string | null;
-  expires_at: number; used_at: number | null; disabled_at: number | null;
+  expires_at: number; used_at: number | null; disabled_at: number | null; issuer_ok: number;
 }
 
-/** The token row when it is of this kind, unused, not expired and (reset) its user exists and is not disabled */
+/** The token row when it is of this kind, unused, not expired, its creator (created_by) is still an active admin and
+ *  (reset) its user exists and is not disabled. The creator check covers links of an admin who was demoted, locked or
+ *  removed (revokeIssuedBy withdraws those too; this also catches older rows and races). */
 function findOpen(d: DatabaseSync, kind: TokenKind, token: string, now: number): TokenRow | null {
   if (typeof token !== 'string' || token.length === 0 || token.length > 200) return null;
   const r = d.prepare(
     `SELECT t.id, t.email, t.user_id, t.role_id, t.expires_at, t.used_at, u.disabled_at,
-            CASE t.kind WHEN 'reset' THEN ur.name ELSE ir.name END AS role
+            CASE t.kind WHEN 'reset' THEN ur.name ELSE ir.name END AS role,
+            EXISTS (SELECT 1 FROM users i WHERE i.email = t.created_by AND i.role_id = ? AND i.disabled_at IS NULL) AS issuer_ok
        FROM user_tokens t
        LEFT JOIN users u ON u.id = t.user_id
        LEFT JOIN roles ur ON ur.id = u.role_id
        LEFT JOIN roles ir ON ir.id = t.role_id
       WHERE t.id = ? AND t.kind = ?`,
-  ).get(hashToken(token), kind) as TokenRow | undefined;
-  if (!r || r.used_at !== null || r.expires_at < now) return null;
+  ).get(ROLE_ADMIN, hashToken(token), kind) as TokenRow | undefined;
+  if (!r || r.used_at !== null || r.expires_at < now || !r.issuer_ok) return null;
   if (kind === 'reset' && (r.user_id === null || r.disabled_at !== null)) return null;
   return r;
 }
 
-function insertToken(d: DatabaseSync, kind: TokenKind, f: { email: string; userId: number | null; roleId: number | null; by: string }, now: number) {
+/** Inside the caller's transaction, after requireActiveAdmin: created_by is the actor's stored address, so the
+ *  creator check of findOpen and revokeIssuedBy match it */
+function insertToken(d: DatabaseSync, kind: TokenKind, f: { email: string; userId: number | null; roleId: number | null; actorId: number }, now: number) {
   const token = crypto.randomBytes(32).toString('base64url');
   const expiresAt = now + TOKEN_TTL_MS;
+  const by = (d.prepare('SELECT email FROM users WHERE id = ?').get(f.actorId) as { email: string }).email;
   d.prepare('INSERT INTO user_tokens(id, kind, email, user_id, role_id, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?)')
-    .run(hashToken(token), kind, f.email, f.userId, f.roleId, f.by, now, expiresAt);
+    .run(hashToken(token), kind, f.email, f.userId, f.roleId, by, now, expiresAt);
   return { token, expiresAt };
 }
 
 /** Invitation by an admin. The actor is checked again inside the transaction ('not_admin'), like every admin action. */
-export function createInvite(d: DatabaseSync, a: { actorId: number; email: string; roleId: number; by: string }, now: number = Date.now()): { token: string; expiresAt: number } {
+export function createInvite(d: DatabaseSync, a: { actorId: number; email: string; roleId: number }, now: number = Date.now()): { token: string; expiresAt: number } {
   const email = String(a.email ?? '').trim().toLowerCase();
   if (!emailOk(email)) throw new TokenError('email');
   return immediate(d, () => {
@@ -64,13 +71,13 @@ export function createInvite(d: DatabaseSync, a: { actorId: number; email: strin
     if (d.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) throw new TokenError('exists');
     if (!d.prepare('SELECT 1 FROM roles WHERE id = ?').get(a.roleId)) throw new TokenError('role');
     d.prepare("DELETE FROM user_tokens WHERE kind = 'invite' AND email = ? AND used_at IS NULL").run(email);
-    return insertToken(d, 'invite', { email, userId: null, roleId: a.roleId, by: a.by }, now);
+    return insertToken(d, 'invite', { email, userId: null, roleId: a.roleId, actorId: a.actorId }, now);
   });
 }
 
 /** Admin-forced reset. The same in-transaction checks as the other admin actions (lib/admin-rules.ts): not on
  *  yourself ('self'), only by an active admin ('not_admin'), unknown person 'not_found' – then 'disabled'. */
-export function createReset(d: DatabaseSync, a: { actorId: number; userId: number; by: string }, now: number = Date.now()): { token: string; expiresAt: number } {
+export function createReset(d: DatabaseSync, a: { actorId: number; userId: number }, now: number = Date.now()): { token: string; expiresAt: number } {
   return immediate(d, () => {
     const u = target(d, a.actorId, a.userId);
     // a disabled person's reset link would be unusable anyway (findOpen); refuse before touching the password
@@ -78,7 +85,7 @@ export function createReset(d: DatabaseSync, a: { actorId: number; userId: numbe
     d.prepare("UPDATE users SET pw_hash = 'disabled$', must_change = 1, updated_at = ? WHERE id = ?").run(now, a.userId);
     d.prepare('DELETE FROM sessions WHERE user_id = ?').run(a.userId);
     d.prepare("DELETE FROM user_tokens WHERE kind = 'reset' AND user_id = ? AND used_at IS NULL").run(a.userId);
-    return insertToken(d, 'reset', { email: u.email.toLowerCase(), userId: a.userId, roleId: null, by: a.by }, now);
+    return insertToken(d, 'reset', { email: u.email.toLowerCase(), userId: a.userId, roleId: null, actorId: a.actorId }, now);
   });
 }
 
@@ -135,5 +142,12 @@ export function revokeInvite(d: DatabaseSync, email: string): boolean {
 /** Invalidates the open reset tokens of a person (when they are disabled or set a password); returns how many were removed */
 export function revokeResets(d: DatabaseSync, userId: number): number {
   const r = d.prepare("DELETE FROM user_tokens WHERE kind = 'reset' AND user_id = ? AND used_at IS NULL").run(userId);
+  return Number(r.changes);
+}
+
+/** Withdraws the open invitation and reset links a person created (when they stop being an active admin: demoted,
+ *  locked or removed); returns how many were removed. Runs inside the caller's transaction. */
+export function revokeIssuedBy(d: DatabaseSync, email: string): number {
+  const r = d.prepare('DELETE FROM user_tokens WHERE created_by = ? COLLATE NOCASE AND used_at IS NULL').run(email);
   return Number(r.changes);
 }

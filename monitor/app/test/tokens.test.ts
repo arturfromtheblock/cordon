@@ -50,7 +50,7 @@ function adminId(): number {
 
 test('invite stores only the SHA-256 and expires after 24 h', () => {
   const now = 1_000_000;
-  const { token, expiresAt } = createInvite(d, { actorId: adminId(), email: 'new@example.com', roleId: ROLE_VIEWER, by: 'admin@example.com' }, now);
+  const { token, expiresAt } = createInvite(d, { actorId: adminId(), email: 'new@example.com', roleId: ROLE_VIEWER }, now);
   assert.equal(expiresAt, now + H24);
   assert.match(token, /^[A-Za-z0-9_-]{43}$/);
   const row = d.prepare('SELECT * FROM user_tokens').get() as { id: string; kind: string; email: string; role_id: number };
@@ -61,25 +61,25 @@ test('invite stores only the SHA-256 and expires after 24 h', () => {
 });
 
 test('invite email is trimmed and lower-cased; bad format is rejected', () => {
-  createInvite(d, { actorId: adminId(), email: '  New@Example.COM ', roleId: ROLE_VIEWER, by: 'a' });
+  createInvite(d, { actorId: adminId(), email: '  New@Example.COM ', roleId: ROLE_VIEWER });
   assert.equal((d.prepare('SELECT email FROM user_tokens').get() as { email: string }).email, 'new@example.com');
-  assert.throws(() => createInvite(d, { actorId: adminId(), email: 'not-an-email', roleId: ROLE_VIEWER, by: 'a' }), (e) => e instanceof TokenError && e.code === 'email');
+  assert.throws(() => createInvite(d, { actorId: adminId(), email: 'not-an-email', roleId: ROLE_VIEWER }), (e) => e instanceof TokenError && e.code === 'email');
   for (const email of ['Name <x@example.com>', 'a,b@example.com', '"q"@example.com', 'a@b@example.com']) {
-    assert.throws(() => createInvite(d, { actorId: adminId(), email, roleId: ROLE_VIEWER, by: 'a' }), (e) => e instanceof TokenError && e.code === 'email', email);
+    assert.throws(() => createInvite(d, { actorId: adminId(), email, roleId: ROLE_VIEWER }), (e) => e instanceof TokenError && e.code === 'email', email);
   }
   assert.equal(count('user_tokens'), 1);
 });
 
 test('invite: existing user -> exists, unknown role -> role, admin role allowed', () => {
   addUser('taken@example.com');
-  assert.throws(() => createInvite(d, { actorId: adminId(), email: 'TAKEN@example.com', roleId: ROLE_VIEWER, by: 'a' }), (e) => e instanceof TokenError && e.code === 'exists');
-  assert.throws(() => createInvite(d, { actorId: adminId(), email: 'x@example.com', roleId: 9999, by: 'a' }), (e) => e instanceof TokenError && e.code === 'role');
-  assert.doesNotThrow(() => createInvite(d, { actorId: adminId(), email: 'adm@example.com', roleId: ROLE_ADMIN, by: 'a' }));
+  assert.throws(() => createInvite(d, { actorId: adminId(), email: 'TAKEN@example.com', roleId: ROLE_VIEWER }), (e) => e instanceof TokenError && e.code === 'exists');
+  assert.throws(() => createInvite(d, { actorId: adminId(), email: 'x@example.com', roleId: 9999 }), (e) => e instanceof TokenError && e.code === 'role');
+  assert.doesNotThrow(() => createInvite(d, { actorId: adminId(), email: 'adm@example.com', roleId: ROLE_ADMIN }));
 });
 
 test('peek shows email and role of a valid token, null otherwise', () => {
   const now = 5000;
-  const { token } = createInvite(d, { actorId: adminId(), email: 'p@example.com', roleId: ROLE_VIEWER, by: 'a' }, now);
+  const { token } = createInvite(d, { actorId: adminId(), email: 'p@example.com', roleId: ROLE_VIEWER }, now);
   assert.deepEqual(peekToken(d, 'invite', token, now + 1), { email: 'p@example.com', role: 'Viewer' });
   assert.equal(peekToken(d, 'reset', token, now + 1), null);
   assert.equal(peekToken(d, 'invite', 'nope', now + 1), null);
@@ -88,7 +88,7 @@ test('peek shows email and role of a valid token, null otherwise', () => {
 
 test('redeemInvite creates the user with role and must_change = 0, token becomes used', () => {
   const now = 10_000;
-  const { token } = createInvite(d, { actorId: adminId(), email: 'in@example.com', roleId: ROLE_VIEWER, by: 'a' }, now);
+  const { token } = createInvite(d, { actorId: adminId(), email: 'in@example.com', roleId: ROLE_VIEWER }, now);
   const { userId } = redeemInvite(d, token, PW, now + 5);
   const u = d.prepare('SELECT email, role_id, must_change, pw_hash FROM users WHERE id = ?').get(userId) as { email: string; role_id: number; must_change: number; pw_hash: string };
   assert.equal(u.email, 'in@example.com');
@@ -101,13 +101,13 @@ test('redeemInvite creates the user with role and must_change = 0, token becomes
 
 test('expired invite (24 h + 1 ms) is invalid', () => {
   const now = 10_000;
-  const { token } = createInvite(d, { actorId: adminId(), email: 'e@example.com', roleId: ROLE_VIEWER, by: 'a' }, now);
+  const { token } = createInvite(d, { actorId: adminId(), email: 'e@example.com', roleId: ROLE_VIEWER }, now);
   assert.throws(() => redeemInvite(d, token, PW, now + H24 + 1), invalid);
   assert.equal(count('users'), 1); // only the acting admin
 });
 
 test('second redeem with the same token is invalid and creates no user', () => {
-  const { token } = createInvite(d, { actorId: adminId(), email: 'once@example.com', roleId: ROLE_VIEWER, by: 'a' });
+  const { token } = createInvite(d, { actorId: adminId(), email: 'once@example.com', roleId: ROLE_VIEWER });
   redeemInvite(d, token, PW);
   const before = count('users');
   assert.throws(() => redeemInvite(d, token, PW), invalid);
@@ -117,15 +117,15 @@ test('second redeem with the same token is invalid and creates no user', () => {
 test('unknown token and wrong kind are invalid', () => {
   assert.throws(() => redeemInvite(d, 'unknown', PW), invalid);
   const id = addUser('r@example.com');
-  const { token } = createReset(d, { actorId: adminId(), userId: id, by: 'a' });
+  const { token } = createReset(d, { actorId: adminId(), userId: id });
   assert.throws(() => redeemInvite(d, token, PW), invalid);
-  const inv = createInvite(d, { actorId: adminId(), email: 'i@example.com', roleId: ROLE_VIEWER, by: 'a' });
+  const inv = createInvite(d, { actorId: adminId(), email: 'i@example.com', roleId: ROLE_VIEWER });
   assert.throws(() => redeemReset(d, inv.token, PW), invalid);
 });
 
 test('a new invite for the same email invalidates the first', () => {
-  const a = createInvite(d, { actorId: adminId(), email: 'dup@example.com', roleId: ROLE_VIEWER, by: 'a' });
-  const b = createInvite(d, { actorId: adminId(), email: 'DUP@example.com', roleId: ROLE_ADMIN, by: 'a' });
+  const a = createInvite(d, { actorId: adminId(), email: 'dup@example.com', roleId: ROLE_VIEWER });
+  const b = createInvite(d, { actorId: adminId(), email: 'DUP@example.com', roleId: ROLE_ADMIN });
   assert.equal(count('user_tokens'), 1);
   assert.throws(() => redeemInvite(d, a.token, PW), invalid);
   const { userId } = redeemInvite(d, b.token, PW);
@@ -133,14 +133,14 @@ test('a new invite for the same email invalidates the first', () => {
 });
 
 test('revokeInvite makes the token invalid and reports whether anything was open', () => {
-  const { token } = createInvite(d, { actorId: adminId(), email: 'rv@example.com', roleId: ROLE_VIEWER, by: 'a' });
+  const { token } = createInvite(d, { actorId: adminId(), email: 'rv@example.com', roleId: ROLE_VIEWER });
   assert.equal(revokeInvite(d, 'RV@example.com'), true);
   assert.equal(revokeInvite(d, 'rv@example.com'), false);
   assert.throws(() => redeemInvite(d, token, PW), invalid);
 });
 
 test('weak password: plain Error with the passwordProblem text, token stays unused', () => {
-  const { token } = createInvite(d, { actorId: adminId(), email: 'weak@example.com', roleId: ROLE_VIEWER, by: 'a' });
+  const { token } = createInvite(d, { actorId: adminId(), email: 'weak@example.com', roleId: ROLE_VIEWER });
   assert.throws(() => redeemInvite(d, token, 'short'), (e) => e instanceof Error && !(e instanceof TokenError) && e.message === 'At least 12 characters.');
   assert.throws(() => redeemInvite(d, token, 'weak@example.com'), (e) => e instanceof Error && !(e instanceof TokenError) && /email address/.test(e.message));
   assert.equal(count('users'), 1); // only the acting admin
@@ -152,7 +152,7 @@ test('createReset disables the old password, ends sessions, forces must_change',
   const id = addUser('u@example.com');
   const other = addUser('o@example.com');
   addSession(id); addSession(id); addSession(other);
-  const { token, expiresAt } = createReset(d, { actorId: adminId(), userId: id, by: 'admin@example.com' }, 7000);
+  const { token, expiresAt } = createReset(d, { actorId: adminId(), userId: id }, 7000);
   assert.equal(expiresAt, 7000 + H24);
   const u = d.prepare('SELECT pw_hash, must_change FROM users WHERE id = ?').get(id) as { pw_hash: string; must_change: number };
   assert.equal(u.pw_hash, 'disabled$');
@@ -166,8 +166,8 @@ test('createReset disables the old password, ends sessions, forces must_change',
 
 test('a newer reset replaces the older open one', () => {
   const id = addUser('u@example.com');
-  const a = createReset(d, { actorId: adminId(), userId: id, by: 'a' });
-  const b = createReset(d, { actorId: adminId(), userId: id, by: 'a' });
+  const a = createReset(d, { actorId: adminId(), userId: id });
+  const b = createReset(d, { actorId: adminId(), userId: id });
   assert.equal(count('user_tokens'), 1);
   assert.throws(() => redeemReset(d, a.token, PW), invalid);
   assert.doesNotThrow(() => redeemReset(d, b.token, PW));
@@ -175,7 +175,7 @@ test('a newer reset replaces the older open one', () => {
 
 test('redeemReset sets the new password, must_change = 0, token single use', () => {
   const id = addUser('u@example.com');
-  const { token } = createReset(d, { actorId: adminId(), userId: id, by: 'a' }, 100);
+  const { token } = createReset(d, { actorId: adminId(), userId: id }, 100);
   assert.deepEqual(peekToken(d, 'reset', token, 101), { email: 'u@example.com', role: 'Viewer' });
   const NEW = 'another long passphrase';
   assert.deepEqual(redeemReset(d, token, NEW, 102), { userId: id });
@@ -187,7 +187,7 @@ test('redeemReset sets the new password, must_change = 0, token single use', () 
 
 test('reset of a disabled user is invalid (also when disabled after the reset was issued)', () => {
   const id = addUser('u@example.com');
-  const { token } = createReset(d, { actorId: adminId(), userId: id, by: 'a' });
+  const { token } = createReset(d, { actorId: adminId(), userId: id });
   d.prepare('UPDATE users SET disabled_at = ? WHERE id = ?').run(Date.now(), id);
   assert.equal(peekToken(d, 'reset', token), null);
   assert.throws(() => redeemReset(d, token, PW), invalid);
@@ -196,7 +196,7 @@ test('reset of a disabled user is invalid (also when disabled after the reset wa
 
 test('expired reset is invalid; weak reset password leaves token unused', () => {
   const id = addUser('u@example.com');
-  const { token } = createReset(d, { actorId: adminId(), userId: id, by: 'a' }, 1000);
+  const { token } = createReset(d, { actorId: adminId(), userId: id }, 1000);
   assert.throws(() => redeemReset(d, token, PW, 1000 + H24 + 1), invalid);
   assert.throws(() => redeemReset(d, token, '111111111111', 1001), (e) => e instanceof Error && !(e instanceof TokenError) && e.message === 'Please choose a less simple password.');
   assert.equal((d.prepare('SELECT used_at FROM user_tokens').get() as { used_at: number | null }).used_at, null);
@@ -205,7 +205,7 @@ test('expired reset is invalid; weak reset password leaves token unused', () => 
 test('createReset for a disabled user is refused (disabled) and changes nothing', () => {
   const id = addUser('u@example.com', PW, true);
   addSession(id);
-  assert.throws(() => createReset(d, { actorId: adminId(), userId: id, by: 'a' }), (e) => e instanceof TokenError && e.code === 'disabled');
+  assert.throws(() => createReset(d, { actorId: adminId(), userId: id }), (e) => e instanceof TokenError && e.code === 'disabled');
   const u = d.prepare('SELECT pw_hash, must_change FROM users WHERE id = ?').get(id) as { pw_hash: string; must_change: number };
   assert.ok(verifyPassword(PW, u.pw_hash));
   assert.equal(u.must_change, 0);
@@ -214,13 +214,13 @@ test('createReset for a disabled user is refused (disabled) and changes nothing'
 });
 
 test('createReset for an unknown user is not_found', () => {
-  assert.throws(() => createReset(d, { actorId: adminId(), userId: 424242, by: 'a' }), rule('not_found'));
+  assert.throws(() => createReset(d, { actorId: adminId(), userId: 424242 }), rule('not_found'));
 });
 
 test('createReset on yourself is refused (self) and changes nothing', () => {
   const a = adminId();
   addSession(a);
-  assert.throws(() => createReset(d, { actorId: a, userId: a, by: 'admin@example.com' }), rule('self'));
+  assert.throws(() => createReset(d, { actorId: a, userId: a }), rule('self'));
   assert.equal((d.prepare('SELECT pw_hash FROM users WHERE id = ?').get(a) as { pw_hash: string }).pw_hash, 'scrypt$x');
   assert.equal(count('user_tokens'), 0);
   assert.equal(count('sessions'), 1);
@@ -229,10 +229,10 @@ test('createReset on yourself is refused (self) and changes nothing', () => {
 test('createReset by someone who is no longer an active admin is refused (not_admin)', () => {
   const id = addUser('u@example.com');
   const viewer = addUser('v@example.com');
-  assert.throws(() => createReset(d, { actorId: viewer, userId: id, by: 'v@example.com' }), rule('not_admin'));
+  assert.throws(() => createReset(d, { actorId: viewer, userId: id }), rule('not_admin'));
   const a = adminId();
   d.prepare('UPDATE users SET disabled_at = ? WHERE id = ?').run(Date.now(), a);
-  assert.throws(() => createReset(d, { actorId: a, userId: id, by: 'admin@example.com' }), rule('not_admin'));
+  assert.throws(() => createReset(d, { actorId: a, userId: id }), rule('not_admin'));
   assert.ok(verifyPassword(PW, (d.prepare('SELECT pw_hash FROM users WHERE id = ?').get(id) as { pw_hash: string }).pw_hash));
   assert.equal(count('user_tokens'), 0);
 });
@@ -240,8 +240,8 @@ test('createReset by someone who is no longer an active admin is refused (not_ad
 test('setting the password another way (passkey sign-in, must_change dialog) kills the open reset link', () => {
   const id = addUser('u@example.com');
   const other = addUser('o@example.com');
-  const { token } = createReset(d, { actorId: adminId(), userId: id, by: 'admin@example.com' });
-  const o = createReset(d, { actorId: adminId(), userId: other, by: 'admin@example.com' });
+  const { token } = createReset(d, { actorId: adminId(), userId: id });
+  const o = createReset(d, { actorId: adminId(), userId: other });
   const NEW = 'a fresh own passphrase';
   setUserPassword(d, id, NEW, 5000);
   const u = d.prepare('SELECT pw_hash, must_change, updated_at FROM users WHERE id = ?').get(id) as { pw_hash: string; must_change: number; updated_at: number };
@@ -257,8 +257,8 @@ test('setting the password another way (passkey sign-in, must_change dialog) kil
 test('revokeResets invalidates open resets; disable/enable does not revive them', () => {
   const id = addUser('u@example.com');
   const other = addUser('o@example.com');
-  const { token } = createReset(d, { actorId: adminId(), userId: id, by: 'a' });
-  const o = createReset(d, { actorId: adminId(), userId: other, by: 'a' });
+  const { token } = createReset(d, { actorId: adminId(), userId: id });
+  const o = createReset(d, { actorId: adminId(), userId: other });
   d.prepare('UPDATE users SET disabled_at = ? WHERE id = ?').run(Date.now(), id);
   assert.equal(revokeResets(d, id), 1);
   d.prepare('UPDATE users SET disabled_at = NULL WHERE id = ?').run(id);
@@ -271,7 +271,7 @@ test('revokeResets invalidates open resets; disable/enable does not revive them'
 test('redeemReset ends sessions created between reset and redeem (e.g. passkey sign-in)', () => {
   const id = addUser('u@example.com');
   const other = addUser('o@example.com');
-  const { token } = createReset(d, { actorId: adminId(), userId: id, by: 'a' });
+  const { token } = createReset(d, { actorId: adminId(), userId: id });
   addSession(id); addSession(other);
   redeemReset(d, token, PW);
   assert.equal((d.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?').get(id) as { n: number }).n, 0);
@@ -279,7 +279,7 @@ test('redeemReset ends sessions created between reset and redeem (e.g. passkey s
 });
 
 test('redeemInvite: user created after the invite -> exists, token stays unused', () => {
-  const { token } = createInvite(d, { actorId: adminId(), email: 'late@example.com', roleId: ROLE_VIEWER, by: 'a' });
+  const { token } = createInvite(d, { actorId: adminId(), email: 'late@example.com', roleId: ROLE_VIEWER });
   addUser('late@example.com');
   const before = count('users');
   assert.throws(() => redeemInvite(d, token, PW), (e) => e instanceof TokenError && e.code === 'exists');
@@ -290,7 +290,7 @@ test('redeemInvite: user created after the invite -> exists, token stays unused'
 test('redeemInvite: role deleted after issuing -> role error, no user created', () => {
   d.prepare("INSERT INTO roles(name, permissions, builtin, created_at, updated_at) VALUES ('Temp', '[]', 0, 1, 1)").run();
   const roleId = Number((d.prepare("SELECT id FROM roles WHERE name = 'Temp'").get() as { id: number }).id);
-  const { token } = createInvite(d, { actorId: adminId(), email: 'nr@example.com', roleId, by: 'a' });
+  const { token } = createInvite(d, { actorId: adminId(), email: 'nr@example.com', roleId });
   d.exec('PRAGMA foreign_keys = OFF');
   d.prepare('DELETE FROM roles WHERE id = ?').run(roleId);
   d.exec('PRAGMA foreign_keys = ON');
@@ -302,8 +302,8 @@ test('redeemInvite: role deleted after issuing -> role error, no user created', 
 test('createInvite needs an actor who is still an active admin (locked or demoted meanwhile -> not_admin)', () => {
   const a = adminId();
   d.prepare('UPDATE users SET disabled_at = ? WHERE id = ?').run(Date.now(), a);
-  assert.throws(() => createInvite(d, { actorId: a, email: 'late-admin@example.com', roleId: ROLE_ADMIN, by: 'admin@example.com' }), rule('not_admin'));
+  assert.throws(() => createInvite(d, { actorId: a, email: 'late-admin@example.com', roleId: ROLE_ADMIN }), rule('not_admin'));
   d.prepare('UPDATE users SET disabled_at = NULL, role_id = ? WHERE id = ?').run(ROLE_VIEWER, a);
-  assert.throws(() => createInvite(d, { actorId: a, email: 'late-admin@example.com', roleId: ROLE_ADMIN, by: 'admin@example.com' }), rule('not_admin'));
+  assert.throws(() => createInvite(d, { actorId: a, email: 'late-admin@example.com', roleId: ROLE_ADMIN }), rule('not_admin'));
   assert.equal(count('user_tokens'), 0);
 });

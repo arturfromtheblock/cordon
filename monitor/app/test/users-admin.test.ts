@@ -129,8 +129,8 @@ test('disable ends all sessions and open resets of that person only; enable clea
   const a = addUser(d, 'a@example.com', ROLE_ADMIN);
   const v = addUser(d, 'v@example.com', ROLE_VIEWER);
   const w = addUser(d, 'w@example.com', ROLE_VIEWER);
-  const { token } = createReset(d, { actorId: a, userId: v, by: 'a@example.com' });
-  const other = createReset(d, { actorId: a, userId: w, by: 'a@example.com' });
+  const { token } = createReset(d, { actorId: a, userId: v });
+  const other = createReset(d, { actorId: a, userId: w });
   addSession(v); addSession(v); addSession(w); addSession(a);
   disableUser(d, a, v);
   assert.ok((d.prepare('SELECT disabled_at FROM users WHERE id = ?').get(v) as { disabled_at: number | null }).disabled_at);
@@ -156,7 +156,7 @@ test('remove deletes the user with sessions, passkeys and tokens; audit rows sta
   const v = addUser(d, 'v@example.com', ROLE_VIEWER);
   addSession(v);
   d.prepare('INSERT INTO passkeys(id, user_id, public_key, name, created_at) VALUES (?,?,?,?,?)').run('cred1', v, Buffer.from([1]), 'Key', 1);
-  createReset(d, { actorId: a, userId: v, by: 'a@example.com' });
+  createReset(d, { actorId: a, userId: v });
   d.prepare("INSERT INTO settings(key, value) VALUES (?, '{}'), (?, '{}'), (?, 'de')").run(`appearance:${v}`, `appearance:${a}`, `locale:${v}`);
   d.prepare('INSERT INTO audit(ts, actor, action, target, reason, ok) VALUES (?,?,?,?,?,?)').run(1, 'v@example.com', 'Sign-in', null, null, 1);
   removeUser(d, a, v);
@@ -286,12 +286,12 @@ test('listPeople: status, role, last login, passkey count, live sessions newest 
 test('listInvites returns only open invitations with role name', () => {
   const now = 1_000_000;
   const a = addUser(d, 'a@example.com', ROLE_ADMIN);
-  createInvite(d, { actorId: a, email: 'open@example.com', roleId: ROLE_OPERATOR, by: 'a' }, now);
-  createInvite(d, { actorId: a, email: 'old@example.com', roleId: ROLE_VIEWER, by: 'a' }, now - 25 * 3600000);
-  createInvite(d, { actorId: a, email: 'used@example.com', roleId: ROLE_VIEWER, by: 'a' }, now);
+  createInvite(d, { actorId: a, email: 'open@example.com', roleId: ROLE_OPERATOR }, now);
+  createInvite(d, { actorId: a, email: 'old@example.com', roleId: ROLE_VIEWER }, now - 25 * 3600000);
+  createInvite(d, { actorId: a, email: 'used@example.com', roleId: ROLE_VIEWER }, now);
   d.prepare("UPDATE user_tokens SET used_at = ? WHERE email = 'used@example.com'").run(now);
   const v = addUser(d, 'v@example.com', ROLE_VIEWER);
-  createReset(d, { actorId: a, userId: v, by: 'a' }, now);
+  createReset(d, { actorId: a, userId: v }, now);
   assert.deepEqual(listInvites(d, now + 1), [{ email: 'open@example.com', role: 'Operator', expires_at: now + 24 * 3600000 }]);
 });
 

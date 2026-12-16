@@ -56,7 +56,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       case 'remove': removeUser(d, u.id, id); break;
       case 'reset': {
         // self → self, actor no longer an active admin → not_admin, unknown → not_found, disabled → disabled
-        const { token, expiresAt } = createReset(d, { actorId: u.id, userId: id, by: u.email });
+        const { token, expiresAt } = createReset(d, { actorId: u.id, userId: id });
         // createReset found the person (else it threw not_found), so target was loaded above
         const link = linkFor('reset', token, (await headers()).get('host'));
         // the reset mail goes out in the saved language of the person it is for, else in the sender's
