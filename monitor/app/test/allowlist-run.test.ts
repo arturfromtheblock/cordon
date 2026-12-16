@@ -4,11 +4,11 @@ import { runAllowlistOp, ALLOW_UNCLEAR, type AllowDeps } from '../lib/allowlist-
 import type { AllowEntry } from '../lib/allowlist.ts';
 
 const NOW = new Date('2026-10-27T12:00:00.000Z');
-const U = { email: 'a@example.com' };
+const U = { id: 3, email: 'a@example.com' };
 const entry = (cidr: string): AllowEntry => ({ cidr, note: '', created: NOW.toISOString(), createdBy: 'b@example.com', expires: null, f2b: true, rate: false, bans: false, geo: false, waf: 'on' });
 const add = (cidr: string) => ({ op: 'add', entry: { cidr, expiresIn: '1d', f2b: true, rate: false, bans: false, geo: false, waf: 'on' } });
 
-function mk(initial: AllowEntry[] | 'unavailable', answer: (n: number, body: any) => Promise<any> | any = () => ({ ok: true, status: 200, data: { ok: true } })) {
+function mk(initial: AllowEntry[] | 'unavailable', answer: (n: number, body: any) => Promise<any> | any = () => ({ ok: true, status: 200, data: { ok: true } }), stillHas: (id: number) => boolean = () => true) {
   let list = initial;
   const posts: any[] = [];
   const audits: any[][] = [];
@@ -22,6 +22,7 @@ function mk(initial: AllowEntry[] | 'unavailable', answer: (n: number, body: any
     },
     audit: (...a) => { audits.push(a); },
     now: () => NOW,
+    stillHas,
   };
   return { deps, posts, audits };
 }
@@ -97,4 +98,28 @@ test('a failing op does not block the next one', async () => {
   const t = mk([], (n) => (n === 1 ? { ok: false, status: 500, data: { error: 'x' } } : { ok: true, status: 200, data: { ok: true } }));
   await runAllowlistOp(add('1.2.3.4'), U, null, t.deps);
   assert.equal((await runAllowlistOp(add('5.6.7.10'), U, null, t.deps)).status, 200);
+});
+
+test('rights removed while the change waits in the queue: refused before the agent write, logged', async () => {
+  let release!: () => void;
+  const hold = new Promise<void>((r) => { release = r; });
+  let allowed = true;
+  const asked: number[] = [];
+  const t = mk([], async (n) => { if (n === 1) await hold; return { ok: true, status: 200, data: { ok: true } }; },
+    (id) => { asked.push(id); return allowed; });
+  const p1 = runAllowlistOp(add('1.2.3.4'), U, null, t.deps);
+  const p2 = runAllowlistOp(add('5.6.7.10'), U, 'second', t.deps);
+  await new Promise((r) => setTimeout(r, 20));
+  // an admin locks the person (or takes "allowlist" away) while the second change is queued
+  allowed = false;
+  release();
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(r1.status, 200);
+  assert.equal(r2.status, 403);
+  assert.equal(t.posts.length, 1, 'the queued change must not reach the agent');
+  assert.deepEqual(asked, [U.id, U.id]);
+  const last = t.audits.at(-1)!;
+  assert.equal(last[0], U.email);
+  assert.equal(last[4], false);
+  assert.equal(last[5], 'not_allowed');
 });

@@ -17,7 +17,7 @@ type Log = { actor: string; action: string; target: string | null; ok: boolean; 
 const ans = (status: number, data: Record<string, unknown> = {}): UaAgentAnswer => ({ ok: status >= 200 && status < 300, status, data });
 const START = { blockEmpty: false, rules: [{ text: 'sqlmap', action: 'block', note: 'old', by: 'first@example.com', at: '2026-01-02T03:04:05Z' }] };
 
-function setup(o: { get?: UaAgentAnswer; post?: UaAgentAnswer; password?: string } = {}) {
+function setup(o: { get?: UaAgentAnswer; post?: UaAgentAnswer; password?: string; stillHas?: (id: number) => boolean } = {}) {
   const calls: Call[] = [];
   const log: Log[] = [];
   const deps: UaDeps = {
@@ -28,6 +28,7 @@ function setup(o: { get?: UaAgentAnswer; post?: UaAgentAnswer; password?: string
     passwordOk: (id, pw) => id === USER.id && pw === (o.password ?? 'right'),
     audit: (actor, action, target, _reason, ok, detail) => { log.push({ actor, action, target, ok, detail }); },
     now: () => NOW,
+    stillHas: o.stillHas ?? (() => true),
   };
   const posted = () => calls.find((c) => c.method === 'POST')?.body as { blockEmpty: boolean; rules: Record<string, unknown>[] } | undefined;
   return { calls, log, deps, posted };
@@ -228,4 +229,34 @@ test('demo: the invented agent answers the reads and refuses the writes', async 
   const r = await runUaRulesOp({ op: 'add', rule: { text: 'nikto-x', action: 'block' }, password: 'right' }, USER, { ...s.deps, agent });
   assert.deepEqual(r, { status: 403, json: { ok: false, error: en('demo.blocked') } });
   assert.equal((await runBotReset({ action: 'reset', password: 'right' }, USER, { ...s.deps, agent })).status, 403);
+});
+
+test('rights removed while a change or a reset waits in the queue: refused before the agent write, logged', async () => {
+  let release!: () => void;
+  const hold = new Promise<void>((r) => { release = r; });
+  let allowed = true;
+  const asked: number[] = [];
+  const s = setup({ stillHas: (id) => { asked.push(id); return allowed; } });
+  const agent = s.deps.agent;
+  let first = true;
+  s.deps.agent = async (m, p, b) => {
+    if (m === 'POST' && first) { first = false; await hold; }
+    return agent(m, p, b);
+  };
+  const p1 = runUaRulesOp({ op: 'add', rule: { text: 'nikto', action: 'block' }, password: 'right' }, USER, s.deps);
+  const p2 = runUaRulesOp({ op: 'add', rule: { text: 'zgrab', action: 'check' }, password: 'right' }, USER, s.deps);
+  const p3 = runBotReset({ action: 'reset', password: 'right' }, USER, s.deps);
+  await new Promise((r) => setTimeout(r, 20));
+  // an admin locks the person (or takes "ban_rules" away) while the other two are queued
+  allowed = false;
+  release();
+  const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+  assert.equal(r1.status, 200);
+  assert.deepEqual(r2, { status: 403, json: { ok: false, error: en('err.api.notAllowed') } });
+  assert.deepEqual(r3, { status: 403, json: { ok: false, error: en('err.api.notAllowed') } });
+  assert.equal(s.calls.filter((c) => c.method === 'POST').length, 1, 'only the first change reaches the agent');
+  assert.deepEqual(asked, [USER.id, USER.id, USER.id]);
+  const refused = s.log.filter((l) => l.detail === 'not_allowed');
+  assert.equal(refused.length, 2);
+  assert.ok(refused.every((l) => l.actor === USER.email && l.ok === false));
 });

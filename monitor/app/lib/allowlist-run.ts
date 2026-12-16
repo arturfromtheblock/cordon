@@ -10,6 +10,9 @@ export interface AllowDeps {
   agent: (method: 'POST', path: string, body: unknown, timeoutMs: number) => Promise<AgentAnswer>;
   audit: (actor: string, action: string, target: string | null, reason: string | null, ok: boolean, detail?: string | null) => void;
   now: () => Date;
+  /** the person as they are now (active, password set, still holds "allowlist"), read fresh – asked inside the queue,
+   *  right before the agent write: a change that waited behind others must not outlive a lock or a role change */
+  stillHas: (userId: number) => boolean;
   /** language of the answers (default English) */
   t?: (key: TKey, vars?: Vars) => string;
 }
@@ -26,11 +29,11 @@ function serial<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-export function runAllowlistOp(body: Record<string, unknown>, user: { email: string }, reason: string | null, deps: AllowDeps): Promise<AllowResult> {
+export function runAllowlistOp(body: Record<string, unknown>, user: { id: number; email: string }, reason: string | null, deps: AllowDeps): Promise<AllowResult> {
   return serial(() => run(body, user, reason, deps));
 }
 
-async function run(body: Record<string, unknown>, user: { email: string }, reason: string | null, d: AllowDeps): Promise<AllowResult> {
+async function run(body: Record<string, unknown>, user: { id: number; email: string }, reason: string | null, d: AllowDeps): Promise<AllowResult> {
   const t = d.t ?? makeT('en').t;
   const cur = await d.readAllowlist();
   if (cur === 'unavailable') return { status: 502, json: { error: t('err.allow.unreadable') } };
@@ -42,6 +45,10 @@ async function run(body: Record<string, unknown>, user: { email: string }, reaso
   }
   const label = ALLOW_AUDIT_LABEL[change.kind];
   const target = allowTarget(change.entry);
+  if (!d.stillHas(user.id)) {
+    d.audit(user.email, label, target, reason, false, 'not_allowed');
+    return { status: 403, json: { error: t('err.api.notAllowed') } };
+  }
   const r = await d.agent('POST', '/allowlist', { by: user.email, reason, entries: change.entries }, ALLOW_TIMEOUT_MS);
   if (r.ok && r.data.ok !== false) {
     d.audit(user.email, label, target, reason, true, null);

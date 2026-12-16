@@ -17,6 +17,9 @@ export interface UaDeps {
   passwordOk: (userId: number, password: string) => boolean;
   audit: (actor: string, action: string, target: string | null, reason: string | null, ok: boolean, detail?: string | null) => void;
   now: () => Date;
+  /** the person as they are now (active, password set, still holds "ban_rules"), read fresh – asked inside the queue,
+   *  right before the agent write: a change that waited behind others must not outlive a lock or a role change */
+  stillHas: (userId: number) => boolean;
   /** language of the answers (default English) */
   t?: Tr;
 }
@@ -101,6 +104,10 @@ async function run(body: Record<string, unknown>, user: UaActor, d: UaDeps, t: T
     throw e;
   }
   const { label, target } = auditOf(change);
+  if (!d.stillHas(user.id)) {
+    d.audit(user.email, label, target, null, false, 'not_allowed');
+    return fail(403, t('err.api.notAllowed'));
+  }
   const r = await d.agent('POST', UA_AGENT.rules.path, { blockEmpty: change.set.blockEmpty, rules: change.set.rules }, UA_AGENT.rules.writeMs);
   if (r.ok && r.data.ok !== false) {
     d.audit(user.email, label, target, null, true, null);
@@ -135,6 +142,10 @@ export async function runBotReset(body: Record<string, unknown>, user: UaActor, 
   if (refused) return refused;
   return serial(async () => {
     const label = 'Bot check reset (new signing key)';
+    if (!deps.stillHas(user.id)) {
+      deps.audit(user.email, label, null, null, false, 'not_allowed');
+      return fail(403, t('err.api.notAllowed'));
+    }
     const r = await deps.agent('POST', UA_AGENT.botReset.path, {}, UA_AGENT.botReset.ms);
     if (r.ok && r.data.ok !== false) {
       deps.audit(user.email, label, null, null, true, null);

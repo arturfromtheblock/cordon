@@ -19,6 +19,9 @@ export interface BpDeps {
   now: () => Date;
   /** the paths the configured sites use (sign-in, special paths …) – a new pattern must not hit one */
   sites: () => SitePaths[];
+  /** the person as they are now (active, password set, still holds "ban_rules"), read fresh – asked inside the queue,
+   *  right before the agent write: a change that waited behind others must not outlive a lock or a role change */
+  stillHas: (userId: number) => boolean;
   t?: Tr;
 }
 export interface BpResult { status: number; json: Record<string, unknown> }
@@ -104,6 +107,10 @@ async function run(body: Record<string, unknown>, user: BpActor, d: BpDeps, t: T
     throw e;
   }
   const { label, target } = auditOf(change);
+  if (!d.stillHas(user.id)) {
+    d.audit(user.email, label, target, null, false, 'not_allowed');
+    return fail(403, t('err.api.notAllowed'));
+  }
   const r = await d.agent('POST', BP_AGENT.path, { rules: change.set.rules }, BP_AGENT.writeMs);
   if (r.ok && r.data.ok !== false) {
     d.audit(user.email, label, target, null, true, null);

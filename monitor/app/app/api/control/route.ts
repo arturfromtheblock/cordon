@@ -1,8 +1,8 @@
 import net from 'node:net';
-import { apiUser, passwordOk, stillAllowed } from '@/lib/auth';
+import { apiUser, passwordOk, stillAllowed, userById } from '@/lib/auth';
 import { audit } from '@/lib/audit';
 import { agent, forgetUpdateStatus, MODE_LABEL, type Mode } from '@/lib/control';
-import { CONTROL_NEED } from '@/lib/permissions';
+import { can, CONTROL_NEED } from '@/lib/permissions';
 import { controlArea } from '@/lib/stepup';
 import { stepUpSkip } from '@/lib/stepup-store';
 import { getT } from '@/lib/i18n/server';
@@ -113,7 +113,9 @@ export async function POST(req: Request) {
       break;
     }
     case 'allowlist': {
-      const res = await runAllowlistOp(b, u, reason, { readAllowlist, agent: (m, p, body, ms) => agent(m, p, body, ms), audit, now: () => new Date(), t });
+      // asked inside the queue, right before the agent write: role and lock state read fresh from the database
+      const stillHas = (id: number) => { const p = userById(id); return !!p && !p.must_change && can(p.perms, CONTROL_NEED.allowlist); };
+      const res = await runAllowlistOp(b, u, reason, { readAllowlist, agent: (m, p, body, ms) => agent(m, p, body, ms), audit, now: () => new Date(), stillHas, t });
       return Response.json(res.json, { status: res.status });
     }
     default:

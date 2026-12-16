@@ -1,6 +1,7 @@
 // Bot check: state of the nginx script module and the signing key (reading: anyone signed in – no key material, only
 // whether it exists) and "Reset all checks" (permission "ban_rules" and the password; lib/ua-rules-run.ts).
-import { apiUser, stillAllowed } from '@/lib/auth';
+import { apiUser, stillAllowed, userById } from '@/lib/auth';
+import { can } from '@/lib/permissions';
 import { passwordFor } from '@/lib/stepup-store';
 import { audit } from '@/lib/audit';
 import { agent } from '@/lib/control';
@@ -23,6 +24,12 @@ export async function POST(req: Request) {
   const now = await stillAllowed(u, { need: 'ban_rules' });
   if (now instanceof Response) return now;
   if (b.action !== 'reset') return Response.json({ ok: false, error: t('err.api.unknownAction') }, { status: 400 });
-  const res = await runBotReset(b, now, { agent, passwordOk: passwordFor('ban_rules'), audit, now: () => new Date(), t });
+  const res = await runBotReset(b, now, { agent, passwordOk: passwordFor('ban_rules'), audit, now: () => new Date(), t, stillHas: stillHasBanRules });
   return Response.json(res.json, { status: res.status });
+}
+
+// asked inside the queue, right before the agent write: role and lock state read fresh from the database
+function stillHasBanRules(id: number): boolean {
+  const p = userById(id);
+  return !!p && !p.must_change && can(p.perms, 'ban_rules');
 }

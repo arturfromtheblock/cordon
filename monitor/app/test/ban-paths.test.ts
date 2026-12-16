@@ -234,6 +234,7 @@ test('run: password first, group paths from the server list, conflicts refused, 
     audit: (...a: unknown[]) => { audits.push(a); },
     now: () => NOW,
     sites: () => [{ id: 'main', paths: ['/login', '/wp-admin/x'] }],
+    stillHas: () => true,
   };
   const me = { id: 1, email: 'me@example.com' };
   assert.equal((await runBanPathsOp({ op: 'add', rule: { path: '/.env' } }, me, deps)).status, 403);

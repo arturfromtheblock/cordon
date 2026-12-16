@@ -87,6 +87,15 @@ test('control route: allowlist action goes through runAllowlistOp', () => {
   assert.match(src, /case 'allowlist'[\s\S]*runAllowlistOp\(/);
 });
 
+test('queued changes ask the person again inside the queue (allowlist, ban paths, user-agent rules, bot check reset)', () => {
+  for (const [dir, fn, need] of [['control', 'runAllowlistOp', 'CONTROL_NEED.allowlist'], ['ban-paths', 'runBanPathsOp', "'ban_rules'"],
+    ['ua-rules', 'runUaRulesOp', "'ban_rules'"], ['botcheck', 'runBotReset', "'ban_rules'"]] as const) {
+    const src = stripComments(fs.readFileSync(path.join(API, dir, 'route.ts'), 'utf8'));
+    assert.match(src, new RegExp(`${fn}\\([^;]*stillHas`), `${dir}/route.ts must pass stillHas to ${fn}`);
+    assert.ok(src.includes('userById(') && src.includes(`can(p.perms, ${need})`) && src.includes('must_change'), `${dir}/route.ts: stillHas must read the person fresh`);
+  }
+});
+
 test('sites route: reading needs only a session, changing needs "sites"; the logic goes through runSitesAction', () => {
   const hs = handlers(stripComments(fs.readFileSync(path.join(API, 'sites', 'route.ts'), 'utf8')));
   const get = hs.find((h) => h.method === 'GET')!, post = hs.find((h) => h.method === 'POST')!;
