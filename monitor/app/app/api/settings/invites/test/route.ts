@@ -17,7 +17,8 @@ export async function POST(req: Request) {
   const b = await body(req);
   const again = await stillAllowed(u, { need: 'admin' });
   if (again instanceof Response) return again;
-  const refused = stepUp(u, b.password, LABEL, u.email, t, 'system');
+  // no area: always asks, like saving the invitation settings
+  const refused = stepUp(u, b.password, LABEL, u.email, t);
   if (refused) return refused;
   if (!secretKeyOk()) {
     audit(u.email, LABEL, u.email, null, false, 'no_secret');

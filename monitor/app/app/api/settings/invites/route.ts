@@ -49,7 +49,8 @@ export async function POST(req: Request) {
   const delivery: Delivery = b.delivery;
   const smtp = smtpInput(b.smtp, t);
   if (typeof smtp === 'string') return fail(smtp);
-  const refused = stepUp(u, b.password, LABEL, null, t, 'system');
+  // no area: always asks (lib/stepup.ts) – the SMTP server receives every mailed invitation and reset link
+  const refused = stepUp(u, b.password, LABEL, null, t);
   if (refused) return refused;
   // the mail path needs MONITOR_SECRET (sealed SMTP password); the link path keeps working without it
   if (!secretKeyOk() && (delivery === 'link_mail' || !!smtp?.password)) {

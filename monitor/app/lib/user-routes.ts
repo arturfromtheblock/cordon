@@ -13,7 +13,7 @@ import type { TKey } from './i18n';
 /** Checks the actor's password for a sensitive action. Returns null when it is right; otherwise writes the refused
  *  audit row (detail 'password') and returns the 403 answer. */
 export function stepUp(u: { id: number; email: string }, pw: unknown, label: string, target: string | null, t: Translate, area?: StepUpArea): Response | null {
-  // area: the prompt can be switched off for it (Settings › System); people, roles and passkeys pass none and always ask
+  // area: the prompt can be switched off for it (Settings › System); people, roles, passkeys and the invitation settings pass none and always ask
   if (area && stepUpSkip().includes(area)) return null;
   const password = str(pw, 200);
   if (password !== null && passwordOk(u.id, password)) return null;

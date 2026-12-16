@@ -1,6 +1,7 @@
 // Password prompt per area (Settings › System › Password prompt). By default every sensitive change asks for the
 // person's own password again; an admin can switch the prompt off for single areas. People, roles, passkeys, the own
-// password and this setting itself always ask – without them a stolen session could make itself permanent.
+// password, invitations with their e-mail delivery (SMTP) and this setting itself always ask – without them a stolen
+// session could make itself permanent.
 // Pure – tested in test/stepup.test.ts.
 import { CONTROL_NEED } from './permissions.ts';
 import type { TKey } from './i18n/index.ts';

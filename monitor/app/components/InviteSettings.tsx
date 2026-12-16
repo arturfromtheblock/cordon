@@ -86,11 +86,11 @@ export function InviteSettings({ delivery: initialDelivery, smtp, secretOk, myEm
       </fieldset>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         <button type="submit" className="btn primary">{t('invs.saveButton')}</button>
-        <StepUpButton area="system" label={t('invs.testButton')} buttonClass="btn" disabled={locked || !smtp} title={t('invs.testTitle')}
+        <StepUpButton label={t('invs.testButton')} buttonClass="btn" disabled={locked || !smtp} title={t('invs.testTitle')}
           description={t('invs.testText', { email: myEmail })} confirmLabel={t('invs.testConfirm')} onConfirm={test} />
       </div>
       {msg ? <p className={msg.ok ? 'success' : 'error'} role="status">{msg.text}</p> : null}
-      <StepUpDialog area="system" open={confirm} title={t('invs.dialogTitle')} confirmLabel={t('ui.save')} onClose={() => setConfirm(false)} onConfirm={save}
+      <StepUpDialog open={confirm} title={t('invs.dialogTitle')} confirmLabel={t('ui.save')} onClose={() => setConfirm(false)} onConfirm={save}
         description={delivery === 'link_mail' ? t('invs.dialogMail') : t('invs.dialogLink')} />
     </form>
   );
