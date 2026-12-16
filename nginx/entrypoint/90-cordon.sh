@@ -135,6 +135,18 @@ sh /opt/cordon/local-nets.sh || printf '# none: could not be written\n' > /etc/n
 # networks shared with applications are not internal (the geo blocks include this file – it must exist before nginx starts)
 sh /opt/cordon/app-nets.sh || : > /etc/nginx/conf.d/cordon-app-nets.inc
 
+# Open connections after a reload: every ban, unban and setting change reloads nginx, but the old workers keep the
+# connections they hold – an upgraded WebSocket or a long transfer of an address banned meanwhile – until they end.
+# worker_shutdown_timeout closes whatever is still open 5 minutes after a reload (the usual 300 s of an upload or
+# download path; a longer transfer that overlaps a reload is cut). The directive only works in nginx.conf's main
+# context, which has no include – it is put in front here, the file written next to the old one and moved over it.
+if ! grep -Eq '^[[:space:]]*worker_shutdown_timeout[[:space:]]' /etc/nginx/nginx.conf; then
+  { printf 'worker_shutdown_timeout 5m;\n'; cat /etc/nginx/nginx.conf; } > /etc/nginx/.nginx.conf.cordon 2>/dev/null \
+    && [ "$(wc -l < /etc/nginx/.nginx.conf.cordon)" -gt 1 ] && mv /etc/nginx/.nginx.conf.cordon /etc/nginx/nginx.conf \
+    || log "ERROR: worker_shutdown_timeout could not be set – connections of banned addresses stay open after a reload"
+  rm -f /etc/nginx/.nginx.conf.cordon
+fi
+
 # Bot check (Cordon → Sites → Bot check): needs nginx's script module. It ships with the image but is not loaded
 # by its nginx.conf, so it is loaded here and the two snippets the sites rely on are put in place. Sites include the
 # server snippet with a glob – without it (module missing in an older image) they are served without the check.
