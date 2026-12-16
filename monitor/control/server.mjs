@@ -18,7 +18,7 @@ import { recordRenewal, pruneRenewals, writeRenewals } from './renewals.mjs';
 import { probeArgs, parseProbe, probeFromError, PROBE_EXEC_MS, PROBE_MAX_BYTES, nextHealth, unknownHealth, writeHealth } from './health.mjs';
 import { readCapped } from './read-capped.mjs';
 import { checkUaRules, renderUaRules } from './ua-rules.mjs';
-import { checkBanPaths, defaultBanPaths, renderBanPaths } from './ban-paths.mjs';
+import { checkBanPaths, defaultBanPaths, renderBanPaths, storedBanPaths } from './ban-paths.mjs';
 import { checkSite, checkStack, checkStackMerged, checkStackValue, checkIngestToken, emailOk as emailRule, normHost, renderEnvAllow, renderIngest, renderSite, siteErr, STACK_KEYS } from './sites.mjs';
 
 const PORT = Number(process.env.PORT || 7070);
@@ -298,7 +298,10 @@ const bpFail = (status, message) => Object.assign(new Error(message), { status, 
 async function getBanPaths() {
   const t = await readRegular(BP_JSON);
   if (t === null) return defaultBanPaths();
-  return checkBanPaths(JSON.parse(t));
+  // a rule an older version saved that the checks no longer accept is left out (and named in the log), not the whole set
+  const { set, dropped } = storedBanPaths(JSON.parse(t));
+  for (const d of dropped) log(`ban paths: saved rule left out – ${d}`);
+  return set;
 }
 async function writeBpConf(text) {
   const before = await readRegular(BP_CONF);

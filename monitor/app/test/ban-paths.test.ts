@@ -13,7 +13,7 @@ import {
 } from '../lib/ban-paths.ts';
 import { BP_PRESETS, bpPresetById, bpPresetMissing } from '../lib/ban-path-presets.ts';
 import { bpMessage, knownBpMessage } from '../lib/ban-path-messages.ts';
-import { bpPreview, bpRuleHits, likeFilter, uriPath } from '../lib/ban-path-preview.ts';
+import { BP_BUDGET_MS, bpPreview, bpRuleHits, likeFilter, uriPath } from '../lib/ban-path-preview.ts';
 import { runBanPathsOp, sitePaths, type BpAgentAnswer } from '../lib/ban-paths-run.ts';
 import { makeT } from '../lib/i18n/index.ts';
 // @ts-expect-error – plain JS module of the control agent (no types); used only for the parity check
@@ -148,7 +148,73 @@ test('preview and hits: decoded path without query, used and own-network request
   assert.equal(bpPreview(d, '/.git/', now).n, 3);
   const h = bpRuleHits(d, [{ path: '/.env' }, { path: '**/.git/' }, { path: '/.git/' }], now);
   // the first rule in list order that hits a path counts it; the LAN request and the one 25 hours ago are not hits
-  assert.deepEqual([...h].sort(), [['**/.git/', 3], ['/.env', 1]]);
+  assert.deepEqual([...h.byRule].sort(), [['**/.git/', 3], ['/.env', 1]]);
+  assert.equal(h.partial, false);
+  assert.equal(p.partial, false);
+});
+
+test('preview and hits: planted worst-case paths (runs of ";", many segments) are matched in linear time', () => {
+  const d = freshDb();
+  const now = Date.parse('2026-12-02T10:00:00Z');
+  const st = d.prepare('INSERT INTO requests (ts, ip, cc, method, uri, status) VALUES (?, ?, ?, ?, ?, ?)');
+  d.exec('BEGIN');
+  for (let i = 0; i < 2000; i++) {
+    // what any client can put into the log: 444 for a probe path, up to 2000 characters
+    st.run(now - 1000 - i, '203.0.113.1', 'US', 'GET', `/.env.${';'.repeat(1980)}/x${i}`, 444);
+    st.run(now - 1000 - i, '203.0.113.1', 'US', 'GET', `/ab${';'.repeat(1980)}/x${i}`, 444);
+    st.run(now - 1000 - i, '203.0.113.1', 'US', 'GET', `/zz${'/a'.repeat(990)}/${i}`, 444);
+  }
+  d.exec('COMMIT');
+  const t = performance.now();
+  // the default rule **/.env.* and a one-star rule against the ";" runs: with the earlier expressions ~n² steps per path
+  const h = bpRuleHits(d, [{ path: '**/.env.*' }, { path: '/ab*' }, { path: `**/${'a/'.repeat(40)}zz/` }], now);
+  assert.equal(h.partial, false);
+  assert.equal(h.byRule.size, 0);
+  for (const path of ['**/.env.*', '/ab*', `**/${'a/'.repeat(46)}zz/a/`]) {
+    const p = bpPreview(d, path, now);
+    assert.equal(p.partial, false, path);
+    assert.equal(p.n, 0, path);
+  }
+  assert.ok(performance.now() - t < 1500, `${Math.round(performance.now() - t)} ms`);
+});
+
+test('hits: 200 ordinary rules over 5000 paths 12 segments deep are counted exactly, well inside the time budget', () => {
+  const d = freshDb();
+  const now = Date.parse('2026-12-02T10:00:00Z');
+  const st = d.prepare('INSERT INTO requests (ts, ip, cc, method, uri, status) VALUES (?, ?, ?, ?, ?, ?)');
+  d.exec('BEGIN');
+  for (let i = 0; i < 5000; i++) st.run(now - 1000 - i, '203.0.113.1', 'US', 'GET', `${'/seg'.repeat(11)}/r${i % 250}.php`, 444);
+  d.exec('COMMIT');
+  // 199 rules that hit nothing first, then one per file name; the last rule takes every path no earlier rule took
+  const rules = [...Array.from({ length: 150 }, (_, i) => ({ path: i % 2 ? `**/x${i}/` : `/a${i}/*.bak` })),
+    ...Array.from({ length: 49 }, (_, i) => ({ path: `**/r${i}.php` })), { path: '**/*.php' }];
+  const t = performance.now();
+  const h = bpRuleHits(d, rules, now);
+  const ms = performance.now() - t;
+  assert.equal(h.partial, false);
+  for (let i = 0; i < 49; i++) assert.equal(h.byRule.get(`**/r${i}.php`), 20, `r${i}`);
+  assert.equal(h.byRule.get('**/*.php'), 5000 - 49 * 20);
+  assert.ok(ms < BP_BUDGET_MS / 2, `${Math.round(ms)} ms`);
+});
+
+test('preview and hits: when the time runs out, counting stops and the answer says so', () => {
+  const d = freshDb();
+  const now = Date.parse('2026-12-02T10:00:00Z');
+  for (let i = 0; i < 50; i++) add(d, now - 1000 - i, `/x${i}/.git/HEAD`, 444, '203.0.113.4');
+  // a clock that moves one unit per look: a budget of 10 units lets about 10 paths through
+  let tick = 0;
+  const clock = () => tick++;
+  const p = bpPreview(d, '**/.git/', now, 5, 10, clock);
+  assert.equal(p.partial, true);
+  assert.ok(p.n > 0 && p.n < 50, String(p.n));
+  tick = 0;
+  const h = bpRuleHits(d, [{ path: '**/.git/' }], now, 10, clock);
+  assert.equal(h.partial, true);
+  const got = h.byRule.get('**/.git/') ?? 0;
+  assert.ok(got > 0 && got < 50, String(got));
+  // with the normal budget: every path, nothing partial
+  assert.deepEqual([bpPreview(d, '**/.git/', now).n, bpPreview(d, '**/.git/', now).partial], [50, false]);
+  assert.deepEqual([bpRuleHits(d, [{ path: '**/.git/' }], now).byRule.get('**/.git/'), bpRuleHits(d, [{ path: '**/.git/' }], now).partial], [50, false]);
 });
 
 test('run: password first, group paths from the server list, conflicts refused, the whole set goes to the agent', async () => {

@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { banPathHits, checkBanPath, checkBanPaths, defaultBanPaths, DEFAULT_BAN_PATHS, renderBanPaths } from '../ban-paths.mjs';
+import { banPathHits, banPathRegex, checkBanPath, checkBanPaths, defaultBanPaths, DEFAULT_BAN_PATHS, renderBanPaths, storedBanPaths } from '../ban-paths.mjs';
 import { renderSite, trapMaps } from '../sites.mjs';
 
 const F = JSON.parse(readFileSync(new URL('../../app/test/fixtures/ban-path-cases.json', import.meta.url), 'utf8'));
@@ -36,10 +36,38 @@ for (const c of F.match) {
 test('render: one entry per rule, anchored at "1:", every special character as \\xHH', () => {
   assert.deepEqual(renderBanPaths({ rules: F.render.rules }).trimEnd().split('\n'), F.render.lines);
   // nothing in an entry can end the quoted string or start a variable
-  for (const line of F.render.lines.slice(1)) assert.match(line, /^"~\*\^1:[A-Za-z0-9/\\?:()[\]^*.;$|]+" 1;$/);
+  for (const line of F.render.lines.slice(1)) assert.match(line, /^"~\*\^1:[A-Za-z0-9/\\?:()[\]^*.;$|=]+" 1;$/);
   // the rendered expression (without the "1:" key part) is what banPathHits uses
   const re = new RegExp(F.render.lines[2].slice(6, -4), 'i');
   assert.ok(re.test('/app/.git/config') && !re.test('/.github/'));
+});
+
+test('expressions need time linear in the path: worst cases of a backtracking engine finish at once', () => {
+  // a run of ";" that a "*" and the path parameter could share, a line break behind a folder pattern, many segments
+  const cases = [
+    ['**/.env.*', `/.env.${';'.repeat(30000)}/x`],
+    ['/ab*', `/ab${';'.repeat(30000)}/x`],
+    ['/*ab', `/${'ab;'.repeat(10000)}x/q`],
+    ['/x*/y*/z*', `/x/y/z${';'.repeat(30000)}/q/r`],
+    ['/backup*/', `/backup${';'.repeat(30000)}/a\nb`],
+    ['**/q*/w', `/${'q/'.repeat(15000)}x`],
+  ];
+  for (const [p, u] of cases) {
+    const re = new RegExp(`^${banPathRegex(p)}`, 'i');
+    const t = performance.now();
+    re.test(u);
+    assert.ok(performance.now() - t < 200, `${p}: ${Math.round(performance.now() - t)} ms`);
+  }
+});
+
+test('stored rules: a rule the checks no longer accept is left out (named), the others stay in force', () => {
+  const at = '2026-12-02T10:00:00Z';
+  const r = storedBanPaths({ version: 1, rules: [{ path: '/.env', note: '', by: null, at }, { path: '/*backup*.zip', note: 'old', by: 'a@example.com', at },
+    { path: '**/.git/', note: '', by: null, at }, { path: '/.ENV', note: '', by: null, at }] });
+  assert.deepEqual(r.set.rules.map((x) => x.path), ['/.env', '**/.git/']);
+  assert.deepEqual(r.dropped, ['/*backup*.zip: Path: at most one * per segment', '/.ENV: Duplicate rule']);
+  assert.deepEqual(storedBanPaths({ rules: [{ path: '/.env' }] }), { set: checkBanPaths({ rules: [{ path: '/.env' }] }), dropped: [] });
+  assert.throws(() => storedBanPaths({ rules: 'x' }), (e) => e.status === 422);
 });
 
 test('render refuses an unchecked rule', () => {

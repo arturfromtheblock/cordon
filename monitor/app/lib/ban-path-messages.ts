@@ -12,6 +12,7 @@ const RULES: Rule[] = [
   [/^Path: \*\* only at the start/, 'bp.err.stars'],
   [/^Path: no empty segment/, 'bp.err.empty'],
   [/^Path: no \. or \.\. segments$/, 'bp.err.dots'],
+  [/^Path: at most one \* per segment$/, 'bp.err.wildcards'],
   [/^Path: at least (\d+) letters or digits$/, 'bp.err.literal', (m) => ({ n: m[1] })],
   [/^This pattern hits paths ordinary visitors request$/, 'bp.err.ordinary'],
   [/^Note: at most (\d+) characters$/, 'bp.err.note', (m) => ({ max: m[1] })],

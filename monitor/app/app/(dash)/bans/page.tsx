@@ -211,9 +211,10 @@ export default async function Bans({ searchParams }: { searchParams: Promise<Rec
                   presets={BP_PRESETS.map((p) => ({ id: p.id, label: t(p.labelKey), missing: bpPresetMissing(p, bpSet.rules) }))}
                   rows={bpSet.rules.map((r) => {
                     const at = r.at ? Date.parse(r.at) : NaN;
-                    return { path: r.path, note: r.note, hits: n(bpHits.get(r.path.toLowerCase()) ?? 0),
+                    return { path: r.path, note: r.note, hits: n(bpHits.byRule.get(r.path.toLowerCase()) ?? 0),
                       added: [r.by, Number.isNaN(at) ? '' : f.day(at)].filter(Boolean).join(' · ') || '–' };
                   })} />
+                {bpHits.partial ? <p className="note">{t('bp.hitsPartial')}</p> : null}
                 <p className="card-foot">{t('bp.foot')}</p>
                 {canRules ? null : <p className="note">{t('bans.noRole')}</p>}
               </>

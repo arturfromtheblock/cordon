@@ -11,7 +11,7 @@ import { StepUpButton, StepUpDialog, send } from './StepUp';
 
 export interface BpRow { path: string; note: string; hits: string; added: string }
 export interface BpPresetView { id: string; label: string; missing: string[] }
-interface Preview { n: number; ips: number; used: number; own: number; top: { path: string; n: number }[]; problem: string | null }
+interface Preview { n: number; ips: number; used: number; own: number; top: { path: string; n: number }[]; partial: boolean; problem: string | null }
 
 function AddPath({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded: (path: string) => void }) {
   const { t, f } = useT();
@@ -35,7 +35,7 @@ function AddPath({ open, onClose, onAdded }: { open: boolean; onClose: () => voi
         const d = (await res.json()) as Partial<Preview> & { ok?: boolean };
         if (mine !== seq.current) return;
         if (!res.ok || d.ok === false || typeof d.n !== 'number' || !Array.isArray(d.top)) { setPreview(null); setFailed(true); return; }
-        setPreview({ n: d.n, ips: d.ips ?? 0, used: d.used ?? 0, own: d.own ?? 0, top: d.top, problem: typeof d.problem === 'string' ? d.problem : null });
+        setPreview({ n: d.n, ips: d.ips ?? 0, used: d.used ?? 0, own: d.own ?? 0, top: d.top, partial: d.partial === true, problem: typeof d.problem === 'string' ? d.problem : null });
       } catch {
         if (mine === seq.current) { setPreview(null); setFailed(true); }
       }
@@ -68,6 +68,7 @@ function AddPath({ open, onClose, onAdded }: { open: boolean; onClose: () => voi
                 <span className={preview.n > 0 ? '' : 'faint'}>{t('bp.preview', { n: f.n(preview.n), ips: f.n(preview.ips) })}</span>
                 {preview.used > 0 ? <span className="error">{t('bp.previewUsed', { n: f.n(preview.used) })}</span> : null}
                 {preview.own > 0 ? <span className="c-warn">{t('bp.previewOwn', { n: f.n(preview.own) })}</span> : null}
+                {preview.partial ? <span className="c-warn">{t('bp.previewPartial')}</span> : null}
                 {preview.top.length ? (
                   <ul aria-label={t('bp.previewTop')}>
                     {preview.top.map((x) => <li key={x.path}><span className="n">{f.n(x.n)}</span><span className="ua mono">{x.path}</span></li>)}

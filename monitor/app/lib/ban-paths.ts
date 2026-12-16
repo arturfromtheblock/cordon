@@ -26,19 +26,34 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 export class BanPathError extends Error {}
 const err = (message: string) => new BanPathError(message);
 
-/** the pattern as a regular expression over a path (letters and digits as they are, "*" as [^/]*, the rest as \xHH) */
+/** the pattern as a regular expression over a path (no anchors, case is the caller's flag): letters and digits as they
+ *  are, "*" as [^/]*, everything else as \xHH. Expects a checked pattern (at most one "*" per segment).
+ *  Written so that a backtracking engine (PCRE in nginx, V8 in the dashboard) needs time linear in the path, whatever
+ *  the path: a "*" never crosses "/" and a segment holds at most one, so each segment of the path has one way to match;
+ *  the end of a pattern without a closing "/" is split into "the segment ends at the path's last /" and "no / follows"
+ *  (one expression with an optional "/" let a "*" and the path parameter ";…" share a run of ";" in n² ways); and
+ *  "any characters" is [\s\S] (with ".", a line break in a path made the folder end retry for every ";"). */
 export function banPathRegex(path: string): string {
   const any = path.startsWith('**/');
   const rest = any ? path.slice(2) : path;
   const dir = rest.length > 1 && rest.endsWith('/');
   const core = dir ? rest.slice(0, -1) : rest;
-  let out = any ? '(?:/.*)?' : '';
-  for (const ch of core) {
-    if (/[A-Za-z0-9/]/.test(ch)) out += ch;
-    else if (ch === '*') out += '[^/]*';
-    else out += `\\x${ch.charCodeAt(0).toString(16).padStart(2, '0')}`;
-  }
-  return out + (dir ? '(?:[/;].*)?$' : '/?(?:;[^/]*)?$');
+  const enc = (s: string) => {
+    let out = '';
+    for (const ch of s) {
+      if (/[A-Za-z0-9/]/.test(ch)) out += ch;
+      else if (ch === '*') out += '[^/]*';
+      else out += `\\x${ch.charCodeAt(0).toString(16).padStart(2, '0')}`;
+    }
+    return out;
+  };
+  const head = any ? '(?:/[\\s\\S]*)?' : '';
+  // a folder: the folder itself, or "/" or ";" and anything after it
+  if (dir) return `${head}${enc(core)}(?:[/;][\\s\\S]*)?$`;
+  // a path: the last segment, then nothing, "/", ";…" or "/;…" (no further "/")
+  const cut = core.lastIndexOf('/') + 1;
+  const last = enc(core.slice(cut));
+  return `${head}${enc(core.slice(0, cut))}(?:${last}/(?:;[^/]*)?|(?=[^/]*$)${last}(?:;[^/]*)?)$`;
 }
 
 /** a matcher for one pattern (any case) – the way nginx compares it with $uri */
@@ -61,6 +76,7 @@ export function checkBanPath(raw: unknown): BanPathRule {
   if (/\/\//.test(rest)) throw err('Path: no empty segment (//)');
   if (rest.split('/').some((seg) => seg === '.' || seg === '..')) throw err('Path: no . or .. segments');
   if ((path.match(/[A-Za-z0-9]/g) ?? []).length < BP_LITERAL_MIN) throw err(`Path: at least ${BP_LITERAL_MIN} letters or digits`);
+  if (rest.split('/').some((seg) => seg.indexOf('*') !== seg.lastIndexOf('*'))) throw err('Path: at most one * per segment');
   const hits = banPathMatcher(path);
   if (ORDINARY_PATHS.some(hits)) throw err('This pattern hits paths ordinary visitors request');
   const note = raw.note ?? '';

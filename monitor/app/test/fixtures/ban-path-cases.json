@@ -151,6 +151,29 @@
    "error": "Path: no . or .. segments"
   },
   {
+   "name": "two stars in one segment",
+   "rule": {
+    "path": "/*backup*.zip"
+   },
+   "ok": false,
+   "error": "Path: at most one * per segment"
+  },
+  {
+   "name": "two stars in the last segment of a deep pattern",
+   "rule": {
+    "path": "**/a/x*y*"
+   },
+   "ok": false,
+   "error": "Path: at most one * per segment"
+  },
+  {
+   "name": "one star in each of several segments",
+   "rule": {
+    "path": "/backup*/*.sql"
+   },
+   "ok": true
+  },
+  {
    "name": "only wildcards",
    "rule": {
     "path": "/*.*"
@@ -407,6 +430,76 @@
     "/ CSCOE /",
     "/CSCOE/"
    ]
+  },
+  {
+   "path": "/ab*",
+   "hits": [
+    "/ab",
+    "/ab;x",
+    "/abc/",
+    "/ab;;;;;;;;;;;;",
+    "/ab;x/;y",
+    "/AB/;"
+   ],
+   "misses": [
+    "/ab;;;;;;;;;;;;/x",
+    "/ab/x",
+    "/a/ab",
+    "/ab;/x;"
+   ]
+  },
+  {
+   "path": "/*ab",
+   "hits": [
+    "/ab",
+    "/xab",
+    "/x;ab;y",
+    "/ab;ab;ab/",
+    "/xab/;q"
+   ],
+   "misses": [
+    "/ab;ab;ab;x/q",
+    "/abx",
+    "/ab/ab/x",
+    "/ab;ab;/;q"
+   ]
+  },
+  {
+   "path": "/backup*/",
+   "hits": [
+    "/backup",
+    "/backup1/x",
+    "/backup;;;;/a\nb",
+    "/BACKUP-old/a/b\n",
+    "/backup;x"
+   ],
+   "misses": [
+    "/back/up",
+    "/x/backup1/"
+   ]
+  },
+  {
+   "path": "**/.git/",
+   "hits": [
+    "/a\n/.git/config",
+    "/.git/\nconfig"
+   ],
+   "misses": [
+    "/a\n.git/config"
+   ]
+  },
+  {
+   "path": "/x*/y*/z",
+   "hits": [
+    "/x/y/z",
+    "/x1/y;2/z;3",
+    "/x;;;/y;;;/z/"
+   ],
+   "misses": [
+    "/x;;;/y;;;/z;;;/q",
+    "/x/y/z/q",
+    "/x/y/w/z"
+   ]
   }
  ],
  "render": {
@@ -426,10 +519,10 @@
   ],
   "lines": [
    "# ban paths – written by cordon-control from ban-paths.json, do not edit (changes are overwritten)",
-   "\"~*^1:/\\x2eenv/?(?:;[^/]*)?$\" 1;",
-   "\"~*^1:(?:/.*)?/\\x2egit(?:[/;].*)?$\" 1;",
-   "\"~*^1:/[^/]*\\x2esql/?(?:;[^/]*)?$\" 1;",
-   "\"~*^1:/a\\x27b\\x28c\\x29\\x24\\x2ephp/?(?:;[^/]*)?$\" 1;"
+   "\"~*^1:/(?:\\x2eenv/(?:;[^/]*)?|(?=[^/]*$)\\x2eenv(?:;[^/]*)?)$\" 1;",
+   "\"~*^1:(?:/[\\s\\S]*)?/\\x2egit(?:[/;][\\s\\S]*)?$\" 1;",
+   "\"~*^1:/(?:[^/]*\\x2esql/(?:;[^/]*)?|(?=[^/]*$)[^/]*\\x2esql(?:;[^/]*)?)$\" 1;",
+   "\"~*^1:/(?:a\\x27b\\x28c\\x29\\x24\\x2ephp/(?:;[^/]*)?|(?=[^/]*$)a\\x27b\\x28c\\x29\\x24\\x2ephp(?:;[^/]*)?)$\" 1;"
   ]
  }
 }

@@ -20,10 +20,10 @@ export async function GET(req: Request) {
   if (u instanceof Response) return u;
   const { t } = await getT();
   const path = (new URL(req.url).searchParams.get('path') ?? '').trim();
-  if (!path || path.length > BP_PATH_MAX) return Response.json({ ok: true, n: 0, ips: 0, used: 0, own: 0, top: [], problem: null });
+  if (!path || path.length > BP_PATH_MAX) return Response.json({ ok: true, n: 0, ips: 0, used: 0, own: 0, top: [], partial: false, problem: null });
   const problem = banPathProblem({ path });
   // only a valid pattern is looked up (the query is bounded by the last 24 hours and a row limit)
-  if (problem !== null) return Response.json({ ok: true, n: 0, ips: 0, used: 0, own: 0, top: [], problem: bpMessage(problem, t) });
+  if (problem !== null) return Response.json({ ok: true, n: 0, ips: 0, used: 0, own: 0, top: [], partial: false, problem: bpMessage(problem, t) });
   const c = siteConflict(path, sitePaths(readSitesFile()));
   const p = bpPreview(db(), path, Date.now());
   return Response.json({ ok: true, ...p, problem: c ? t('bp.err.site', { path, site: c }) : null });
