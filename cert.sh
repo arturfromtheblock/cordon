@@ -36,14 +36,20 @@ if [ "$MONITOR" = 1 ]; then
   NAME=$(grep '^MONITOR_HOSTNAME=' monitor/.env 2>/dev/null | cut -d= -f2- | tr -d '"' | tr -d "'" | tr -d ' ')
   [ -n "$NAME" ] || { echo "MONITOR_HOSTNAME is not set in monitor/.env"; exit 1; }
   # data/certs is writable by the nginx group (sticky): the dashboard key folder must be a real folder owned by root,
-  # otherwise nginx could have planted it and would own the key installed into it
-  if [ -L data/certs/monitor ] || { [ -e data/certs/monitor ] && [ ! -d data/certs/monitor ]; }; then
+  # otherwise nginx could have planted it and would own the key installed into it.
+  # A missing folder is created with its final mode in one step; mkdir without -p fails if anything (also a link)
+  # appeared in its place meanwhile. The checks run after that: once the folder is root's, the sticky bit stops nginx
+  # from renaming or replacing it, so the chmod by path below reaches this folder.
+  if [ ! -e data/certs/monitor ] && [ ! -L data/certs/monitor ]; then
+    mkdir -m 700 data/certs/monitor || { echo "data/certs/monitor could not be created – refusing (check it, run again)"; exit 1; }
+  fi
+  if [ -L data/certs/monitor ] || [ ! -d data/certs/monitor ]; then
     echo "data/certs/monitor is not a plain folder – refusing"; exit 1
   fi
-  if [ -d data/certs/monitor ] && [ "$(stat -c %u data/certs/monitor)" != 0 ]; then
+  if [ "$(stat -c %u data/certs/monitor)" != 0 ]; then
     echo "data/certs/monitor is not owned by root – refusing (check it, remove it, run again)"; exit 1
   fi
-  mkdir -p data/certs/monitor && chmod 700 data/certs/monitor || { echo "data/certs/monitor could not be prepared"; exit 1; }
+  chmod 700 data/certs/monitor || { echo "data/certs/monitor could not be prepared"; exit 1; }
 fi
 DC="docker compose exec -T acme"
 $DC --set-default-ca --server "$SERVER" >/dev/null
@@ -61,8 +67,10 @@ if [ "$MONITOR" = 1 ]; then
   echo "Then open https://$NAME (the name must point to MONITOR_IP in your local DNS)."
   exit 0
 fi
-# hand over to nginx (user nginx, UID 101); the watcher in the nginx container reloads
+# hand over to nginx (user nginx, UID 101); the watcher in the nginx container reloads.
+# nginx can replace both files once they are its own (acme.sh saves this command and runs it again as root on every
+# renewal): a link there is left alone (chown -h, no chmod) and the reload reports a failure
 $DC --install-cert -d "$DOMAIN" --ecc \
   --key-file /certs/privkey.pem --fullchain-file /certs/fullchain.pem \
-  --reloadcmd "chown 101:101 /certs/privkey.pem /certs/fullchain.pem; chmod 600 /certs/privkey.pem; chmod 644 /certs/fullchain.pem"
+  --reloadcmd "for f in /certs/privkey.pem /certs/fullchain.pem; do if [ -L \"\$f\" ] || [ ! -f \"\$f\" ]; then echo \"\$f is not a plain file\"; exit 1; fi; done; chown -h 101:101 /certs/privkey.pem /certs/fullchain.pem && chmod 600 /certs/privkey.pem && chmod 644 /certs/fullchain.pem"
 echo "Certificate installed – nginx reloads within a few seconds.  Check: sudo ./cordon.sh status"
