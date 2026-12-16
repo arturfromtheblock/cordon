@@ -231,7 +231,8 @@ function NotificationsTab(me: Me, T: T) {
   const modes = modeChanges(d, rows.filter((r) => r.event === 'mode_changed' && r.subject).map((r) => r.subject as string));
   const recent = recentView(rows, T, {
     site: (id) => sites.get(id) ?? null,
-    // the person who switched is shown to admins only (the action log is theirs)
+    // the person who switched is shown to admins only here (the action log on the Control page is visible to everyone
+    // who can open that page; no permission governs it)
     mode: (id) => { const m = modes.get(id); return m ? { mode: m.mode, actor: isAdmin ? m.actor : null } : null; },
   });
   let admin: NotifyAdmin | null = null;
