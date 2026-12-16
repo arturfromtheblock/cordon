@@ -108,6 +108,7 @@ descriptions. Paths are set by `docker-compose.yml` and rarely need changing.
 | `MONITOR_TLS_CERT`, `MONITOR_TLS_KEY` | certificate files for HTTPS (default under `data/certs/monitor/`) |
 | `KEEP_REQUESTS_DAYS`, `KEEP_EVENTS_DAYS`, `VPN_PREFIXES` | defaults; Settings › System overrides them |
 | `MAX_REQUEST_ROWS`, `MAX_EVENT_ROWS` | upper row limits per table (default 3,000,000 and 1,000,000) |
+| `MAX_DB_MB` | upper size of the database in MB (default 4096, at least 256), checked after every log read: above it the oldest requests, WAF hits and nginx errors are deleted |
 | `TZ` | time zone for display and daily figures |
 | `DATA_DIR` | the monitor's own data (database, threat lists, country database) |
 | `CORDON_LOGS`, `CORDON_F2B`, `CORDON_F2B_DB`, `CORDON_BLOCKLIST`, `CORDON_CONTROL`, `CORDON_CERTS`, `CORDON_SITECERTS`, `CORDON_GEO` | read-only mounts of the proxy's data |

@@ -7,6 +7,7 @@ import { FILES } from './paths';
 import { seedAdmin } from './auth';
 import { monitorSettings } from './settings-store';
 import { pruneRollup, rollStep } from './rollup';
+import { capBytes, dbLimitBytes, DEFAULT_BUDGET_MS } from './db-cap';
 
 
 type G = { __cordonIngest?: boolean; __cordonIngestStatus?: IngestStatus };
@@ -53,6 +54,10 @@ const SOURCES: [string, string, (l: string[]) => void][] = [
   ['f2b', FILES.f2b, ingestF2b],
 ];
 
+// the row limits further down count rows, but a row carries text of any length: MAX_DB_MB (megabytes, default 4096,
+// at least 256) bounds the bytes, checked after every read
+const MAX_DB_BYTES = dbLimitBytes(process.env.MAX_DB_MB);
+
 let busy = false;
 async function tick() {
   if (busy) return;
@@ -60,6 +65,7 @@ async function tick() {
   const s = (g.__cordonIngestStatus ??= { lastRun: null, lastError: null, counts: {} });
   try {
     const errors: string[] = [];
+    const readStart = Date.now();
     for (const [name, file, fn] of SOURCES) {
       try {
         const n = await tailOnce(file, fn);
@@ -69,6 +75,9 @@ async function tick() {
         console.error('[ingest]', errors[errors.length - 1]);
       }
     }
+    // byte limit after every read (lib/db-cap.ts): a flood of long lines must not fill the host disk before the hourly cleanup
+    // (deleting gets at least as long as reading took, so it keeps up; a large database is trimmed over several runs)
+    try { capBytes(db(), MAX_DB_BYTES, { budgetMs: Math.max(DEFAULT_BUDGET_MS, Date.now() - readStart) }); } catch (e) { errors.push(`size limit: ${(e as Error).message}`); console.error('[ingest]', errors[errors.length - 1]); }
     // only errors of the latest run – a source that recovered no longer shows an old error
     // hourly sums for the long ranges: a bounded piece per run, after the new lines are stored
     // (a failure only means long ranges read the request log again; it shows with the ingest errors)
