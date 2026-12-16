@@ -401,12 +401,18 @@ export function wafRules(s) {
   }
   if (s.wafSets.includes('nextjs')) {
     const action = ['SecRule REQUEST_HEADERS:Next-Action "@rx ^[0-9a-f]{20,}$" "id:%ID%,phase:1,pass,nolog,chain"', 'SecRule REQUEST_METHOD "@streq POST" "chain"'];
+    // Anyone can send these headers – the exclusions only apply to the shape of a real server action: an action id as
+    // Next.js writes it (40 hex digits up to Next.js 14, 42 since 15; \A…\z) …
+    const actionId = 'SecRule REQUEST_HEADERS:Next-Action "@rx \\A[0-9a-f]{40,42}\\z" "chain"';
+    // … and for the form-field and multipart exclusions a multipart body: a server action sends its arguments as
+    // multipart/form-data (FormData) or as text/plain, which ModSecurity does not parse into ARGS
+    const multipart = 'SecRule REQUEST_HEADERS:Content-Type "@rx \\Amultipart/form-data[\\s;]" "t:none,t:lowercase,chain"';
     // router state headers (URL-encoded JSON) and the server action id
     R.push(`SecAction "id:11004,phase:1,pass,nolog,${['REQUEST_HEADERS:Next-Router-State-Tree', 'REQUEST_HEADERS:Next-Router-Prefetch', 'REQUEST_HEADERS:Next-Action',
       'REQUEST_HEADERS:Next-Url', 'REQUEST_HEADERS:RSC', 'ARGS:_rsc'].map((t) => `ctl:ruleRemoveTargetByTag=OWASP_CRS;${t}`).join(',')}"`);
     // server actions (POST to a page, never /api/…, plain query string only): free-text form fields skip the content
     // word lists; \A…\z instead of ^…$ (with multi-line matching "%0A" plus a plain line would pass)
-    R.push(...action.map((l) => l.replace('%ID%', '11005')),
+    R.push(...action.map((l) => l.replace('%ID%', '11005')), actionId, multipart,
       'SecRule REQUEST_FILENAME "!@beginsWith /api/" "t:none,t:urlDecodeUni,t:lowercase,chain"',
       'SecRule QUERY_STRING "@rx \\A(?:[\\w.,~+ /=&-]|(?<=\\d):(?=\\d))*\\z" "t:none,t:urlDecodeUni,setvar:tx.cordon_server_action=1,'
         + ['attack-sqli', 'attack-xss', 'attack-rce', 'attack-injection-generic'].map((t) => `ctl:ruleRemoveTargetByTag=${t};ARGS`).join(',') + '"');
@@ -416,12 +422,15 @@ export function wafRules(s) {
       "SecRule TX:CORDON_SERVER_ACTION \"@eq 1\" \"id:11013,phase:2,deny,status:403,log,msg:'XSS in the query string of a server action',tag:'attack-xss',chain\"",
       'SecRule ARGS_GET|ARGS_GET_NAMES "@detectXSS" "t:none,t:urlDecodeUni,t:htmlEntityDecode"');
     // server actions send text/plain – allowed only there
-    R.push(...action.map((l) => l.replace('%ID%', '11008')),
+    R.push(...action.map((l) => l.replace('%ID%', '11008')), actionId,
       "SecRule REQUEST_FILENAME \"!@beginsWith /api/\" \"t:none,t:urlDecodeUni,t:lowercase,setvar:'tx.allowed_request_content_type=|application/x-www-form-urlencoded| |multipart/form-data| |multipart/related| |text/xml| |application/xml| |application/soap+xml| |application/json| |application/cloudevents+json| |application/cloudevents-batch+json| |text/plain|'\"");
-    // forms with a file field via server actions, and forms sent before the page finished loading ("$ACTION_…")
-    R.push(...action.map((l) => l.replace('%ID%', '11009')),
+    // forms with a file field via server actions, and forms sent before the page finished loading ("$ACTION_…", no
+    // Next-Action header) – the latter also only as a POST to a page, never /api/…
+    R.push(...action.map((l) => l.replace('%ID%', '11009')), actionId, multipart,
       'SecRule REQUEST_FILENAME "!@beginsWith /api/" "t:none,t:urlDecodeUni,t:lowercase,ctl:ruleRemoveById=922130,ctl:ruleRemoveById=200003"',
-      'SecRule MULTIPART_PART_HEADERS "@rx name=\\"\\$ACTION_" "id:11010,phase:2,pass,nolog,ctl:ruleRemoveById=922130"');
+      'SecRule REQUEST_METHOD "@streq POST" "id:11010,phase:2,pass,nolog,chain"',
+      'SecRule REQUEST_FILENAME "!@beginsWith /api/" "t:none,t:urlDecodeUni,t:lowercase,chain"',
+      'SecRule MULTIPART_PART_HEADERS "@rx name=\\"\\$ACTION_" "ctl:ruleRemoveById=922130"');
   }
   // single exceptions: the rule is switched off for the request (or for one variable of it) when the path matches –
   // REQUEST_FILENAME is the path without the query string; rule, path and target are checked values
