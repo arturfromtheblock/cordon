@@ -395,7 +395,9 @@ export function wafRules(s) {
     // session cookie (signed random value) and the token of a sign-in link
     const c = ['better-auth.session_token', '__Secure-better-auth.session_token'];
     R.push(`SecAction "id:11002,phase:1,pass,nolog,${['attack-sqli', 'attack-xss', 'attack-protocol'].flatMap((t) => c.map((n) => `ctl:ruleRemoveTargetByTag=${t};REQUEST_COOKIES:${n}`)).join(',')}"`);
-    R.push('SecRule REQUEST_URI "@rx ^/(login/verify|api/auth/magic-link/verify)" "id:11003,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:token"');
+    // the path only (REQUEST_FILENAME) and exactly (\A…\z): a prefix on REQUEST_URI also took "/login/verify-x" and,
+    // with multi-line matching, "?z=%0A/login/verify" on any path
+    R.push('SecRule REQUEST_FILENAME "@rx \\A/(?:login/verify|api/auth/magic-link/verify)\\z" "id:11003,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:token"');
   }
   if (s.wafSets.includes('nextjs')) {
     const action = ['SecRule REQUEST_HEADERS:Next-Action "@rx ^[0-9a-f]{20,}$" "id:%ID%,phase:1,pass,nolog,chain"', 'SecRule REQUEST_METHOD "@streq POST" "chain"'];

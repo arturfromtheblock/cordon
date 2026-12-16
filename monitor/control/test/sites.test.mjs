@@ -484,6 +484,25 @@ test('wafRules: text parameters skip only the command-injection lists; raw-body 
   for (const no of ['/upload/7/raw/x', '/upload//raw', '/x/upload/7/raw', '/axb']) assert.ok(!re.test(no), no);
 });
 
+test('wafRules: better-auth frees "token" on the two sign-in paths only – path exactly, never by prefix, query string or line break', () => {
+  const rule = wafRules(checkSite(build({ ...NO_WAF_X, wafSets: ['better-auth'] }))).find((r) => r.includes('id:11003,'));
+  const m = /^SecRule REQUEST_FILENAME "@rx (\\A.*\\z)" "id:11003,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:token"$/.exec(rule);
+  assert.ok(m, rule);
+  // PCRE \A and \z stay absolute anchors with multi-line matching (libmodsecurity) – the same in JavaScript
+  const re = new RegExp(m[1].replace(/\\A/g, '(?<![\\s\\S])').replace(/\\z/g, '(?![\\s\\S])'), 'm');
+  for (const yes of ['/login/verify', '/api/auth/magic-link/verify']) assert.ok(re.test(yes), yes);
+  for (const no of ['/login/verify-x', '/login/verifyx', '/login/verify/', '/login/verify/x', '/login/verify;x', '/login/verify?x', '/login/verify\n',
+    '/x/login/verify', '/x\n/login/verify', '/api/auth/magic-link/verify-x', '/api/auth/magic-link/verify/x', '/api/auth/magic-link'])
+    assert.ok(!re.test(no), JSON.stringify(no));
+  // even a whole URI with the old bypass never matches: anything after the path ends the match
+  for (const no of ['/verify-email?token=1&z=\n/login/verify', '/verify-email?z=/login/verify', '/login/verify?token=1'])
+    assert.ok(!re.test(no), JSON.stringify(no));
+  // the transition block of the global file (site files rendered by older agents) matches the same way
+  const g = readFileSync(new URL('../../../modsecurity/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf', import.meta.url), 'utf8');
+  assert.ok(g.includes(`SecRule REQUEST_FILENAME "@rx ${m[1]}" \\\n    "id:10003,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:token"`));
+  assert.ok(!/REQUEST_URI "@rx \^\/\(login\/verify/.test(g));
+});
+
 test('renderSite: the site\'s rules stand once in its server block, before the first check; nginx reads them back unchanged', () => {
   const s = checkSite(build({ wafSets: ['nextjs', 'better-auth'], wafTextArgs: ['q'], wafRawBodyPaths: ['/upload/*/raw'] }));
   const out = renderSite(s);
