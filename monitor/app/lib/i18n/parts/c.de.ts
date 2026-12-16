@@ -13,6 +13,9 @@ export const deC: Record<keyof typeof enC, string> = {
   // permissions.abuse
   'permissions.abuse.label': 'Abuse-Meldungen',
   'permissions.abuse.help': 'Abuse-Meldungen erstellen',
+  // permissions.actionLog
+  'permissions.actionLog.label': 'Aktionsprotokoll',
+  'permissions.actionLog.help': 'Das Aktionsprotokoll unter Steuerung sehen: wer wann was geändert hat',
 
   // permissions.modes
   'permissions.modes.label': 'Betriebsmodi',

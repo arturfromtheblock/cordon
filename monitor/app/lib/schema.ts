@@ -116,6 +116,20 @@ CREATE INDEX user_tokens_user ON user_tokens(user_id);`);
       }
     }
   },
+  // 9: the action log on Control needs its own permission (`action_log`). Before, every signed-in person saw it, so
+  //    every existing role gets the permission once – nothing changes until an admin takes it away. Roles created
+  //    later start without it. A role whose stored list is not a JSON array is left as it is (it has no permissions).
+  (d) => {
+    if (!d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'roles'").get()) return;
+    const rows = d.prepare('SELECT id, permissions FROM roles').all() as { id: number; permissions: string }[];
+    const set = d.prepare('UPDATE roles SET permissions = ? WHERE id = ?');
+    for (const r of rows) {
+      let v: unknown;
+      try { v = JSON.parse(r.permissions); } catch { continue; }
+      if (!Array.isArray(v) || v.includes('action_log')) continue;
+      set.run(JSON.stringify([...v, 'action_log']), r.id);
+    }
+  },
 ];
 
 const OLD_JAILS = ['probe', 'notfound', 'limit', 'auth', 'modsec', 'trap', 'recidive'].map((j) => `'edge-${j}'`).join(', ');

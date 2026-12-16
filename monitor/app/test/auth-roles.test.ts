@@ -32,22 +32,22 @@ function addUser(roleId: number | null, disabled = false): number {
 }
 const sorted = (s: Set<string>) => [...s].sort();
 
-test('viewer has no permissions', () => {
+test('viewer only sees the action log', () => {
   const u = loadUser(d, addUser(ROLE_VIEWER))!;
   assert.equal(u.role_id, ROLE_VIEWER);
   assert.equal(u.role, 'Viewer');
-  assert.deepEqual(sorted(u.perms), []);
+  assert.deepEqual(sorted(u.perms), ['action_log']);
 });
 
-test('operator has bans, threat lists and abuse', () => {
+test('operator has bans, threat lists, abuse and the action log', () => {
   const u = loadUser(d, addUser(ROLE_OPERATOR))!;
   assert.equal(u.role, 'Operator');
-  assert.deepEqual(sorted(u.perms), ['abuse', 'bans', 'threat_lists']);
+  assert.deepEqual(sorted(u.perms), ['abuse', 'action_log', 'bans', 'threat_lists']);
 });
 
 test('admin has every permission including admin', () => {
   const u = loadUser(d, addUser(ROLE_ADMIN))!;
-  assert.ok(u.perms.has('admin') && u.perms.has('services') && u.perms.size === 10 && u.perms.has('allowlist') && u.perms.has('sites'));
+  assert.ok(u.perms.has('admin') && u.perms.has('services') && u.perms.size === 11 && u.perms.has('action_log') && u.perms.has('allowlist') && u.perms.has('sites'));
 });
 
 test('the built-in role has the whole catalogue whatever its stored JSON says; other roles do not', async () => {

@@ -3,13 +3,14 @@ import { msg, type Msg } from './messages.ts';
 import type { TKey } from './i18n/index.ts';
 
 export type Permission =
-  | 'bans' | 'threat_lists' | 'abuse' | 'modes' | 'services' | 'ban_rules' | 'countries' | 'allowlist' | 'sites' | 'admin';
+  | 'bans' | 'threat_lists' | 'abuse' | 'action_log' | 'modes' | 'services' | 'ban_rules' | 'countries' | 'allowlist' | 'sites' | 'admin';
 
 /** label and help are the English texts (test/i18n.test.ts: same as the dictionary); screens use labelKey/helpKey */
 export const PERMISSIONS: { key: Permission; labelKey: TKey; helpKey: TKey; password: boolean }[] = [
   { key: 'bans', labelKey: 'permissions.bans.label', helpKey: 'permissions.bans.help', password: false },
   { key: 'threat_lists', labelKey: 'permissions.threatLists.label', helpKey: 'permissions.threatLists.help', password: false },
   { key: 'abuse', labelKey: 'permissions.abuse.label', helpKey: 'permissions.abuse.help', password: false },
+  { key: 'action_log', labelKey: 'permissions.actionLog.label', helpKey: 'permissions.actionLog.help', password: false },
   { key: 'modes', labelKey: 'permissions.modes.label', helpKey: 'permissions.modes.help', password: true },
   { key: 'services', labelKey: 'permissions.services.label', helpKey: 'permissions.services.help', password: true },
   { key: 'ban_rules', labelKey: 'permissions.banRules.label', helpKey: 'permissions.banRules.help', password: true },

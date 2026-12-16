@@ -98,10 +98,11 @@ test('roles seeded', () => {
     { id: number; name: string; permissions: string; builtin: number; created_at: number; updated_at: number }[];
   assert.deepEqual(roles.map((r) => r.name), ['Admin', 'Operator', 'Viewer']);
   assert.deepEqual(roles.map((r) => r.builtin), [1, 0, 0]);
+  // step 9 gives every role that existed the action log permission (before, everyone saw the log)
   assert.deepEqual(JSON.parse(roles[0].permissions),
-    ['bans', 'threat_lists', 'abuse', 'modes', 'services', 'ban_rules', 'countries', 'admin']);
-  assert.deepEqual(JSON.parse(roles[1].permissions), ['bans', 'threat_lists', 'abuse']);
-  assert.deepEqual(JSON.parse(roles[2].permissions), []);
+    ['bans', 'threat_lists', 'abuse', 'modes', 'services', 'ban_rules', 'countries', 'admin', 'action_log']);
+  assert.deepEqual(JSON.parse(roles[1].permissions), ['bans', 'threat_lists', 'abuse', 'action_log']);
+  assert.deepEqual(JSON.parse(roles[2].permissions), ['action_log']);
   assert.ok(roles.every((r) => r.created_at === 1234 && r.updated_at === 1234));
 });
 
@@ -166,7 +167,7 @@ const indexes = (d: DatabaseSync) =>
   d.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name").all() as { name: string; sql: string }[];
 
 test('step 2 on a v1 database adds audit_actor_ts; a second run changes nothing', () => {
-  assert.equal(SCHEMA_VERSION, 8);
+  assert.equal(SCHEMA_VERSION, 9);
   const d = v07WithUsers();
   // a v1 database (step 1 only): everything of step 1, no step 2
   migrate(d);

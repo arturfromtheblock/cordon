@@ -62,8 +62,10 @@ export default async function Control({ searchParams }: { searchParams: Promise<
   }
   const mode = readMode();
   const sp = firstParams(await searchParams);
-  const auditPage = paginate(auditCount(), parsePaging(sp));
-  const audit = auditList(auditPage.per, auditPage.offset);
+  // the action log needs its own permission (lib/permissions.ts): without it nothing is read and the card is left out
+  const canLog = me.perms.has('action_log');
+  const auditPage = canLog ? paginate(auditCount(), parsePaging(sp)) : null;
+  const audit = auditPage ? auditList(auditPage.per, auditPage.offset) : [];
   const down = !!status.error;
   const nginx = status.containers.find((c) => c.name === NGINX);
   if (nginx && !nginx.running) mode.mode = 'off';
@@ -184,7 +186,7 @@ export default async function Control({ searchParams }: { searchParams: Promise<
 
       {updates ? <UpdatesCard v={updates} /> : null}
 
-      <section className="card">
+      {auditPage ? <section className="card">
         <h2>{t('pg.control.logTitle')}</h2>
         {audit.length === 0 ? <p className="empty">{t('pg.control.logEmpty')}</p> : (
           <table className="t stack">
@@ -206,7 +208,7 @@ export default async function Control({ searchParams }: { searchParams: Promise<
           </table>
         )}
         <Pager page={auditPage} sp={sp} label={t('pg.control.logTitle')} />
-      </section>
+      </section> : null}
     </>
   );
 }

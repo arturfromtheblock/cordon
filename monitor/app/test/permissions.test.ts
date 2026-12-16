@@ -39,8 +39,8 @@ test('roleNameProblem', () => {
 
 test('catalogue order and password flags', () => {
   assert.deepEqual(PERMISSIONS.map(p => p.key),
-    ['bans', 'threat_lists', 'abuse', 'modes', 'services', 'ban_rules', 'countries', 'allowlist', 'sites', 'admin']);
-  assert.deepEqual(PERMISSIONS.filter(p => !p.password).map(p => p.key), ['bans', 'threat_lists', 'abuse']);
+    ['bans', 'threat_lists', 'abuse', 'action_log', 'modes', 'services', 'ban_rules', 'countries', 'allowlist', 'sites', 'admin']);
+  assert.deepEqual(PERMISSIONS.filter(p => !p.password).map(p => p.key), ['bans', 'threat_lists', 'abuse', 'action_log']);
 });
 
 test('CONTROL_NEED matches every action of /api/control', () => {

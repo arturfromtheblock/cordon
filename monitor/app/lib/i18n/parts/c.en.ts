@@ -11,6 +11,9 @@ export const enC = {
   // permissions.abuse
   'permissions.abuse.label': 'Abuse reports',
   'permissions.abuse.help': 'Create abuse reports',
+  // permissions.actionLog
+  'permissions.actionLog.label': 'Action log',
+  'permissions.actionLog.help': 'See the action log on Control: who changed what and when',
 
   // permissions.modes
   'permissions.modes.label': 'Operating modes',
