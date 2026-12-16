@@ -2,7 +2,8 @@
 // browsers refuse passkeys on plain HTTP and on bare IP addresses.
 import crypto from 'node:crypto';
 import { cookies } from 'next/headers';
-import { all, get, run } from './db';
+import { all, db, get, run } from './db';
+import { AuthChallengePool } from './challenge-pool';
 import type { TKey } from './i18n';
 
 const CHALLENGE_COOKIE = 'cordon_wa';
@@ -28,22 +29,31 @@ export function passkeyById(id: string) {
   return get<PasskeyRow>('SELECT * FROM passkeys WHERE id = ?', id);
 }
 
-/** Stores a challenge for 5 minutes; the browser only gets a random handle in an httpOnly cookie */
-export async function saveChallenge(kind: 'reg' | 'auth', challenge: string, userId: number | null) {
+const authPool = new AuthChallengePool();
+
+/** Stores a challenge for 5 minutes; the browser only gets a random handle in an httpOnly cookie.
+ *  `ip`: client address of an anonymous sign-in challenge (kind 'auth'), for the room rule of lib/challenge-pool.ts */
+export async function saveChallenge(kind: 'reg' | 'auth', challenge: string, userId: number | null, ip = '-') {
   const now = Date.now();
   run('DELETE FROM webauthn_challenges WHERE expires_at < ?', now);
-  // per kind: anonymous sign-in challenges must not use up the pool for (signed-in) passkey registration
-  const open = get<{ n: number }>('SELECT COUNT(*) AS n FROM webauthn_challenges WHERE kind = ?', kind)!.n;
-  if (open > 500) throw new Error('Too many sign-in attempts at the moment – please wait a few minutes');
+  // per kind: anonymous sign-in challenges must not use up the pool for (signed-in) passkey registration.
+  // A full sign-in pool makes room (the largest holder loses its oldest) instead of refusing everybody.
+  if (kind === 'auth') authPool.makeRoom(db());
+  else {
+    const open = get<{ n: number }>('SELECT COUNT(*) AS n FROM webauthn_challenges WHERE kind = ?', kind)!.n;
+    if (open > 500) throw new Error('Too many sign-in attempts at the moment – please wait a few minutes');
+  }
   const token = crypto.randomBytes(32).toString('base64url');
+  const id = crypto.createHash('sha256').update(token).digest('hex');
   run('INSERT INTO webauthn_challenges(id, kind, user_id, challenge, expires_at) VALUES (?,?,?,?,?)',
-    crypto.createHash('sha256').update(token).digest('hex'), kind, userId, challenge, now + CHALLENGE_MS);
+    id, kind, userId, challenge, now + CHALLENGE_MS);
+  if (kind === 'auth') authPool.add(id, ip);
   (await cookies()).set(CHALLENGE_COOKIE, token, { httpOnly: true, sameSite: 'strict', secure: true, path: '/api', maxAge: CHALLENGE_MS / 1000 });
 }
 
 /**
  * Anonymous sign-in challenges per client address: at most ANON_PER_IP within the challenge lifetime. Without it a
- * single client could fill the shared pool (above) and switch passkey sign-in off for everybody.
+ * single client could fill the shared pool (above) with its own challenges.
  * In memory is enough – one process, and the window is only 5 minutes.
  */
 const ANON_PER_IP = 20;

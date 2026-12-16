@@ -24,7 +24,7 @@ export async function POST(req: Request) {
     if (!anonChallengeAllowed(ip)) return bad(t('err.passkey.tooManyOptions'), 429);
     try {
       const options = await generateAuthenticationOptions({ rpID: cfg.rpID, userVerification: 'required' });
-      await saveChallenge('auth', options.challenge, null);
+      await saveChallenge('auth', options.challenge, null, ip);
       return Response.json({ ok: true, options });
     } catch (e) { console.error('[passkey] options failed:', (e as Error).message); return bad(t('err.passkey.tooManyOptions'), 429); }
   }
