@@ -37,17 +37,19 @@ case "${1:-status}" in
     # data/blocklist is shared with the Fail2Ban container: root never opens a path there (a link swapped in between
     # a check and the open would redirect the read or write). The list is renamed into the root-only data/.cordon-work
     # (rename moves a link instead of following it), checked there, and the new version is renamed back.
+    # Renames back into data/blocklist use mv -T: a link to a folder planted there meanwhile is replaced (GNU) or the
+    # rename fails (BusyBox) – the file is never moved into that folder.
     f=data/blocklist/manual.conf; W=data/.cordon-work
     mkdir -p "$W" && chmod 700 "$W" || { echo "$W could not be prepared"; exit 1; }
     old=$(mktemp "$W/old.XXXXXX"); new=$(mktemp "$W/new.XXXXXX")
     mv -f "$f" "$old"
-    if [ -L "$old" ] || [ ! -f "$old" ]; then mv -f "$old" "$f"; rm -f "$new"; echo "$f is not a plain file – refusing"; exit 1; fi
-    if grep -qxF "$ip 1;" "$old"; then mv -f "$old" "$f"; rm -f "$new"; echo "$ip is already banned"; exit 0; fi
+    if [ -L "$old" ] || [ ! -f "$old" ]; then mv -fT "$old" "$f"; rm -f "$new"; echo "$f is not a plain file – refusing"; exit 1; fi
+    if grep -qxF "$ip 1;" "$old"; then mv -fT "$old" "$f"; rm -f "$new"; echo "$ip is already banned"; exit 0; fi
     { cat "$old"; echo "$ip 1;"; } > "$new"; chmod 644 "$new"
-    mv -f "$new" "$f"
+    mv -fT "$new" "$f" || { echo "$f could not be replaced – the old list is kept in $old"; exit 1; }
     # nginx must accept the list (e.g. 999.1.1.1 or "1.2.3" pass the character check) – otherwise every later reload fails
     if [ "$(docker inspect -f '{{.State.Running}}' cordon-nginx 2>/dev/null)" = "true" ] && ! docker exec cordon-nginx nginx -t -q >/dev/null 2>&1; then
-      mv -f "$old" "$f"
+      mv -fT "$old" "$f"
       echo "nginx rejects \"$ip\" – not banned"; exit 1
     fi
     rm -f "$old"
@@ -68,10 +70,10 @@ case "${1:-status}" in
       [ -e "$f" ] || continue
       old=$(mktemp "$W/old.XXXXXX"); new=$(mktemp "$W/new.XXXXXX")
       mv -f "$f" "$old"
-      if [ -L "$old" ] || [ ! -f "$old" ]; then mv -f "$old" "$f"; rm -f "$new"; echo "$f is not a plain file – skipped"; continue; fi
+      if [ -L "$old" ] || [ ! -f "$old" ]; then mv -fT "$old" "$f"; rm -f "$new"; echo "$f is not a plain file – skipped"; continue; fi
       # grep: 0 = lines kept, 1 = nothing left; anything else (read error) keeps the old file
       rc=0; grep -vxF -e "$ip 1;" "$old" > "$new" || rc=$?
-      if [ "$rc" -le 1 ]; then chmod 644 "$new"; mv -f "$new" "$f"; rm -f "$old"; else mv -f "$old" "$f"; rm -f "$new"; fi
+      if [ "$rc" -le 1 ]; then chmod 644 "$new"; mv -fT "$new" "$f" || { echo "$f could not be replaced – the old list is kept in $old"; exit 1; }; rm -f "$old"; else mv -fT "$old" "$f"; rm -f "$new"; fi
     done
     echo "$ip unbanned"
     ;;

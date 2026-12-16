@@ -9,12 +9,13 @@ cd "$(dirname "$0")"
 fail() { echo "migrate: $1 – stopped"; exit 1; }
 
 # v0.3.4: block list for the threat lists (nginx includes it, so it has to exist)
-# (created in a root-only folder and renamed into place – data/blocklist is writable by the Fail2Ban container)
+# (created in a root-only folder and renamed into place – data/blocklist is writable by the Fail2Ban container;
+# -T: a link to a folder planted there is replaced or the rename fails, the file never lands in that folder)
 if [ -d data/blocklist ] && [ ! -e data/blocklist/threat.conf ] && [ ! -L data/blocklist/threat.conf ]; then
   { mkdir -p data/.cordon-work && chmod 700 data/.cordon-work; } || fail "data/.cordon-work could not be prepared"
   t=$(mktemp data/.cordon-work/new.XXXXXX) || fail "no temporary file"
   { printf '# no threat lists (managed by Cordon)\n' > "$t" && chmod 644 "$t"; } || fail "data/blocklist/threat.conf could not be written"
-  mv -f "$t" data/blocklist/threat.conf || fail "data/blocklist/threat.conf could not be written"
+  mv -fT "$t" data/blocklist/threat.conf || fail "data/blocklist/threat.conf could not be written"
   echo "migrate: data/blocklist/threat.conf created"
 fi
 
@@ -32,7 +33,7 @@ if [ -d data/control ]; then
     t=$(mktemp data/.cordon-work/new.XXXXXX) || fail "no temporary file"
     if [ -n "$text" ]; then printf '%b\n' "$text" > "$t" || fail "$path could not be written"; fi
     chmod 644 "$t" || fail "$path could not be written"
-    mv -f "$t" "$path" || fail "$path could not be written"
+    mv -fT "$t" "$path" || fail "$path could not be written"
     echo "migrate: $path created"
   done
 fi
@@ -82,12 +83,13 @@ fi
 
 # v0.22.0: log of the ban paths (Fail2Ban's jail "cordon-trap" reads it and does not start without it; nginx creates it
 # only once a rendered site refers to it). Created like setup.sh does: in the root-only data/.cordon-work, handed to nginx
-# (uid 101, it writes data/logs) and renamed into place – rename replaces a planted link instead of following it.
+# (uid 101, it writes data/logs) and renamed into place – rename replaces a planted link instead of following it
+# (-T: also a link to a folder, instead of moving the file into that folder).
 if [ -d data/logs ] && [ ! -L data/logs ] && [ ! -e data/logs/cordon.trap.log ] && [ ! -L data/logs/cordon.trap.log ]; then
   { mkdir -p data/.cordon-work && chmod 700 data/.cordon-work; } || fail "data/.cordon-work could not be prepared"
   t=$(mktemp data/.cordon-work/new.XXXXXX) || fail "no temporary file"
   { chmod 644 "$t" && chown 101:101 "$t"; } || fail "data/logs/cordon.trap.log could not be prepared"
-  mv -f "$t" data/logs/cordon.trap.log || fail "data/logs/cordon.trap.log could not be written"
+  mv -fT "$t" data/logs/cordon.trap.log || fail "data/logs/cordon.trap.log could not be written"
   echo "migrate: data/logs/cordon.trap.log created"
 fi
 
