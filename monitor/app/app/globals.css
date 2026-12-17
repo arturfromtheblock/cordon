@@ -1932,3 +1932,11 @@ html .card-body { margin: 0 -10px; padding: 0 10px; }
   html .seg { flex-wrap: wrap; height: auto; min-height: 40px; overflow: visible; }
   html .seg a, html .seg button { padding: 0 10px; }
 }
+
+/* Requests › Site column (v1.1.0): the host name, cut with an ellipsis, and a mark for own lines / foreign hosts that
+   never gets cut; the mark sits under the name when the column is narrow */
+html .host-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; max-width: 240px; min-width: 0; }
+html .host-cell > a { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html .host-cell .badge { flex: none; }
+/* the filter buttons (Apply, Reset, Export) wrap instead of running out of the card on a phone */
+html .toolbar .actions { flex-wrap: wrap; max-width: 100%; }

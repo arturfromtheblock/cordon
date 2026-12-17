@@ -215,7 +215,7 @@ async function SystemTab(me: Me, { t }: T) {
   return (
     <SystemSettings stack={stack.ok ? stack.data : null} stackError={stack.ok ? null : stack.json.error}
       acme={acme.ok ? acme.data : null} acmeError={acme.ok ? null : acme.json.error}
-      monitor={{ vpnPrefixes: m.vpnPrefixes, keepRequestsDays: m.keepRequestsDays, keepEventsDays: m.keepEventsDays, homeCountry: m.homeCountry, defaults: m.defaults, stored: m.stored,
+      monitor={{ vpnPrefixes: m.vpnPrefixes, keepRequestsDays: m.keepRequestsDays, keepEventsDays: m.keepEventsDays, homeCountry: m.homeCountry, ownAddresses: m.ownAddresses, defaults: m.defaults, stored: m.stored,
         homeAuto: homeCountry(mapTraffic(getRange('7d')), m.defaults.homeCountry, readGeoPolicy()) }}
       logs={readLogsView()} prompt={<PasswordPromptSettings key={stepUpSkip().join(' ')} skip={stepUpSkip()} />} />
   );

@@ -18,9 +18,11 @@ import { CopyField, TokenInput } from './IngestForm';
 
 export interface MonitorView {
   vpnPrefixes: string[]; keepRequestsDays: number; keepEventsDays: number; homeCountry: string | null;
+  /** own public addresses (main and failover line …), dashboard only */
+  ownAddresses: string[];
   defaults: { vpnPrefixes: string[]; keepRequestsDays: number; keepEventsDays: number; homeCountry: string | null };
   /** which values are saved in the dashboard (the others are the .env defaults) */
-  stored: { vpnPrefixes: boolean; keepRequestsDays: boolean; keepEventsDays: boolean; homeCountry: boolean };
+  stored: { vpnPrefixes: boolean; keepRequestsDays: boolean; keepEventsDays: boolean; homeCountry: boolean; ownAddresses: boolean };
   /** the country "Automatic" resolves to now (lib/worldmap homeCountry without a setting); null = none yet */
   homeAuto: string | null;
 }
@@ -252,6 +254,8 @@ function MonitorSection({ m }: { m: MonitorView }) {
   const { t, locale } = useT();
   // location on the map: '' = automatic (the setting is removed)
   const [home, setHome] = useState(m.stored.homeCountry ? m.homeCountry ?? '' : '');
+  // own public addresses: '' = none (the setting is removed); compared in the same form the server stores
+  const [own, setOwn] = useState(m.ownAddresses.join(', '));
   const countries = [...ISO_COUNTRIES].map((cc) => ({ cc, name: countryName(cc, locale) })).sort((a, b) => a.name.localeCompare(b.name, locale));
   const uid = useId();
   const shown = (k: MField) => (k === 'vpnPrefixes' ? m.vpnPrefixes.join(', ') : String(m[k]));
@@ -270,6 +274,8 @@ function MonitorSection({ m }: { m: MonitorView }) {
     if (!same || !m.stored[k]) values[k] = v;
   }
   if (home === '' ? m.stored.homeCountry : home !== m.homeCountry || !m.stored.homeCountry) values.homeCountry = home || null;
+  const ownList = own.split(/[,\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  if (ownList.join(',') !== m.ownAddresses.join(',')) values.ownAddresses = ownList.length ? ownList.join(',') : null;
   const n = Object.keys(values).length;
   const save = (password: string) => s.post({ action: 'monitor', values, password }, t('sys.savedNow'));
   const set = (k: MField, v: string) => { setVal((x) => ({ ...x, [k]: v })); setUseDef((x) => ({ ...x, [k]: false })); s.clear(); };
@@ -319,8 +325,16 @@ function MonitorSection({ m }: { m: MonitorView }) {
           <span className="small faint">{t('sys.homeHelp')}</span>
           <FieldErr err={s.err} field="homeCountry" />
         </div>
+        <div className="field">
+          <label htmlFor={`${uid}-own`}>{t('sys.own')}</label>
+          <input id={`${uid}-own`} className="input sm mono" value={own} maxLength={500} placeholder="203.0.113.10, 198.51.100.20"
+            autoComplete="off" spellCheck={false} aria-invalid={s.err?.field === 'ownAddresses' || undefined}
+            onChange={(e) => { setOwn(e.target.value); s.clear(); }} />
+          <span className="small faint">{t('sys.ownHelp')}</span>
+          <FieldErr err={s.err} field="ownAddresses" />
+        </div>
       </div>
-      {s.err && !([...M_FIELDS, 'homeCountry'] as string[]).includes(s.err.field) ? <p className="error" role="alert">{s.err.message}</p> : null}
+      {s.err && !([...M_FIELDS, 'homeCountry', 'ownAddresses'] as string[]).includes(s.err.field) ? <p className="error" role="alert">{s.err.message}</p> : null}
       <div className="site-acts">
         <StepUpButton area="system" label={t('sys.save')} buttonClass="btn primary" disabled={!n} title={t('sys.monitorTitle')} description={t('sys.monitorDesc')}
           confirmLabel={t('ui.save')} onConfirm={save} />

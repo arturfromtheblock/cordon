@@ -576,6 +576,8 @@ export function seedConfig(d: DatabaseSync, o: { now: number; hash: (pw: string)
   const set = d.prepare('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
   set.run('threat_state', JSON.stringify({ count: 19640, at: now - 3 * HOUR, error: null, excepted: 2, truncated: 0 }));
   set.run('threat_exceptions', '# partner networks that appear in public lists\n203.0.113.96/28\n');
+  // own public addresses: scans that call the proxy by its address show as "own line" under Requests
+  set.run('monitor:ownAddresses', DEMO_CORDON_IP);
 
   const a = d.prepare('INSERT INTO audit(ts, actor, action, target, reason, ok, detail) VALUES (?,?,?,?,?,?,?)');
   const me = 'demo@example.com';

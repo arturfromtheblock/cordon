@@ -32,12 +32,20 @@ export function siteStats(d: DatabaseSync, from: number, to: number, limit: numb
 
 /** ?host= value for "every host name that is not a site" (address scans, foreign names, none) */
 export const OTHER_HOSTS = '~';
+/** ?host= value for "the own public addresses" (Settings › System › Monitor) */
+export const OWN_HOSTS = '~own';
 
 /** ?host= of the request log → SQL condition with its parameters, or null for "no filter". Only characters nginx can
  *  log as $host (host names, addresses, "[v6]", "_"); "-" stands for requests without a host name, "~" for every host
- *  that is not one of `known` (the sites' domains and ingest hosts). Values are always parameters. */
-export function hostFilter(v: string | undefined, known?: readonly string[]): { sql: string; params: string[] } | null {
+ *  that is not one of `known` (the sites' domains and ingest hosts), "~own" for the own public addresses (`own`: every
+ *  value nginx may log for them, lib/host-kind ownHostValues; none set = no row). Values are always parameters. */
+export function hostFilter(v: string | undefined, known?: readonly string[], own?: readonly string[]): { sql: string; params: string[] } | null {
   const s = (v ?? '').trim().toLowerCase();
+  if (s === OWN_HOSTS) {
+    if (!own) return null;
+    if (!own.length) return { sql: '0', params: [] };
+    return { sql: `host IN (${own.map(() => '?').join(', ')})`, params: [...own] };
+  }
   if (s === OTHER_HOSTS) {
     if (!known) return null;
     if (!known.length) return { sql: 'host IS NULL OR host IS NOT NULL', params: [] };

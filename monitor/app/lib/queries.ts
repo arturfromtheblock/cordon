@@ -184,7 +184,12 @@ export function serverErrorCount(r: Range) {
   return all<{ n: number }>('SELECT COUNT(*) AS n FROM requests WHERE status >= 500 AND ts >= ? AND ts < ?', r.from, r.to)[0]?.n ?? 0;
 }
 
-export interface RequestFilter { ip?: string; status?: string; q?: string; cc?: string; only?: string; /** host name asked for ("-" = none, "~" = not one of knownHosts) */ host?: string; knownHosts?: readonly string[] }
+export interface RequestFilter {
+  ip?: string; status?: string; q?: string; cc?: string; only?: string;
+  /** host name asked for ("-" = none, "~" = not one of knownHosts, "~own" = one of ownHosts) */ host?: string;
+  knownHosts?: readonly string[];
+  /** every $host value of the own public addresses (lib/host-kind ownHostValues) */ ownHosts?: readonly string[];
+}
 function requestWhere(r: Range, f: RequestFilter) {
   const where = ['ts >= ?', 'ts < ?'];
   const p: (string | number)[] = [r.from, r.to];
@@ -193,7 +198,7 @@ function requestWhere(r: Range, f: RequestFilter) {
   if (f.q) { where.push("uri LIKE ? ESCAPE '\\'"); p.push(`%${f.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`); }
   if (f.status && /^\d{3}$/.test(f.status)) { where.push('status = ?'); p.push(+f.status); }
   else if (f.status && /^[2-5]xx$/.test(f.status)) { where.push('status >= ? AND status < ?'); p.push(+f.status[0] * 100, +f.status[0] * 100 + 100); }
-  const h = hostFilter(f.host, f.knownHosts);
+  const h = hostFilter(f.host, f.knownHosts, f.ownHosts);
   if (h) { where.push(h.sql); p.push(...h.params); }
   if (f.only === 'rejected') where.push(REJECTED);
   if (f.only === 'external') where.push("(cc IS NULL OR cc NOT IN ('LAN', 'VPN'))");
@@ -213,6 +218,17 @@ export function requestList(r: Range, f: RequestFilter, pg: { offset: number; li
   return all<{ id: number; ts: number; ip: string; cc: string | null; method: string | null; uri: string | null; status: number; bytes: number; rt: number | null; ua: string | null; mode: number | null; allow: string | null; host: string | null; uar: number | null; bot: string | null }>(
     `SELECT id, ts, ip, cc, method, uri, status, bytes, rt, ua, mode, allow, host, uar, bot FROM requests WHERE ${where.join(' AND ')} ORDER BY ts DESC LIMIT ? OFFSET ?`,
     ...p, pg.limit, pg.offset);
+}
+
+export type RequestRow = ReturnType<typeof requestList>[number];
+/** rows of the filter after the cursor (newest first, ts then id), for the export: each chunk is its own short query,
+ *  so no statement stays open while the log is written. `after` = the last row of the previous chunk. */
+export function requestChunk(r: Range, f: RequestFilter, after: { ts: number; id: number } | null, limit: number): RequestRow[] {
+  const { where, p } = requestWhere(r, f);
+  if (after) { where.push('(ts < ? OR (ts = ? AND id < ?))'); p.push(after.ts, after.ts, after.id); }
+  return all<RequestRow>(
+    `SELECT id, ts, ip, cc, method, uri, status, bytes, rt, ua, mode, allow, host, uar, bot FROM requests WHERE ${where.join(' AND ')} ORDER BY ts DESC, id DESC LIMIT ?`,
+    ...p, limit);
 }
 
 function wafWhere(r: Range, f: { rule?: string; ip?: string }) {

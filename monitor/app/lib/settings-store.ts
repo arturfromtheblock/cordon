@@ -20,7 +20,7 @@ export function monitorSettings(): MonitorSettings {
   let value: MonitorSettings;
   try {
     const r = readMonitorSettingsFrom(setting);
-    value = { vpnPrefixes: r.vpnPrefixes, keepRequestsDays: r.keepRequestsDays, keepEventsDays: r.keepEventsDays, homeCountry: r.homeCountry };
+    value = { vpnPrefixes: r.vpnPrefixes, keepRequestsDays: r.keepRequestsDays, keepEventsDays: r.keepEventsDays, homeCountry: r.homeCountry, ownAddresses: r.ownAddresses };
   } catch {
     value = envDefaults();
   }

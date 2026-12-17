@@ -41,12 +41,12 @@ test('retention days 1–3650, whole numbers only', () => {
 });
 
 test('env values are the defaults; invalid env falls back to 30/90/none', () => {
-  assert.deepEqual(envDefaults({ VPN_PREFIXES: '10.8.0.', KEEP_REQUESTS_DAYS: '14', KEEP_EVENTS_DAYS: '60' }), { vpnPrefixes: ['10.8.0.'], keepRequestsDays: 14, keepEventsDays: 60, homeCountry: null });
-  assert.deepEqual(envDefaults({ VPN_PREFIXES: 'bad!', KEEP_REQUESTS_DAYS: 'x', KEEP_EVENTS_DAYS: '0' }), { vpnPrefixes: [], keepRequestsDays: 30, keepEventsDays: 90, homeCountry: null });
+  assert.deepEqual(envDefaults({ VPN_PREFIXES: '10.8.0.', KEEP_REQUESTS_DAYS: '14', KEEP_EVENTS_DAYS: '60' }), { vpnPrefixes: ['10.8.0.'], keepRequestsDays: 14, keepEventsDays: 60, homeCountry: null, ownAddresses: [] });
+  assert.deepEqual(envDefaults({ VPN_PREFIXES: 'bad!', KEEP_REQUESTS_DAYS: 'x', KEEP_EVENTS_DAYS: '0' }), { vpnPrefixes: [], keepRequestsDays: 30, keepEventsDays: 90, homeCountry: null, ownAddresses: [] });
   const r = readMonitorSettingsFrom((k) => (k === 'monitor:keepEventsDays' ? '7' : k === 'monitor:keepRequestsDays' ? 'broken' : null), { KEEP_REQUESTS_DAYS: '20' });
   assert.equal(r.keepEventsDays, 7);
   assert.equal(r.keepRequestsDays, 20, 'a broken stored value falls back to the default');
-  assert.deepEqual(r.stored, { vpnPrefixes: false, keepRequestsDays: false, keepEventsDays: true, homeCountry: false });
+  assert.deepEqual(r.stored, { vpnPrefixes: false, keepRequestsDays: false, keepEventsDays: true, homeCountry: false, ownAddresses: false });
   // location on the map: a known two-letter code from the store or HOME_COUNTRY, anything else = automatic
   assert.equal(readMonitorSettingsFrom((k) => (k === 'monitor:homeCountry' ? 'de' : null), {}).homeCountry, 'DE');
   assert.equal(readMonitorSettingsFrom((k) => (k === 'monitor:homeCountry' ? 'XX' : null), {}).homeCountry, null);

@@ -56,6 +56,9 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
   a dotted globe that turns to where events come from, and a radar with the proxy in the middle and rings for the
   distance.
 - Pages for requests, firewall hits per rule, bans, countries, nginx errors, threat lists and the allowlist.
+- Requests can be exported as CSV: every row of the current filter and range, not just the page shown. The Site column
+  marks host names that belong to no site ("foreign host") and the proxy's own public addresses ("own line", e.g. a
+  scanner calling the main or failover connection by its IP), set under Settings › System › Monitor.
 - An IP page per address: timeline, paths it tried, clients, network and abuse contact (RDAP), and a ready-to-send
   abuse report.
 - Time ranges 1 h, 24 h, 7 days, 30 days. Light, dark or following the system.
@@ -209,7 +212,7 @@ Add one CNAME per domain that gets a certificate. `dig NS acme.example.com +shor
 
 | Where | What | Takes effect |
 |---|---|---|
-| Dashboard | sites (with the health path), site certificates, API ingest, notification channels, events, thresholds and quiet hours, bans, ban rules, country filter, allowlist, threat lists, operating mode, users and roles, e-mail, Let's Encrypt e-mail and ACME alias, retention, VPN prefixes, location on the map, log rotation (size, old copies, rotate or delete now), appearance, language | at once |
+| Dashboard | sites (with the health path), site certificates, API ingest, notification channels, events, thresholds and quiet hours, bans, ban rules, country filter, allowlist, threat lists, operating mode, users and roles, e-mail, Let's Encrypt e-mail and ACME alias, retention, VPN prefixes, location on the map, own public addresses, log rotation (size, old copies, rotate or delete now), appearance, language | at once |
 | Dashboard, then `sudo ./setup.sh --apply` | proxy and dashboard addresses, interface, subnet, gateway, DNS, time zone, WAF engine and paranoia level, anomaly thresholds, Fail2Ban exceptions, extra local networks, deSEC token, dashboard host name | on the host, after `--apply` shows old → new and you confirm |
 | Only on the host | `CONTROL_TOKEN`, `MONITOR_SECRET`, the initial admin password, own error pages (`PAGES_DIR`), container names | edit `.env` / `monitor/.env`, then `sudo ./deploy.sh --rebuild` |
 
@@ -534,6 +537,9 @@ Was Cordon tut:
   Web-App-Manifeste sind von der Bot-Prüfung ausgenommen, weil Browser sie ohne Cookie abrufen.
 - Dashboard mit Live-Weltkarte, Anfragen, Firewall-Treffern, Bans, IP-Seiten mit Abuse-Bericht, Betriebsmodi, Benutzern
   und Passkeys; auf dem Handy voll nutzbar, auf Deutsch und Englisch.
+- Anfragen lassen sich als CSV exportieren (alle Zeilen des aktiven Filters und Zeitraums). Hosts ohne Site erscheinen als
+  „fremder Host“, die eigenen öffentlichen Adressen (z. B. Haupt- und Failover-Leitung, Einstellungen › System › Monitor)
+  als „eigene Leitung“.
 
 ### Installation
 

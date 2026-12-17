@@ -227,7 +227,7 @@ async function systemAction(action: (typeof SYSTEM_ACTIONS)[number], b: Record<s
   if (action === 'monitor') {
     let update;
     try { update = checkMonitorUpdate(b.values); } catch (e) {
-      if (e instanceof MonitorSettingsError) return bad(t(e.field === 'vpnPrefixes' ? 'sys.err.vpn' : e.field === 'homeCountry' ? 'sys.err.home' : 'sys.err.days'), e.field);
+      if (e instanceof MonitorSettingsError) return bad(t(e.field === 'vpnPrefixes' ? 'sys.err.vpn' : e.field === 'homeCountry' ? 'sys.err.home' : e.field === 'ownAddresses' ? 'sys.err.own' : 'sys.err.days'), e.field);
       throw e;
     }
     if (!Object.keys(update).length) return bad(t('siteErr.nothing'), 'monitor');
