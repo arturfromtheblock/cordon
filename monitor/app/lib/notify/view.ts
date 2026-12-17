@@ -64,6 +64,7 @@ export function detailText(r: Pick<RecentRow, 'event' | 'subject'>, t: T['t'], c
       if (s?.startsWith('images:')) return t('nset.detail.images');
       return s ? t('nset.detail.version', { version: s.replace(/^v/, '') }) : '–';
     case 'login_failures': return t('nset.detail.dashboard');
+    case 'dns_failover': return t('nset.detail.dnsRecord');
     default: return '–';
   }
 }

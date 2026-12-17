@@ -22,7 +22,7 @@ import type { UpdateStatus } from '../updates.ts';
 import type { Channel, Finding, Thresholds } from './config.ts';
 import type { DeliverResult, NotifyMessage } from './deliver.ts';
 import {
-  DASHBOARD_CERT, NGINX_CONTAINER, certFindings, certSiteIds, loginFinding, modeFinding, renewFindings, serviceFindings, spikeFinding,
+  DASHBOARD_CERT, NGINX_CONTAINER, certFindings, failoverFinding, certSiteIds, loginFinding, modeFinding, renewFindings, serviceFindings, spikeFinding,
   targetFindings, updateFinding, type CertJobRef, type ContainerRef, type Health, type RenewalsFile, type SiteRef,
 } from './rules.ts';
 import { flushQuiet } from './quiet.ts';
@@ -63,6 +63,8 @@ export interface TickDeps {
   updateStatus: () => Promise<UpdateStatus | null>;
   readMode: () => { mode: string };
   certJobs: () => Promise<CertJobRef[]>;
+  /** the DNS failover: switched on, and the line its record points at (absent in older tests = no finding) */
+  failover?: () => { enabled: boolean; line: 'main' | 'failover' | null } | null;
   deliver: (channel: Channel, secret: string | null, msg: NotifyMessage) => Promise<DeliverResult>;
   keepEventsDays: () => number;
   log: (line: string) => void;
@@ -164,6 +166,7 @@ async function evaluate(deps: TickDeps, t: Thresholds, now: number, sinceTs: num
   await rule('mode', () => modeFinding(deps.d, sinceTs), true);
   if (agentUp) await rule('update', async () => updateFinding(await deps.updateStatus()));
   await rule('login', () => loginFinding(deps.d, t, now));
+  if (deps.failover) await rule('failover', () => failoverFinding(deps.failover!()));
   return { findings, sinceOk };
 }
 
@@ -268,6 +271,7 @@ export function startNotifications(): void {
         import('../db'), import('./config'), import('../control'), import('../sites-view'), import('../paths'), import('../settings-store'),
       ]);
       const { deliver } = await import('./deliver');
+      const failover = await import('../failover-store');
       const { readCerts } = await import('./rules');
       await runTick({
         d: db(), state,
@@ -291,6 +295,10 @@ export function startNotifications(): void {
           return r.data.jobs;
         },
         deliver: (c, secret, msg) => deliver(c, secret, msg),
+        failover: () => {
+          const c = failover.readFailoverConfig(db());
+          return { enabled: c.enabled, line: failover.readFailoverState(db()).line };
+        },
         keepEventsDays: () => settings.monitorSettings().keepEventsDays,
         log: (l) => console.warn(l),
       }, Date.now());

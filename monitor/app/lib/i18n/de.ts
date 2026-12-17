@@ -10,6 +10,7 @@ import { deNotify } from './parts/notify.de.ts';
 import { deUa } from './parts/ua.de.ts';
 import { deBp } from './parts/bp.de.ts';
 import { deSiteInfo } from './parts/siteinfo.de.ts';
+import { deFailover } from './parts/failover.de.ts';
 
 const core = {
   'fmt.justNow': 'gerade eben',
@@ -107,4 +108,4 @@ const core = {
   'language.unknown': 'Unbekannte Sprache',
 };
 
-export const de: Record<TKey, string> = { ...core, ...deA, ...deB, ...deC, ...deSites, ...deDemo, ...deNotify, ...deUa, ...deBp, ...deSiteInfo };
+export const de: Record<TKey, string> = { ...core, ...deA, ...deB, ...deC, ...deSites, ...deDemo, ...deNotify, ...deUa, ...deBp, ...deSiteInfo, ...deFailover };

@@ -11,6 +11,8 @@ export async function register() {
       startThreatLists();
       const { startNotifications } = await import('./lib/notify/engine');
       startNotifications();
+      const { startFailover } = await import('./lib/failover-tick');
+      startFailover();
     }
   }
 }

@@ -178,6 +178,13 @@ export function updateFinding(status: UpdateStatus | null): Finding[] {
   return parseVersion(v.current) ? [{ event: 'update_available', subject: null, active: false, data: {} }] : [];
 }
 
+/** dns_failover: the DNS failover record points at the failover line = active, at the main line = inactive. Switched off,
+ *  or the record unknown or on neither address: nothing (cannot judge). */
+export function failoverFinding(f: { enabled: boolean; line: 'main' | 'failover' | null } | null): Finding[] {
+  if (!f || !f.enabled || f.line === null) return [];
+  return [{ event: 'dns_failover', subject: null, active: f.line === 'failover', data: {} }];
+}
+
 /** login_failures: failed dashboard sign-ins in the last 15 minutes; active at loginFails or more */
 export function loginFinding(d: DatabaseSync, t: Thresholds, now: number): Finding[] {
   const n = (d.prepare('SELECT COUNT(*) AS n FROM login_failures WHERE ts >= ?').get(now - LOGIN_WINDOW_MIN * MIN) as { n: number }).n;

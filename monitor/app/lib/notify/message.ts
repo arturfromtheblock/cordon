@@ -55,6 +55,8 @@ function facts(t: Translate, f: Finding): Facts {
       return { site: null, vars: { version: line(d.version, 40), images: line(d.images, 200).split(',').map((s) => s.trim()).filter(Boolean).join(', ') } };
     case 'login_failures':
       return { site: null, vars: { count: num(d.count), minutes: num(d.minutes) } };
+    case 'dns_failover':
+      return { site: null, vars: {} };
   }
 }
 

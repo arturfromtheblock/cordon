@@ -69,19 +69,22 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
 - Start, stop and restart the containers; test and reload nginx; renew the certificate.
 - Ban and unban addresses, edit the ban rules and the user-agent rules, maintain an allowlist that can skip single
   protection layers.
+- DNS failover for two internet lines: when the main line fails, one A record at deSEC is pointed to the failover line,
+  and back once the main line is stable again (see [DNS failover](#dns-failover)).
 
 **Notifications and monitoring**
 - The proxy reports by itself when something needs attention: target not reachable (and reachable again), certificate
   expiring (14 days or less, one reminder per day), failed certificate renewal, container stopped or unhealthy, attack
-  spike (WAF blocks or new bans), operating mode changed, failed dashboard sign-ins, and, off by default, a new version.
+  spike (WAF blocks or new bans), operating mode changed, failed dashboard sign-ins, DNS failover switched (and back),
+  and, off by default, a new version.
 - Channels: e-mail (through the SMTP settings), webhook (JSON `POST`, optional secret header) and ntfy; up to 10, each
   with its own events, language and quiet hours. Telegram, Slack and similar services connect through the webhook.
 - Every site's target is probed once a minute from inside the nginx container; the site card shows state, response time
   and certificate expiry. A target counts as down after the set number of failed checks in a row (3 by default).
   Thresholds are editable within fixed limits.
-- Quiet hours hold back everything but the urgent events (target down, service down, renewal failed) and send it as one
-  digest when the window ends. Urgent messages are sent first. Every delivery is retried after 1, 5 and 15 minutes; the
-  latest ones are listed under Settings › Notifications, and admins see a hint in the header when a delivery failed.
+- Quiet hours hold back everything but the urgent events (target down, service down, renewal failed, DNS failover) and
+  send it as one digest when the window ends. Urgent messages are sent first. Every delivery is retried after 1, 5 and
+  15 minutes; the latest ones are listed under Settings › Notifications, and admins see a hint in the header when a delivery failed.
 
 **Sites and certificates**
 - Several apps behind one proxy, each with its own domains, target, body limit, WAF mode, login paths, hidden paths and
@@ -212,7 +215,7 @@ Add one CNAME per domain that gets a certificate. `dig NS acme.example.com +shor
 
 | Where | What | Takes effect |
 |---|---|---|
-| Dashboard | sites (with the health path), site certificates, API ingest, notification channels, events, thresholds and quiet hours, bans, ban rules, country filter, allowlist, threat lists, operating mode, users and roles, e-mail, Let's Encrypt e-mail and ACME alias, retention, VPN prefixes, location on the map, own public addresses, log rotation (size, old copies, rotate or delete now), appearance, language | at once |
+| Dashboard | sites (with the health path), site certificates, API ingest, notification channels, events, thresholds and quiet hours, bans, ban rules, country filter, allowlist, threat lists, operating mode, users and roles, e-mail, Let's Encrypt e-mail and ACME alias, retention, VPN prefixes, location on the map, own public addresses, DNS failover, log rotation (size, old copies, rotate or delete now), appearance, language | at once |
 | Dashboard, then `sudo ./setup.sh --apply` | proxy and dashboard addresses, interface, subnet, gateway, DNS, time zone, WAF engine and paranoia level, anomaly thresholds, Fail2Ban exceptions, extra local networks, deSEC token, dashboard host name | on the host, after `--apply` shows old → new and you confirm |
 | Only on the host | `CONTROL_TOKEN`, `MONITOR_SECRET`, the initial admin password, own error pages (`PAGES_DIR`), container names | edit `.env` / `monitor/.env`, then `sudo ./deploy.sh --rebuild` |
 
@@ -354,6 +357,51 @@ answer 404 on the site's public host.
 
 Modes also apply to ingest hosts (lockdown: no answer; maintenance: 503, so agents retry later). Switching needs the
 `modes` permission and the password. Lockdown has its own button in the header and in the quick-action sheet on phones.
+
+## DNS failover
+
+With a second internet line (a router that switches to WAN2 when WAN1 fails), Cordon can keep your domains reachable
+when the main line goes down. The dashboard checks every 30 seconds which line the proxy uses to reach the internet, by
+asking two address services (`checkipv4.dedyn.io` and `api.ipify.org`). After three agreeing checks on the failover
+line it points one A record at deSEC to the failover address; it switches back once the main line has been seen for
+10 minutes without a break. Answers that match neither line, or that disagree, change nothing. Every 10 minutes the
+record is read again and put right if someone changed it.
+
+The router must use the second line only as a failover, not for load balancing, or the outgoing address says nothing.
+
+Set-up:
+
+1. Pick a record in your deSEC zone, e.g. `edge.acme.example.com` (Cordon creates it if it is missing, with the zone's
+   minimum TTL).
+2. At your domain's DNS provider, replace the A record of each domain with a CNAME to that record:
+
+| Name | Type | Target |
+|---|---|---|
+| `app` | CNAME | `edge.acme.example.com.` |
+
+3. Create a deSEC token that may change only that record. Policies can be set only through the API, with a token that
+   has the "manage tokens" permission (`$ADMIN`); `$ID` is the id of the new token:
+
+```sh
+API=https://desec.io/api/v1/auth/tokens/$ID/policies/rrsets/
+curl -X POST $API -H "Authorization: Token $ADMIN" -H "Content-Type: application/json" \
+  --data '{"domain": null, "subname": null, "type": null}'
+curl -X POST $API -H "Authorization: Token $ADMIN" -H "Content-Type: application/json" \
+  --data '{"domain": "acme.example.com", "subname": "edge", "type": "A", "perm_write": true}'
+```
+
+   The first policy forbids writing anything, the second allows exactly this record. Reading stays possible for every
+   token (deSEC does not restrict it); the ACME TXT records keep using their own token.
+4. Under Settings › System › DNS failover enter both public addresses, the zone, the record name and the token, and
+   switch it on. Saving asks for the password. The token is stored encrypted with `MONITOR_SECRET` and never shown
+   again.
+
+The card shows where the record points, the last check and the last switch. "Check now" runs a check at once; a fixed
+mode ("always main line", "always failover line") sets the record at once and ignores the checks until it is set back to
+automatic. Every switch is written to the action log and sent as the urgent event "DNS failover switched".
+
+How fast it switches: about 90 seconds to notice, plus the TTL of the record (deSEC allows 3600 s by default, lower on
+request) and the TTL of the CNAME at your provider. Visitors that cached the old address keep it until then.
 
 ## Security model
 
@@ -540,6 +588,10 @@ Was Cordon tut:
 - Anfragen lassen sich als CSV exportieren (alle Zeilen des aktiven Filters und Zeitraums). Hosts ohne Site erscheinen als
   „fremder Host“, die eigenen öffentlichen Adressen (z. B. Haupt- und Failover-Leitung, Einstellungen › System › Monitor)
   als „eigene Leitung“.
+- DNS-Failover für zwei Internetleitungen: Fällt die Hauptleitung aus, stellt Cordon einen A-Eintrag bei deSEC auf die
+  Ersatzleitung um und danach wieder zurück. Die eigenen Domains zeigen per CNAME auf diesen Eintrag; einrichten unter
+  Einstellungen › System › DNS-Failover, mit einem Token, der nur diesen Eintrag ändern darf (Befehle oben unter
+  „DNS failover“).
 
 ### Installation
 

@@ -9,6 +9,7 @@
 //     later occurrence raises again. The inactive update_available finding has no subject and clears all its keys.
 //   - attack_spike, login_failures: momentary, rules emit active each time the condition holds. Raised, then not again
 //     within 1 hour of the last message even when it clears and recurs (a spike that lasts longer repeats hourly).
+//   - dns_failover: raised when the record moves to the failover line, `recovered` when it is back on the main line.
 //   - mode_changed: every change has its own key (subject = audit id), raised once and never again; the rows stay
 //     (one small row per change) so the same change is not raised twice across ticks or restarts.
 import type { DatabaseSync } from 'node:sqlite';
@@ -30,7 +31,7 @@ export const REMINDER_MS = DAY;
 export const PAUSE_MS = HOUR;
 /** wait before the 2nd, 3rd and 4th attempt (after the 1st, 2nd and 3rd failure); a 4th failure ends it as `failed` */
 export const RETRY_MS = [60000, 5 * 60000, 15 * 60000] as const;
-const WITH_RECOVERY: ReadonlySet<EventKey> = new Set(['target_down', 'service_down', 'cert_expiring']);
+const WITH_RECOVERY: ReadonlySet<EventKey> = new Set(['target_down', 'service_down', 'cert_expiring', 'dns_failover']);
 const PAUSED: ReadonlySet<EventKey> = new Set(['attack_spike', 'login_failures']);
 
 export const stateKey = (f: Pick<Finding, 'event' | 'subject'>): string => `${f.event}|${f.subject ?? ''}`;

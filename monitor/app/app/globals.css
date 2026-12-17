@@ -1940,3 +1940,11 @@ html .host-cell > a { min-width: 0; max-width: 100%; overflow: hidden; text-over
 html .host-cell .badge { flex: none; }
 /* the filter buttons (Apply, Reset, Export) wrap instead of running out of the card on a phone */
 html .toolbar .actions { flex-wrap: wrap; max-width: 100%; }
+
+/* DNS failover status (Settings › System) */
+html .fo-status { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 24px; margin: 0; }
+html .fo-status > div { min-width: 0; }
+html .fo-status dt { font-size: 12px; color: var(--muted); }
+html .fo-status dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+html .fo-status .fo-err { grid-column: 1 / -1; }
+html .fo-mode { width: auto; flex: 0 1 280px; min-width: 0; }

@@ -20,8 +20,9 @@ const SAMPLE: Record<EventKey, { subject: string | null; data: Finding['data'] }
   mode_changed: { subject: '12', data: { mode: 'protect', actor: 'ana', reason: 'maintenance' } },
   update_available: { subject: 'v0.14.0', data: { version: 'v0.14.0' } },
   login_failures: { subject: null, data: { count: 12, minutes: 15 } },
+  dns_failover: { subject: null, data: {} },
 };
-const RECOVERY: EventKey[] = ['target_down', 'service_down', 'cert_expiring'];
+const RECOVERY: EventKey[] = ['target_down', 'service_down', 'cert_expiring', 'dns_failover'];
 const tr = (event: EventKey, kind: Transition['kind'], extra: Finding['data'] = {}, over: Partial<Finding> = {}): Transition =>
   ({ kind, finding: { event, subject: SAMPLE[event].subject, active: kind !== 'recovered', data: { ...SAMPLE[event].data, ...extra }, ...over } });
 

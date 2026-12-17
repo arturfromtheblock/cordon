@@ -36,6 +36,9 @@ import { AGENT, call, type AcmeReport, type StackReport } from '@/lib/sites-clie
 import { SystemSettings } from '@/components/SystemSettings';
 import { PasswordPromptSettings } from '@/components/PasswordPromptSettings';
 import { stepUpSkip } from '@/lib/stepup-store';
+import { FailoverSettings } from '@/components/FailoverSettings';
+import { failoverView } from '@/lib/failover-view';
+import { hasFailoverToken, readFailoverConfig, readFailoverState } from '@/lib/failover-store';
 import { NotificationSettings, type NotifyAdmin } from '@/components/NotificationSettings';
 import { secretKeyOk } from '@/lib/secret-box';
 import { EVENTS, MAX_CHANNELS, MAX_RECIPIENTS, THRESHOLD_LIMITS, URGENT, readConfig } from '@/lib/notify/config';
@@ -205,19 +208,23 @@ function CountriesTab(perms: Me['perms'], { t, locale }: T) {
 }
 
 /** System: stack values applied on the host, certificate settings, live monitor settings (admins only; the API checks again) */
-async function SystemTab(me: Me, { t }: T) {
+async function SystemTab(me: Me, T: T) {
+  const { t } = T;
   if (!me.perms.has('admin')) return null;
   const [stack, acme] = await Promise.all([
     call<StackReport>(agent, 'GET', AGENT.stack, undefined, t),
     call<AcmeReport>(agent, 'GET', AGENT.acme, undefined, t),
   ]);
   const m = monitorSettingsView();
+  const d = db();
+  const fo = readFailoverConfig(d);
+  const foView = failoverView(fo, readFailoverState(d), hasFailoverToken(d), secretKeyOk(), T);
   return (
     <SystemSettings stack={stack.ok ? stack.data : null} stackError={stack.ok ? null : stack.json.error}
       acme={acme.ok ? acme.data : null} acmeError={acme.ok ? null : acme.json.error}
       monitor={{ vpnPrefixes: m.vpnPrefixes, keepRequestsDays: m.keepRequestsDays, keepEventsDays: m.keepEventsDays, homeCountry: m.homeCountry, ownAddresses: m.ownAddresses, defaults: m.defaults, stored: m.stored,
         homeAuto: homeCountry(mapTraffic(getRange('7d')), m.defaults.homeCountry, readGeoPolicy()) }}
-      logs={readLogsView()} prompt={<PasswordPromptSettings key={stepUpSkip().join(' ')} skip={stepUpSkip()} />} />
+      logs={readLogsView()} failover={<FailoverSettings key={JSON.stringify(fo)} v={foView} />} prompt={<PasswordPromptSettings key={stepUpSkip().join(' ')} skip={stepUpSkip()} />} />
   );
 }
 
