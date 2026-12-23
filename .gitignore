@@ -26,6 +26,7 @@ playwright-report/
 
 # Build & dependencies
 node_modules/
+/website/dist/
 .next/
 next-env.d.ts
 *.tsbuildinfo

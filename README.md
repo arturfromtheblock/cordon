@@ -9,7 +9,7 @@
 
 <p align="center">A hardened entry point for self-hosted web apps, with a LAN dashboard to watch and control it.</p>
 
-<p align="center">English · <a href="#deutsch">Deutsch</a></p>
+<p align="center"><a href="https://arturfromtheblock.github.io/cordon/">Website</a> · English · <a href="#deutsch">Deutsch</a></p>
 
 Cordon puts nginx, ModSecurity with the OWASP Core Rule Set, Fail2Ban and Let's Encrypt in front of your apps and adds a
 dashboard that shows what reaches them and what was turned away. Everything runs in Docker.
