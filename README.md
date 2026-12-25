@@ -161,7 +161,7 @@ All screenshots and the tour at the top come from the demo mode with invented da
 
 - A Linux host with Docker and Docker Compose v2.
 - One or two free addresses in your LAN: one for nginx, one for the dashboard. They can share a network interface.
-- A network interface that supports macvlan (most wired interfaces do; Wi-Fi usually does not).
+- A network interface that supports macvlan.
 - For Let's Encrypt: a free [deSEC](https://desec.io) account for the DNS-01 challenge, and access to your domain's DNS
   records. Without it nginx serves a self-signed certificate.
 - A router where you can forward TCP 443.
@@ -334,7 +334,7 @@ written to a log of their own (`cordon.trap.log`), which only this jail reads; t
 
 ## API ingest for agents (mutual TLS)
 
-Some apps receive data from machine clients, for example agents on point-of-sale systems. For those, a site can have an
+Some apps receive data from machine clients, for example agents or connectors on other systems. For those, a site can have an
 ingest host: a separate host name (no public DNS entry needed) that accepts only:
 
 - clients with a certificate signed by your agent CA (checked against your CRL),
@@ -596,7 +596,7 @@ Was Cordon tut:
 ### Installation
 
 Voraussetzungen: ein Linux-Host mit Docker und Docker Compose v2, eine oder zwei freie Adressen im LAN, eine
-Netzwerkschnittstelle mit macvlan (die meisten kabelgebundenen; WLAN meist nicht), ein Router mit Weiterleitung von
+Netzwerkschnittstelle mit macvlan, ein Router mit Weiterleitung von
 TCP 443 und für Let's Encrypt ein kostenloses [deSEC](https://desec.io)-Konto.
 
 ```sh

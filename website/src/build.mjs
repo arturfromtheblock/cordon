@@ -49,6 +49,14 @@ function page(t) {
   </div>
 </section>
 
+<section class="grey uses" id="uses">
+  <div class="wrap">
+    <div class="dash-head"><h2 class="rv">${t.usesH}</h2><p class="big rv">${t.usesP}</p></div>
+    <ul class="use-l">${t.uses.map(([n, d, f]) => `<li class="rv"><h3>${n}</h3><p>${d}</p><p class="fn">${f}</p></li>`).join('')}</ul>
+    <p class="limits rv">${t.limits}</p>
+  </div>
+</section>
+
 <section class="paper rings" id="rings">
   <div class="wrap">
     <h2 class="rv">${t.ringsH}</h2>
@@ -105,10 +113,6 @@ function page(t) {
   <div class="wrap more-in">
     <h2 class="rv">${t.moreH}</h2>
     <div class="more-l">${t.more.map(([n, d]) => `<div class="rv"><h3>${n}</h3><p>${d}</p></div>`).join('')}</div>
-  </div>
-  <div class="wrap fit">
-    <h2 class="rv">${t.fitH}</h2>
-    <div class="fit-in"><div class="yes rv"><h3>${t.fitYes}</h3><ul>${t.yes.map((x) => `<li>${x}</li>`).join('')}</ul></div><div class="no rv"><h3>${t.fitNo}</h3><ul>${t.no.map((x) => `<li>${x}</li>`).join('')}</ul></div></div>
   </div>
 </section>
 
