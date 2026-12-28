@@ -358,10 +358,15 @@ is a path pattern, compared without regard to case after nginx has decoded the p
 | `**/` at the start | at any depth: `**/.env` also hits `/app/.env` |
 
 A new installation starts with the version control and secret file groups (`**/.git/`, `**/.env`, `**/.aws/`,
-`**/id_rsa` …). Groups for WordPress, PHP tools, admin consoles and devices, and backups can be added in one click.
+`**/id_rsa` …). More groups can be added in one click: WordPress, PHP tools and script files, admin consoles, products and
+devices, credentials and configuration files, backups and archives, AI tools, and API endpoints (only for installations
+whose applications offer none of them).
 Patterns that are too broad, hit paths ordinary visitors request or hit a path one of the sites uses (sign-in, special,
-hidden and health paths) are refused; before a rule is saved the dialog shows what it would have hit in the last
-24 hours and warns when the application answered such a request. Changing them needs the permission `ban_rules` and the
+hidden and health paths) are refused. Before a rule is saved the dialog shows what it would have hit in the last
+24 hours and says **OK** or **STOP**: STOP when the path is entered for a site, is a page or an API path of the app (read
+from its build – Next.js apps only), or was answered by an app with content in the kept request log. A redirect does not
+count, because apps with a sign-in redirect every unknown path. A template leaves stopped paths out; only a STOP from the
+request log can be overruled, for one path at a time. Rules in force that an app needs by now are marked in the table. Changing them needs the permission `ban_rules` and the
 password. The jail "Ban paths" under Bans › Rules can be switched off or set to more hits.
 
 Ban paths never apply to LAN and VPN addresses, allowlisted addresses or addresses that are already banned. Hits are
@@ -535,7 +540,7 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ```sh
 sudo ./deploy.sh              # newest signed version
-sudo ./deploy.sh v1.1.3       # a certain version, newer or older
+sudo ./deploy.sh v1.1.4       # a certain version, newer or older
 sudo ./deploy.sh --unsigned v1.1.1   # a version, commit or branch without a valid signature
 sudo ./deploy.sh --status     # what is running, what would be new
 sudo ./deploy.sh --rebuild    # rebuild and restart everything
@@ -765,7 +770,7 @@ ausnehmen, dann unter Einstellungen › System auf „An“ stellen und `sudo ./
 
 ```sh
 sudo ./deploy.sh              # neueste signierte Version
-sudo ./deploy.sh v1.1.3       # eine bestimmte Version
+sudo ./deploy.sh v1.1.4       # eine bestimmte Version
 sudo ./deploy.sh --status     # was läuft, was wäre neu
 ```
 

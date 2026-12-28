@@ -28,7 +28,7 @@ const MAX_UP = 4;
 
 const NAME = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*$/;
 const VERSION = /^(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-const CONTAINER_ID = /^[a-f0-9]{12,64}$/;
+export const CONTAINER_ID = /^[a-f0-9]{12,64}$/;
 
 /** a package name as npm allows it (also old names with capitals); as a path it can never leave node_modules */
 export const nameOk = (v) => typeof v === 'string' && v.length <= 214 && NAME.test(v) && !/^(?:node_modules|favicon\.ico)$/i.test(v);
@@ -140,7 +140,7 @@ async function pool(items, n, fn) {
 }
 
 /** the plain file `file` of the container; null = not there. Throws for everything that is there but not readable. */
-async function readFile(docker, id, file, signal, max = MAX_FILE) {
+export async function readFile(docker, id, file, signal, max = MAX_FILE) {
   let buf;
   try {
     buf = await docker('GET', `/containers/${id}/archive?path=${encodeURIComponent(file)}`, undefined, { raw: true, timeout: READ_MS, maxBytes: max + 8192, signal });
@@ -159,7 +159,7 @@ async function readPackage(docker, id, file, signal) {
   return p;
 }
 
-const nameOf = (c) => { const name = String(c?.Name ?? '').replace(/^\//, ''); return /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(name) ? name : null; };
+export const nameOf = (c) => { const name = String(c?.Name ?? '').replace(/^\//, ''); return /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(name) ? name : null; };
 const unknown = (reason, container = null) => ({ container, status: 'unknown', reason, node: null, packages: [], skipped: 0, excluded: 0, partial: false });
 
 /** What runs in one container (its inspect answer): Node version and the direct dependencies with their installed version.
@@ -243,9 +243,10 @@ export function findContainer(host, containers, networks) {
 
 /**
  * The report of GET /software. `sites`: checked sites (id, upstream); `nginx`: container whose networks count besides
- * `network`; `self`: the dashboard's container, reported with self: true.
+ * `network`; `self`: the dashboard's container, reported with self: true (left out when null). `read` and `none` say what
+ * is read from a container and what stands for one that cannot be judged (routes.mjs reads the routes the same way).
  */
-export async function softwareReport({ docker, sites, nginx, self, network = 'cordon', now = Date.now(), ms = REPORT_MS }) {
+export async function softwareReport({ docker, sites, nginx, self, network = 'cordon', now = Date.now(), ms = REPORT_MS, read: readOne = readContainer, none = unknown }) {
   const end = performance.now() + ms;
   const inspect = (id) => docker('GET', `/containers/${encodeURIComponent(id)}/json`, undefined, { timeout: READ_MS }).catch(() => null);
   const targets = new Map();
@@ -264,17 +265,17 @@ export async function softwareReport({ docker, sites, nginx, self, network = 'co
     const near = (dockerOk ? running : []).filter((c) => CONTAINER_ID.test(String(c?.Id)) && Object.keys(c.NetworkSettings?.Networks ?? {}).some((n) => networks.has(n)));
     list = (await pool(near.slice(0, MAX_CONTAINERS), PARALLEL, (c) => inspect(c.Id))).filter(Boolean);
   }
-  const one = (c) => { const left = Math.floor(end - performance.now()); return left > 0 ? readContainer(docker, c, { ms: Math.min(APP_MS, left) }) : { ...unknown('timeout'), container: nameOf(c) }; };
+  const one = (c) => { const left = Math.floor(end - performance.now()); return left > 0 ? readOne(docker, c, { ms: Math.min(APP_MS, left) }) : none('timeout', nameOf(c)); };
   const read = new Map(); // one container behind several targets is read once
   const of = (c) => { if (!read.has(c.Id)) read.set(c.Id, one(c)); return read.get(c.Id); };
-  const own = await inspect(self);
-  const mine = own ? await one(own) : unknown('docker');
+  const own = self ? await inspect(self) : null;
+  const mine = own ? await one(own) : none('docker');
   const apps = await pool([...targets], 2, async ([upstream, ids]) => {
     const host = upstream.slice(0, upstream.lastIndexOf(':')).replace(/^\[|\]$/g, '');
     const c = findContainer(host, list, networks);
-    return { upstream, self: false, sites: ids, ...(c ? await of(c) : unknown(dockerOk ? 'not_found' : 'docker')) };
+    return { upstream, self: false, sites: ids, ...(c ? await of(c) : none(dockerOk ? 'not_found' : 'docker')) };
   });
-  apps.push({ upstream: null, self: true, sites: [], ...mine });
+  if (self) apps.push({ upstream: null, self: true, sites: [], ...mine });
   return { checkedAt: new Date(now).toISOString(), apps };
 }
 

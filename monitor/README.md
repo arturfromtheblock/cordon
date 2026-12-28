@@ -143,6 +143,7 @@ log. Errors are `{error}` in neutral English without paths; validation errors ad
 | `POST /nginx/test`, `POST /nginx/reload`, `POST /cert/renew` | maintenance |
 | `GET /sites`, `POST /sites/save`, `POST /sites/delete` | sites: validate, render, `nginx -t`, reload, roll back on failure |
 | `GET /software` | installed packages and Node.js version of the app behind each site and of the dashboard, read through Docker's archive API (`control/software.mjs`); kept for 5 minutes |
+| `GET /routes` | pages and API paths of the app behind each site, from the route lists a Next.js build keeps (`control/routes.mjs`), read the same way; new ban paths are checked against them; kept for a minute |
 | `POST /sites/cert`, `GET /sites/cert-jobs` | certificate job per site (one at a time, 10 min timeout) |
 | `POST /sites/ingest-files`, `/sites/ingest-token`, `/sites/ingest-adopt` | API ingest files and token per site |
 | `GET\|POST /acme` | Let's Encrypt e-mail and ACME alias |

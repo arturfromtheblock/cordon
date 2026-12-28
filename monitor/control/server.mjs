@@ -21,6 +21,7 @@ import { recordRenewal, pruneRenewals, writeRenewals } from './renewals.mjs';
 import { probeArgs, parseProbe, probeFromError, PROBE_EXEC_MS, PROBE_MAX_BYTES, nextHealth, unknownHealth, writeHealth } from './health.mjs';
 import { readCapped } from './read-capped.mjs';
 import { cached, softwareReport } from './software.mjs';
+import { noRoutes, readRoutes } from './routes.mjs';
 import { checkUaRules, renderUaRules } from './ua-rules.mjs';
 import { checkBanPaths, defaultBanPaths, renderBanPaths, storedBanPaths } from './ban-paths.mjs';
 import { checkSite, checkStack, checkStackMerged, checkStackValue, checkIngestToken, emailOk as emailRule, normHost, renderEnvAllow, renderIngest, renderSite, siteErr, STACK_KEYS } from './sites.mjs';
@@ -2261,8 +2262,16 @@ const software = cached(async () => {
   return softwareReport({ docker, sites: await sitesLenient(await siteCtx()), nginx: NGINX, self: MONITOR_CONTAINER });
 });
 
+// the pages and API paths of those apps (routes.mjs): the dashboard checks new ban paths against them. Kept only for a
+// minute, so an app update counts soon
+const appRoutes = cached(async () => {
+  await readSitesRaw();
+  return softwareReport({ docker, sites: await sitesLenient(await siteCtx()), nginx: NGINX, self: null, ms: 15_000, read: readRoutes, none: noRoutes });
+}, 60_000);
+
 const SITE_ROUTES = {
   'GET /software': () => software(),
+  'GET /routes': () => appRoutes(),
   'GET /sites': () => sitesReport(),
   'POST /sites/save': (b, m) => serial(() => saveSite(b.site, b.isNew, m)),
   'POST /sites/delete': (b, m) => serial(() => deleteSite(b.id, m)),

@@ -9,9 +9,10 @@ import { SCHEMA } from '../lib/db.ts';
 import { migrate } from '../lib/schema.ts';
 import {
   applyBanPathOp, BanPathConflictError, BanPathError, BanPathOpError, banPathHits, banPathProblem, banPathRegex, checkBanPath, checkBanPaths,
-  cleanBanPaths, ORDINARY_PATHS, siteConflict, type BanPathSet,
+  cleanBanPaths, MAX_BAN_PATHS, ORDINARY_PATHS, siteConflict, type BanPathSet,
 } from '../lib/ban-paths.ts';
 import { BP_PRESETS, bpPresetById, bpPresetMissing } from '../lib/ban-path-presets.ts';
+import { banPathStop, parseAppRoutes, routeGaps, routeSamples, usedPathsReader } from '../lib/ban-path-check.ts';
 import { bpMessage, knownBpMessage } from '../lib/ban-path-messages.ts';
 import { BP_BUDGET_MS, bpPreview, bpRuleHits, likeFilter, uriPath } from '../lib/ban-path-preview.ts';
 import { runBanPathsOp, sitePaths, type BpAgentAnswer } from '../lib/ban-paths-run.ts';
@@ -74,6 +75,20 @@ test('templates: valid, no path twice, labels in both languages, first two = the
   for (const p of ['/.git/HEAD', '/.git/config', '/.env']) assert.ok(all.some((x) => banPathHits(x, p)), p);
 });
 
+test('templates: all groups together leave room for own rules and spare what applications and ordinary crawlers use', () => {
+  const all = BP_PRESETS.flatMap((p) => p.paths);
+  assert.ok(all.length <= MAX_BAN_PATHS - 10, String(all.length));
+  const used = ['/account', '/admin/settings', '/admin/backups', '/api/auth/callback', '/api/admin/backups/download', '/api/c/acme/export/day',
+    '/api/c/acme/documents/1/file', '/api/hooks/shop', '/api/get', '/api/version', '/api/config', '/app/_astro/page.C4T8vAtu.js', '/company/acme/settings', '/fonts/inter.woff2',
+    '/icons/icon-192.png', '/files/export.zip', '/files/report.pdf', '/help', '/login/verify', '/logout', '/start', '/.well-known/openid-configuration',
+    '/ads.txt', '/security.txt', '/autodiscover/autodiscover.xml'];
+  for (const p of used) assert.deepEqual(all.filter((x) => banPathHits(x, p)), [], p);
+  const probed = ['/index.php', '/api/test.php', '/config.php.save', '/sendgrid.env', '/.config/gcloud/credentials.db', '/gcp-sa.json', '/config/credentials.json',
+    '/appsettings.production.json', '/www.zip', '/backups/database.sql', '/sdk', '/geoserver/web/', '/_profiler/phpinfo', '/dana-na/nc/nc_gina_ver.txt',
+    '/.claude/settings.json', '/.cursor/mcp.json', '/api/v1/swagger.json', '/v1/models', '/@fs/root/.env'];
+  for (const p of probed) assert.ok(all.some((x) => banPathHits(x, p)), p);
+});
+
 test('messages: every validator message has a text in both languages', () => {
   for (const c of [...F.rules, ...F.sets]) if (!c.ok) {
     assert.ok(knownBpMessage(c.error!), c.error);
@@ -127,7 +142,7 @@ function freshDb(): DatabaseSync {
 const add = (d: DatabaseSync, ts: number, uri: string, status: number, ip: string, cc: string | null = 'US') =>
   d.prepare('INSERT INTO requests (ts, ip, cc, method, uri, status) VALUES (?, ?, ?, ?, ?, ?)').run(ts, ip, cc, 'GET', uri, status);
 
-test('preview and hits: decoded path without query, used and own-network requests counted, outside 24 h ignored', () => {
+test('preview and hits: decoded path without query, own-network requests counted, outside 24 h ignored', () => {
   assert.equal(uriPath('/%2egit//config?x=1'), '/.git/config');
   assert.equal(uriPath('/%zz/a'), '/%zz/a');
   assert.equal(likeFilter('**/.git/'), '%git%');
@@ -143,7 +158,7 @@ test('preview and hits: decoded path without query, used and own-network request
   add(d, now - 25 * 3600000, '/.git/config', 444, '203.0.113.9');
   add(d, now - 6000, '/.env', 444, '198.51.100.7');
   const p = bpPreview(d, '**/.git/', now);
-  assert.deepEqual({ n: p.n, ips: p.ips, used: p.used, own: p.own }, { n: 4, ips: 3, used: 1, own: 1 });
+  assert.deepEqual({ n: p.n, ips: p.ips, own: p.own }, { n: 4, ips: 3, own: 1 });
   assert.deepEqual(p.top[0], { path: '/.git/HEAD', n: 2 });
   assert.equal(bpPreview(d, '/.git/', now).n, 3);
   const h = bpRuleHits(d, [{ path: '/.env' }, { path: '**/.git/' }, { path: '/.git/' }], now);
@@ -234,6 +249,10 @@ test('run: password first, group paths from the server list, conflicts refused, 
     audit: (...a: unknown[]) => { audits.push(a); },
     now: () => NOW,
     sites: () => [{ id: 'main', paths: ['/login', '/wp-admin/x'] }],
+    check: async (paths: readonly string[]) => new Map(paths.flatMap((p) => {
+      const s = banPathStop(p, { sites: [{ id: 'main', paths: ['/login', '/wp-admin/x'] }], routes: [{ site: 'main', routes: ['/shop/[id]'] }], used: { paths: new Map([['/old/page', { n: 3, host: 'app.example.com' }]]), partial: false } });
+      return s ? [[p, s] as const] : [];
+    })),
     stillHas: () => true,
   };
   const me = { id: 1, email: 'me@example.com' };
@@ -244,12 +263,25 @@ test('run: password first, group paths from the server list, conflicts refused, 
   assert.equal(r.status, 200);
   assert.deepEqual(set.rules.map((x) => x.path), BP_PRESETS[0].paths);
   assert.ok(set.rules.every((x) => x.by === 'me@example.com' && x.note === 'preset'));
-  // the WordPress group hits a path the site uses → refused, nothing posted
-  const before = calls.length;
+  // the WordPress group hits a path the site uses → that one is left out, the others are added
   const w = await runBanPathsOp({ op: 'preset', group: 'wordpress', password: 'pw' }, me, deps);
-  assert.equal(w.status, 409);
-  assert.match(String(w.json.error), /main: \/wp-admin\/x/);
-  assert.equal(calls.filter((c) => c.method === 'POST').length, calls.slice(0, before).filter((c) => c.method === 'POST').length);
+  const wp = BP_PRESETS.find((p) => p.id === 'wordpress')!.paths;
+  assert.deepEqual(w, { status: 200, json: { ok: true, added: wp.length - 1, skipped: 1 } });
+  assert.ok(!set.rules.some((x) => x.path === '/wp-admin/'));
+  const again = await runBanPathsOp({ op: 'preset', group: 'wordpress', password: 'pw' }, me, deps);
+  assert.equal(again.status, 409);
+  assert.match(String(again.json.error), /main: \/wp-admin\/x/);
+  set = { rules: set.rules.slice(0, 4) };
+  // one path: a page of the app is refused for good, a path the app answered only without the person's word
+  const posts = () => calls.filter((c) => c.method === 'POST').length;
+  const before = posts();
+  const page = await runBanPathsOp({ op: 'add', rule: { path: '/shop/' }, force: true, password: 'pw' }, me, deps);
+  assert.equal(page.status, 409);
+  assert.match(String(page.json.error), /\/shop\/\[id\]/);
+  assert.equal((await runBanPathsOp({ op: 'add', rule: { path: '/old/' }, force: 'yes', password: 'pw' }, me, deps)).status, 409);
+  assert.equal(posts(), before);
+  assert.equal((await runBanPathsOp({ op: 'add', rule: { path: '/old/' }, force: true, password: 'pw' }, me, deps)).status, 200);
+  set = { rules: set.rules.slice(0, 4) };
   assert.equal((await runBanPathsOp({ op: 'remove', path: '**/.GIT/', password: 'pw' }, me, deps)).status, 200);
   assert.equal(set.rules.length, 3);
   answer = { ok: false, status: 422, data: { error: 'Duplicate rule' } };
@@ -257,4 +289,48 @@ test('run: password first, group paths from the server list, conflicts refused, 
   assert.deepEqual(f, { status: 422, json: { ok: false, error: 'Diesen Sperrpfad gibt es schon.' } });
   assert.ok(audits.some((a) => a[1] === 'Ban paths added' && a[4] === true));
   assert.ok(audits.some((a) => a[1] === 'Action refused (ban_rules)' && a[4] === false));
+});
+
+test('check: route samples – parameters, catch-all parts, groups and slots', () => {
+  assert.deepEqual(routeSamples('/'), ['/']);
+  assert.deepEqual(routeSamples('/c/[slug]/export.zip'), ['/c/x/export.zip']);
+  assert.deepEqual(routeSamples('/api/auth/[...all]'), ['/api/auth/x/x', '/api/auth/x']);
+  assert.deepEqual(routeSamples('/docs/[[...p]]'), ['/docs', '/docs/x/x', '/docs/x']);
+  assert.deepEqual(routeSamples('/(shop)/cart/@modal'), ['/cart']);
+  assert.deepEqual(routeSamples('/go/:path*'), ['/go', '/go/x/x', '/go/x']);
+  assert.deepEqual(routeSamples('/u/:id'), ['/u/x']);
+});
+
+test('check: OK or STOP – site paths, routes, content in the log; a catch-all page does not stop file names', () => {
+  const facts = {
+    sites: [{ id: 'main', paths: ['/hooks/*'] }], used: { paths: new Map([['/backup/list', { n: 2, host: 'a' }], ['/backup/x', { n: 9, host: 'b' }]]), partial: false },
+    routes: parseAppRoutes({ apps: [{ sites: ['main'], status: 'ok', routes: ['/company/[slug]/[...rest]', '/graphql', '/vpn/status'], partial: false },
+      { sites: ['cut'], status: 'ok', routes: ['/a'], partial: true }, { sites: ['two'], status: 'unknown', routes: [] }] }, ['main', 'two', 'cut']),
+  };
+  assert.deepEqual(routeGaps(facts.routes), ['two', 'cut']);
+  assert.deepEqual(banPathStop('/hooks/', facts), { why: 'site', site: 'main', path: '/hooks/*', n: 0 });
+  assert.deepEqual(banPathStop('/graphql', facts), { why: 'route', site: 'main', path: '/graphql', n: 0 });
+  assert.deepEqual(banPathStop('/VPN/', facts), { why: 'route', site: 'main', path: '/vpn/status', n: 0 });
+  assert.deepEqual(banPathStop('/company/', facts)?.why, 'route');
+  assert.deepEqual(banPathStop('/backup/', facts), { why: 'log', site: 'b', path: '/backup/x', n: 9 });
+  for (const p of ['**/*.php', '**/.env', '/geoserver/']) assert.equal(banPathStop(p, facts), null, p);
+  for (const raw of [null, {}, { apps: 'x' }, { apps: [null, { sites: 'main', status: 'ok', routes: [] }] }]) assert.deepEqual(parseAppRoutes(raw, ['main']), [{ site: 'main', routes: null }]);
+});
+
+test('check: paths in use come from content only (2xx, 304), new lines are added, deleted ones go after the rebuild', async () => {
+  const d = freshDb();
+  const st = d.prepare('INSERT INTO requests (ts, ip, method, uri, status, host) VALUES (1, ?, ?, ?, ?, ?)');
+  const req = (uri: string, status: number) => st.run('192.0.2.1', 'GET', uri, status, 'app.example.com');
+  for (const [u, s] of [['/a?x=1', 200], ['/a', 304], ['/%62', 206], ['/r', 307], ['/m', 301], ['/n', 404], ['/z', 444]] as const) req(u, s);
+  let now = 0;
+  const read = usedPathsReader(() => d, () => now, 2);
+  assert.deepEqual([...(await read()).paths], [['/a', { n: 2, host: 'app.example.com' }], ['/b', { n: 1, host: 'app.example.com' }]]);
+  req('/c', 200);
+  const [x, y] = await Promise.all([read(), read()]);
+  assert.equal(x, y);
+  assert.deepEqual([x.paths.get('/a')?.n, x.paths.get('/c')?.n], [2, 1]);
+  d.exec("DELETE FROM requests WHERE uri = '/c'");
+  now = 13 * 3600_000;
+  assert.ok(!(await read()).paths.has('/c'));
+  assert.equal((await usedPathsReader(() => d, () => 0, 2, 1)()).partial, true);
 });

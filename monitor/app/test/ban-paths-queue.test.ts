@@ -26,7 +26,7 @@ test('run: rights removed while the change waits in the queue: refused before th
     passwordOk: (_id: number, pw: string) => pw === 'pw',
     audit: (...a: unknown[]) => { audits.push(a); },
     now: () => NOW,
-    sites: () => [],
+    sites: () => [], check: async () => new Map(),
     stillHas: (id: number) => { asked.push(id); return allowed; },
   };
   const me = { id: 4, email: 'me@example.com' };

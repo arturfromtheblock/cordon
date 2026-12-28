@@ -7,6 +7,7 @@ import { makeT, type TKey, type Vars } from './i18n/index.ts';
 import { applyBanPathOp, BanPathConflictError, BanPathError, BanPathOpError, cleanBanPaths, type BanPathChange, type BanPathSet, type SitePaths } from './ban-paths.ts';
 import { BP_PRESET_NOTE, bpPresetById, bpPresetMissing } from './ban-path-presets.ts';
 import { bpMessage } from './ban-path-messages.ts';
+import type { BpStop } from './ban-path-check.ts';
 import type { Site } from './sites.ts';
 
 type Tr = (key: TKey, vars?: Vars) => string;
@@ -19,6 +20,8 @@ export interface BpDeps {
   now: () => Date;
   /** the paths the configured sites use (sign-in, special paths …) – a new pattern must not hit one */
   sites: () => SitePaths[];
+  /** the paths of a list a site needs, each with the reason (lib/ban-path-facts.ts) */
+  check: (paths: readonly string[]) => Promise<ReadonlyMap<string, BpStop>>;
   /** the person as they are now (active, password set, still holds "ban_rules"), read fresh – asked inside the queue,
    *  right before the agent write: a change that waited behind others must not outlive a lock or a role change */
   stillHas: (userId: number) => boolean;
@@ -73,6 +76,12 @@ function auditOf(c: BanPathChange): { label: string; target: string } {
   return { label, target: cut(c.paths.join(', ')) };
 }
 
+/** why a path is stopped, as a sentence */
+export function stopText(path: string, s: BpStop, t: Tr): string {
+  if (s.why === 'log') return t('bp.stop.log', { path: s.path, site: s.site || '–', n: s.n });
+  return s.why === 'route' ? t('bp.stop.route', { path: s.path, site: s.site }) : t('bp.err.site', { path, site: `${s.site}: ${s.path}` });
+}
+
 function stepUp(u: BpActor, b: Record<string, unknown>, d: BpDeps, t: Tr): BpResult | null {
   const pw = typeof b.password === 'string' && b.password.length <= 200 ? b.password : null;
   if (pw !== null && d.passwordOk(u.id, pw)) return null;
@@ -93,11 +102,19 @@ async function run(body: Record<string, unknown>, user: BpActor, d: BpDeps, t: T
   if (cur === 'unavailable') return fail(502, t('bp.err.unreadable'));
   const sites = d.sites();
   let op = body;
+  let skipped = 0;
   if (body.op === 'preset') {
     // the group's paths come from the server's own list (lib/ban-path-presets.ts), never from the browser
     const p = bpPresetById(body.group);
     if (!p) return fail(400, t('err.api.unknownAction'));
-    op = { op: 'preset', rules: bpPresetMissing(p, cur.rules).map((path) => ({ path, note: BP_PRESET_NOTE })) };
+    // what a site needs is left out, the rest of the group is added
+    const missing = bpPresetMissing(p, cur.rules);
+    const stops = await d.check(missing);
+    const free = missing.filter((path) => !stops.has(path));
+    const [first] = stops;
+    if (!free.length && first) return fail(409, stopText(first[0], first[1], t));
+    skipped = missing.length - free.length;
+    op = { op: 'preset', rules: free.map((path) => ({ path, note: BP_PRESET_NOTE })) };
   }
   let change: BanPathChange;
   try { change = applyBanPathOp(cur, op, d.now(), user.email, sites); } catch (e) {
@@ -105,6 +122,12 @@ async function run(body: Record<string, unknown>, user: BpActor, d: BpDeps, t: T
     if (e instanceof BanPathConflictError) return fail(409, t('bp.err.site', { path: e.path, site: e.site }));
     if (e instanceof BanPathOpError) return e.code === 'notFound' ? fail(404, t('bp.err.notFound')) : e.code === 'nothing' ? fail(400, t('bp.err.nothing')) : fail(400, t('err.api.unknownAction'));
     throw e;
+  }
+  if (body.op === 'add') {
+    const path = change.paths[0];
+    const stop = (await d.check([path])).get(path);
+    // a site's own path is certain; "an app answered it" can be wrong and may be overruled for this one path
+    if (stop && !(stop.why === 'log' && body.force === true)) return fail(409, stopText(path, stop, t));
   }
   const { label, target } = auditOf(change);
   if (!d.stillHas(user.id)) {
@@ -114,7 +137,7 @@ async function run(body: Record<string, unknown>, user: BpActor, d: BpDeps, t: T
   const r = await d.agent('POST', BP_AGENT.path, { rules: change.set.rules }, BP_AGENT.writeMs);
   if (r.ok && r.data.ok !== false) {
     d.audit(user.email, label, target, null, true, null);
-    return { status: 200, json: { ok: true, added: change.kind === 'add' ? change.paths.length : 0 } };
+    return { status: 200, json: { ok: true, added: change.kind === 'add' ? change.paths.length : 0, skipped } };
   }
   d.audit(user.email, label, target, null, false, r.status === 422 ? cut(String(r.data.error ?? 'refused')) : `agent answered ${r.status}`);
   return agentFailure(r, t);

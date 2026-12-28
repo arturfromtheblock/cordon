@@ -1,5 +1,5 @@
-// What a ban path matches in the request log: the preview of the "Add rule" dialog (requests, addresses, and whether the
-// application ever answered such a path or it came from the own network – then the path is in use) and the hits per rule
+// What a ban path matches in the request log: the preview of the "Add rule" dialog (requests, addresses,
+// requests from the own network; whether a site needs the path is lib/ban-path-check.ts) and the hits per rule
 // in the table. Read-only, bounded by the time index (requests_ts) and a row limit. The log stores the raw request line
 // ($request_uri); it is turned into what nginx compares (path without query, percent-decoded, "//" merged) here.
 // Anyone can put paths into the log, and one call runs on the process's only thread: matching takes time linear in a
@@ -38,8 +38,6 @@ export interface BpPreview {
   n: number;
   /** distinct addresses among them */
   ips: number;
-  /** of those: answered by the application (2xx/3xx) – the path is in use */
-  used: number;
   /** of those: from the own network (LAN/VPN) – never banned, but a sign the path is in use */
   own: number;
   top: { path: string; n: number }[];
@@ -50,9 +48,9 @@ export interface BpPreview {
 export function bpPreview(d: DatabaseSync, path: string, now: number, top = 5, budgetMs = BP_BUDGET_MS, time: BpClock = clock): BpPreview {
   const end = time() + budgetMs;
   const hits = banPathMatcher(path);
-  const rows = d.prepare("SELECT uri, status, ip, cc FROM requests WHERE ts >= ? AND ts <= ? AND uri LIKE ? ESCAPE '\\' ORDER BY ts DESC LIMIT ?")
-    .all(now - BP_WINDOW_MS, now, likeFilter(path), PREVIEW_ROWS_MAX) as unknown as { uri: string | null; status: number; ip: string; cc: string | null }[];
-  const out: BpPreview = { n: 0, ips: 0, used: 0, own: 0, top: [], partial: false };
+  const rows = d.prepare("SELECT uri, ip, cc FROM requests WHERE ts >= ? AND ts <= ? AND uri LIKE ? ESCAPE '\\' ORDER BY ts DESC LIMIT ?")
+    .all(now - BP_WINDOW_MS, now, likeFilter(path), PREVIEW_ROWS_MAX) as unknown as { uri: string | null; ip: string; cc: string | null }[];
+  const out: BpPreview = { n: 0, ips: 0, own: 0, top: [], partial: false };
   const ips = new Set<string>();
   const byPath = new Map<string, number>();
   for (const r of rows) {
@@ -61,7 +59,6 @@ export function bpPreview(d: DatabaseSync, path: string, now: number, top = 5, b
     if (!hits(p)) continue;
     out.n++;
     ips.add(r.ip);
-    if (r.status >= 200 && r.status < 400) out.used++;
     if (r.cc === 'LAN' || r.cc === 'VPN') out.own++;
     byPath.set(p, (byPath.get(p) ?? 0) + 1);
   }

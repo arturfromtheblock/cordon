@@ -1,7 +1,7 @@
 'use client';
 // Bans › Ban paths: the templates, the rules as a table and the "Add path" dialog with its preview (what the pattern
-// would have hit in the last 24 hours, and whether the application answered such a path or it came from the own
-// network). Every change asks for the password; the server checks the permission "ban_rules", the pattern and the
+// would have hit in the last 24 hours) and OK or STOP: does a site need the path (lib/ban-path-check.ts). A template
+// leaves stopped paths out, and rules in force that an app needs by now are marked in the table. Every change asks for the password; the server checks the permission "ban_rules", the pattern and the
 // sites' own paths again (lib/ban-paths-run.ts). Dates and hit figures come formatted from the server.
 import { useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -11,7 +11,22 @@ import { StepUpButton, StepUpDialog, send } from './StepUp';
 
 export interface BpRow { path: string; note: string; hits: string; added: string }
 export interface BpPresetView { id: string; label: string; missing: string[] }
-interface Preview { n: number; ips: number; used: number; own: number; top: { path: string; n: number }[]; partial: boolean; problem: string | null }
+interface Stop { path: string; why: string; text: string }
+interface Check { stops: Stop[]; gaps: string[]; unsure: boolean }
+interface Preview extends Check { n: number; ips: number; own: number; top: { path: string; n: number }[]; partial: boolean; problem: string | null }
+
+const checkOf = (d: Partial<Check>): Check => ({ stops: Array.isArray(d.stops) ? d.stops : [], gaps: Array.isArray(d.gaps) ? d.gaps : [], unsure: d.unsure === true });
+
+/** what the check could not look at: apps without a readable list of their paths, a log with too many different ones */
+function Gaps({ check }: { check: Check }) {
+  const { t } = useT();
+  return (
+    <>
+      {check.gaps.length ? <span className="small faint">{t('bp.check.gaps', { sites: check.gaps.join(', ') })}</span> : null}
+      {check.unsure ? <span className="small c-warn">{t('bp.check.unsure')}</span> : null}
+    </>
+  );
+}
 
 function AddPath({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded: (path: string) => void }) {
   const { t, f } = useT();
@@ -20,6 +35,7 @@ function AddPath({ open, onClose, onAdded }: { open: boolean; onClose: () => voi
   const [note, setNote] = useState('');
   const [preview, setPreview] = useState<Preview | null>(null);
   const [failed, setFailed] = useState(false);
+  const [force, setForce] = useState(false);
   const seq = useRef(0);
   const value = path.trim();
 
@@ -27,7 +43,7 @@ function AddPath({ open, onClose, onAdded }: { open: boolean; onClose: () => voi
   useEffect(() => {
     if (!open) return;
     const mine = ++seq.current;
-    setFailed(false);
+    setFailed(false); setForce(false);
     if (value.length < BP_PATH_MIN) { setPreview(null); return; }
     const id = window.setTimeout(async () => {
       try {
@@ -35,7 +51,7 @@ function AddPath({ open, onClose, onAdded }: { open: boolean; onClose: () => voi
         const d = (await res.json()) as Partial<Preview> & { ok?: boolean };
         if (mine !== seq.current) return;
         if (!res.ok || d.ok === false || typeof d.n !== 'number' || !Array.isArray(d.top)) { setPreview(null); setFailed(true); return; }
-        setPreview({ n: d.n, ips: d.ips ?? 0, used: d.used ?? 0, own: d.own ?? 0, top: d.top, partial: d.partial === true, problem: typeof d.problem === 'string' ? d.problem : null });
+        setPreview({ n: d.n, ips: d.ips ?? 0, own: d.own ?? 0, top: d.top, ...checkOf(d), partial: d.partial === true, problem: typeof d.problem === 'string' ? d.problem : null });
       } catch {
         if (mine === seq.current) { setPreview(null); setFailed(true); }
       }
@@ -44,9 +60,9 @@ function AddPath({ open, onClose, onAdded }: { open: boolean; onClose: () => voi
   }, [open, value]);
 
   const add = async (password: string) => {
-    const r = await send('/api/ban-paths', 'POST', { op: 'add', rule: { path: value, note: note.trim() }, password });
+    const r = await send('/api/ban-paths', 'POST', { op: 'add', rule: { path: value, note: note.trim() }, force, password });
     if (!r.ok) return r.error;
-    setPath(''); setNote(''); setPreview(null);
+    setPath(''); setNote(''); setPreview(null); setForce(false);
     onAdded(value);
     return null;
   };
@@ -66,7 +82,15 @@ function AddPath({ open, onClose, onAdded }: { open: boolean; onClose: () => voi
             {preview && !preview.problem ? (
               <>
                 <span className={preview.n > 0 ? '' : 'faint'}>{t('bp.preview', { n: f.n(preview.n), ips: f.n(preview.ips) })}</span>
-                {preview.used > 0 ? <span className="error">{t('bp.previewUsed', { n: f.n(preview.used) })}</span> : null}
+                {preview.stops.length ? (
+                  <>
+                    <span><span className="badge bad">{t('bp.check.stop')}</span> {preview.stops[0].text}</span>
+                    {preview.stops[0].why === 'log' ? (
+                      <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}><input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} /> {t('bp.check.force')}</label>
+                    ) : null}
+                  </>
+                ) : <span><span className="badge ok">{t('bp.check.ok')}</span> {t('bp.check.okText')}</span>}
+                <Gaps check={preview} />
                 {preview.own > 0 ? <span className="c-warn">{t('bp.previewOwn', { n: f.n(preview.own) })}</span> : null}
                 {preview.partial ? <span className="c-warn">{t('bp.previewPartial')}</span> : null}
                 {preview.top.length ? (
@@ -87,18 +111,45 @@ function AddPath({ open, onClose, onAdded }: { open: boolean; onClose: () => voi
   );
 }
 
+async function loadCheck(query: string): Promise<Check | null> {
+  try {
+    const res = await fetch(`/api/ban-paths?${query}`, { cache: 'no-store' });
+    const d = (await res.json()) as Partial<Check> & { ok?: boolean };
+    return res.ok && d.ok === true ? checkOf(d) : null;
+  } catch { return null; }
+}
+
 export function BanPathsAdmin({ rows, presets, canEdit, max }: { rows: BpRow[]; presets: BpPresetView[]; canEdit: boolean; max: number }) {
   const router = useRouter();
   const { t } = useT();
   const [adding, setAdding] = useState(false);
   const [group, setGroup] = useState<BpPresetView | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [groupCheck, setGroupCheck] = useState<Check | 'failed' | null>(null);
+  const [needed, setNeeded] = useState<ReadonlyMap<string, string>>(new Map());
   const full = rows.length >= max;
 
-  const change = async (payload: Record<string, unknown>, done: string) => {
+  // the rules in force, checked after the page is there (reading the apps can take a few seconds)
+  const inForce = rows.map((r) => r.path).join(' ');
+  useEffect(() => {
+    let live = true;
+    void loadCheck('check=rules').then((c) => { if (live && c) setNeeded(new Map(c.stops.map((s) => [s.path, s.text]))); });
+    return () => { live = false; };
+  }, [inForce]);
+  const groupId = group?.id ?? null;
+  useEffect(() => {
+    if (!groupId) return;
+    let live = true;
+    setGroupCheck(null);
+    void loadCheck(`group=${encodeURIComponent(groupId)}`).then((c) => { if (live) setGroupCheck(c ?? 'failed'); });
+    return () => { live = false; };
+  }, [groupId]);
+  const stopped = new Set(groupCheck && groupCheck !== 'failed' ? groupCheck.stops.map((s) => s.path) : []);
+
+  const change = async (payload: Record<string, unknown>, done: string | ((d: Record<string, unknown>) => string)) => {
     const r = await send('/api/ban-paths', 'POST', payload);
     if (!r.ok) return r.error;
-    setMsg(done);
+    setMsg(typeof done === 'string' ? done : done(r.data));
     router.refresh();
     return null;
   };
@@ -121,10 +172,22 @@ export function BanPathsAdmin({ rows, presets, canEdit, max }: { rows: BpRow[]; 
         description={group ? (
           <div className="uar-form">
             <span>{t('bp.presetDesc')}</span>
-            <span className="mono" style={{ overflowWrap: 'anywhere' }}>{group.missing.join('  ')}</span>
+            <span className="mono" style={{ overflowWrap: 'anywhere' }}>{group.missing.filter((p) => !stopped.has(p)).join('  ')}</span>
+            <div className="uar-preview" role="status">
+              {groupCheck === null ? <span className="faint">{t('bp.check.running')}</span> : null}
+              {groupCheck === 'failed' ? <span className="c-warn">{t('bp.check.failed')}</span> : null}
+              {groupCheck && groupCheck !== 'failed' ? (
+                <>
+                  {groupCheck.stops.length < group.missing.length
+                    ? <span><span className="badge ok">{t('bp.check.ok')}</span> {t('bp.check.groupOk', { n: group.missing.length - groupCheck.stops.length })}</span> : null}
+                  {groupCheck.stops.map((s) => <span key={s.path}><span className="badge bad">{t('bp.check.stop')}</span> <span className="mono">{s.path}</span> – {s.text}</span>)}
+                  <Gaps check={groupCheck} />
+                </>
+              ) : null}
+            </div>
           </div>
         ) : undefined}
-        onConfirm={(password) => change({ op: 'preset', group: group?.id, password }, t('bp.presetAdded', { n: group?.missing.length ?? 0 }))} />
+        onConfirm={(password) => change({ op: 'preset', group: group?.id, password }, (d) => t('bp.presetAdded', { n: Number(d.added) || 0 }) + (Number(d.skipped) > 0 ? ` ${t('bp.presetSkipped', { n: Number(d.skipped) })}` : ''))} />
 
       {rows.length === 0 ? <p className="empty">{t('bp.empty')}</p> : (
         <table className="t stack uar-t">
@@ -132,7 +195,9 @@ export function BanPathsAdmin({ rows, presets, canEdit, max }: { rows: BpRow[]; 
           <tbody>
             {rows.map((r) => (
               <tr key={r.path}>
-                <td className="mono uar-text full">{r.path}</td>
+                <td className="uar-text full"><span className="mono">{r.path}</span>{needed.has(r.path) ? (
+                  <span className="small" style={{ display: 'block' }}><span className="badge bad">{t('bp.check.stop')}</span> {needed.get(r.path)}</span>
+                ) : null}</td>
                 <td className="right nowrap">{r.hits}<span className="faint small"> {t('bp.hitsUnit')}</span></td>
                 <td className="muted uar-note">{r.note || <span className="faint">–</span>}</td>
                 <td className="muted small" style={{ overflowWrap: 'anywhere' }}>{r.added}</td>

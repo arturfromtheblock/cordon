@@ -90,6 +90,7 @@ export function demoAgent(method: 'GET' | 'POST', p: string, now: number = Date.
     case '/update/status': return ok(updates(now));
     case '/ua-rules': return ok({ ...demoUaRules(now) });
     case '/ban-paths': return ok({ ...demoBanPaths(now) });
+    case '/routes': return ok({ apps: [{ sites: ['app'], status: 'ok', routes: ['/', '/login', '/orders/[id]', '/api/orders', '/reports'], partial: false }] });
     case '/backup': return ok(backup(now));
     case '/botcheck': return ok({ available: true, key: true });
     default: return { ok: false, status: 404, data: { error: DEMO_REFUSED, demo: true } };
