@@ -34,8 +34,9 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: sudo apt-get update -q && sudo apt-get install -yq age
+      # as root, like the agent in its container: it hands files to the group nginx, which only root may do
       - name: Tests of the control agent and the shell scripts
-        run: node --test '../control/test/*.test.mjs'
+        run: sudo "$(command -v node)" --test '../control/test/*.test.mjs'
       - run: npm audit --omit=dev
       - run: npm run build
   scripts:
