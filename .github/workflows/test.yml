@@ -59,7 +59,10 @@ jobs:
       - run: docker build --pull -t cordon-nginx:test nginx
       # the signature deploy.sh insists on before it uses this base image: a change on their side shows up here first
       - name: The OWASP base image is signed by the project
-        run: sh ./verify-image.sh "$(docker image inspect -f '{{index .RepoDigests 0}}' owasp/modsecurity-crs:nginx-alpine)"
+        # BuildKit does not keep the base image of the build above, so it is fetched by name first
+        run: |
+          docker pull -q owasp/modsecurity-crs:nginx-alpine
+          sh ./verify-image.sh "$(docker image inspect -f '{{index .RepoDigests 0}}' owasp/modsecurity-crs:nginx-alpine)"
       - run: docker build --pull -t cordon-monitor:test monitor/app
       - run: docker build --pull -t cordon-control:test monitor/control
       - name: The agent image has the tools for signatures and backups
