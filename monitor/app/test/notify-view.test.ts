@@ -39,7 +39,7 @@ test('resultView: sent, failed with its kind, retry, waiting, held and digested 
   assert.equal(resultView({ status: 'failed', error: 'tls', next_try: null }, de).text, 'fehlgeschlagen: TLS');
 });
 
-test('eventLabel: the eight events, test and digest translated; an unknown event as it is', () => {
+test('eventLabel: the events, test and digest translated; an unknown event as it is', () => {
   assert.equal(eventLabel('target_down', en.t), 'Target not reachable');
   assert.equal(eventLabel('login_failures', de.t), 'Fehlgeschlagene Anmeldungen am Dashboard');
   assert.equal(eventLabel('digest', en.t), 'Quiet hours summary');

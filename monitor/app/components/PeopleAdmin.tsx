@@ -13,6 +13,8 @@ export interface PersonView {
   id: number; email: string; roleId: number | null; role: string | null;
   status: 'active' | 'disabled' | 'must_change';
   lastLogin: string | null; lastIp: string | null; passkeys: number;
+  /** the role allows sign-in only with a passkey: a reset removes the old ones */
+  passkeyRule: boolean;
   sessions: { id: string; agent: string | null; ip: string | null; signedIn: string; active: string }[];
   activity: { when: string; action: string; target: string | null; ok: boolean }[];
 }
@@ -151,7 +153,7 @@ function PersonCard({ p, me, roles, delivery }: { p: PersonView; me: boolean; ro
       {me ? <p className="small faint">{t('ppl.ownAccount')}</p> : (
         <div className="pcard-acts">
           <StepUpButton label={t('ppl.resetButton')} buttonClass="btn sm" disabled={p.status === 'disabled'} title={t('ppl.resetTitle', { email: p.email })}
-            description={t(delivery === 'link_mail' ? 'ppl.resetTextMail' : 'ppl.resetText')}
+            description={t(p.passkeyRule ? 'ppl.resetRule' : delivery === 'link_mail' ? 'ppl.resetTextMail' : 'ppl.resetText')}
             confirmLabel={t('ppl.resetConfirm')} variant="danger" onConfirm={act('reset')} />
           {p.status === 'disabled' ? (
             <StepUpButton label={t('ppl.enableButton')} buttonClass="btn sm" title={t('ppl.enableTitle', { email: p.email })} description={t('ppl.enableText')} confirmLabel={t('ui.enable')} onConfirm={act('enable')} />

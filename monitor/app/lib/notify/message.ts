@@ -56,6 +56,7 @@ function facts(t: Translate, f: Finding): Facts {
     case 'login_failures':
       return { site: null, vars: { count: num(d.count), minutes: num(d.minutes) } };
     case 'dns_failover':
+    case 'backup_overdue':
       return { site: null, vars: {} };
   }
 }

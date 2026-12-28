@@ -61,6 +61,8 @@ export const deA: Record<keyof typeof enA, string> = {
   'login.password': 'Passwort',
   'login.signingIn': 'Anmeldung …',
   'login.hint': 'Nach 5 Fehlversuchen ist die Anmeldung 15 Minuten pausiert.',
+  'login.hintRule': 'Manche Rollen können sich nur mit Passkey anmelden. Falls keiner mehr funktioniert, hilft auf dem Server sudo ./cordon.sh passkey-rule off.',
+  'login.ruleNoHttps': '{reason} Rollen mit Passkey-Pflicht können sich so lange nicht anmelden. Auf dem Server erlaubt sudo ./cordon.sh passkey-rule off das Passwort wieder.',
   'invite.title': 'Cordon beitreten',
   'invite.lead': 'Dies ist eine Einladung zu Cordon. Passwort festlegen, um sich anzumelden.',
   'reset.title': 'Neues Passwort festlegen',

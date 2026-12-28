@@ -4,6 +4,7 @@ import path from 'node:path';
 import { CORDON_CONTROL } from './paths';
 import { isDemo } from './demo-flag.ts';
 import { demoAgent } from './demo-agent.ts';
+import { parseBackup, type BackupStatus } from './backup.ts';
 import type { UpdateStatus } from './updates.ts';
 
 const URL_BASE = process.env.CONTROL_URL || 'http://cordon-control:7070';
@@ -72,6 +73,11 @@ export async function updateStatus(fresh = false): Promise<UpdateStatus | null> 
   const value = r.ok ? r.data : null;
   gu.__cordonUpdates = { at: Date.now(), value };
   return value;
+}
+/** state of the encrypted backup (Settings › Backup) – null when the agent does not answer or knows no backups yet */
+export async function backupStatus(): Promise<BackupStatus | null> {
+  const r = await agent('GET', '/backup', undefined, 15000);
+  return r.ok ? parseBackup(r.data) : null;
 }
 /** after an update action: the next look asks the agent again */
 export function forgetUpdateStatus() { gu.__cordonUpdates = undefined; }

@@ -2,22 +2,30 @@
 # ─────────────────────────────────────────────────────────────
 # Update or roll back Cordon (proxy stack and dashboard) on the server
 #
-#   sudo ./deploy.sh              → latest state from GitHub (main)
-#   sudo ./deploy.sh v0.2.0       → specific version (tag)
-#   sudo ./deploy.sh 4be350a      → specific commit (rollback)
+#   sudo ./deploy.sh              → newest signed version on GitHub
+#   sudo ./deploy.sh v1.1.2       → specific version (tag), newer or older
+#   sudo ./deploy.sh --unsigned X → version, commit or branch X without a valid signature (e.g. a version before v1.1.2
+#                                   or origin/main) – only by hand on this server, never from the dashboard
 #   sudo ./deploy.sh --rebuild    → rebuild and restart the current state completely (e.g. the first time)
 #   sudo ./deploy.sh --status     → shows what is running and what would be new
 #   sudo ./deploy.sh --pull       → same version, newest base images: pulls acme.sh and Fail2Ban, rebuilds the own images
 #                                   with fresh bases (OWASP nginx/CRS, Node) and recreates everything
-#   sudo ./deploy.sh --tags       → fetches and lists the versions on GitHub ("TAG vX.Y.Z" lines), changes nothing
+#   sudo ./deploy.sh --tags       → fetches and lists the versions on GitHub, changes nothing ("TAG vX.Y.Z"; a newer
+#                                   version without a valid signature is listed as "UNSIGNED vX.Y.Z" instead)
 #   sudo ./deploy.sh --check      → --tags plus the base images: pulls them and says per image whether the running
 #                                   stack uses an older one ("IMAGE <name> new|current|error"); nothing is recreated
 #   Both are also started from the dashboard (Control › Updates) through the control agent.
+#
+# Signatures: a version is installed only when its tag is signed with a key from release-signers. The check
+# (verify-release.sh) and the key list are those of the version running now, never of the one to be installed – whoever
+# gets hold of the GitHub account cannot bring their own key. Going back after a failed update needs no check.
 #
 # Steps:
 #   1. build the images that changed – the running version stays untouched (build error → nothing happens)
 #   2. back up the monitor database (monitor/data/backups, the last 10 are kept); if the monitor is running and the
 #      backup fails, the update stops here (nothing changed yet) – people and roles cannot be rebuilt from the logs
+#      and, once the encrypted backup is set up (Settings › Backup), make one of those too (backup.sh; if it fails, the
+#      update goes on – a missing backup drive must not hold up a security fix)
 #   3. switch the code
 #   4. proxy stack (only if nginx/, modsecurity/, fail2ban/ or docker-compose.yml changed): recreate nginx and
 #      Fail2Ban, check the nginx configuration and health
@@ -131,15 +139,56 @@ fi
 
 # ── Determine versions ───────────────────────────────────────
 log "Fetching from GitHub"
-asowner git fetch --tags --force --prune origin
+asowner git fetch --no-tags --force --prune origin
+asowner git fetch --no-tags --force origin '+refs/tags/v*:refs/tags/v*'   # only names of versions
 
-TARGET="${1:-origin/main}"
-CURRENT=$(asowner git rev-parse --short HEAD)
+TARGET="${1:-}"
+# Commits go to Git only with all 40 characters: a shorter one is also looked up as a name, and whoever holds the GitHub
+# account can publish a tag that is named like it. short() is for the screen, image tags and file names.
+CURRENT=$(asowner git rev-parse HEAD)
+short() { printf '%s\n' "$1" | cut -c1-12; }
+UNSIGNED=0
+if [ "$TARGET" = "--unsigned" ]; then
+  UNSIGNED=1; TARGET="${2:-}"
+  case "$TARGET" in ""|-*) echo "Which one?  sudo ./deploy.sh --unsigned v1.1.1   (or a commit, or origin/main)"; exit 1;; esac
+fi
+
+# version names on GitHub, newest first
+release_tags() { asowner git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -E '^v[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$' | head -n 30; }
+# newer A B → 0 when version A is higher than B (B empty = unknown: everything counts as newer)
+newer() {
+  [ -n "$2" ] || return 0
+  printf '%s %s\n' "${1#v}" "${2#v}" | awk '{ split($1, a, "."); split($2, b, "."); for (i = 1; i <= 3; i++) if (a[i] + 0 != b[i] + 0) exit !(a[i] + 0 > b[i] + 0); exit 1 }'
+}
+# verified TAG → prints its commit; the reason goes to standard error (checked by the version running now, see the header)
+verified() { sh ./verify-release.sh "$1"; }
+# version_of COMMIT → its version name: what was installed here (data/.release, written below), else a signed tag on it,
+# else what the names on GitHub say (those can be moved), "v1.1.2-3-g1a2b3c4" for commits after a version, else the commit
+version_of() {
+  if [ -f data/.release ] && [ ! -L data/.release ]; then
+    v=$(sed -n "s/^$1 \(v[0-9]*\.[0-9]*\.[0-9]*[0-9a-z-]*\)\$/\1/p" data/.release | tail -n 1)
+    [ -z "$v" ] || { echo "$v"; return 0; }
+  fi
+  for v in $(asowner git tag --points-at "$1" -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname 2>/dev/null | grep -E '^v[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$' | head -n 5); do
+    [ "$(verified "$v" 2>/dev/null)" != "$1" ] || { echo "$v"; return 0; }
+  done
+  v=$(asowner git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' "$1" 2>/dev/null | grep -E '^v[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(-[0-9]+-g[0-9a-f]+)?$' || true)
+  echo "${v:-$(short "$1")}"
+}
+HAVE=$(version_of "$CURRENT")
+# the version the running code is based on (v1.1.2 also for commits after it), empty when unknown
+RUNNING=$(printf '%s\n' "$HAVE" | grep -Eo '^v[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}' || true)
+# included COMMIT → 0 when the running code already contains it: never an update, whatever the version is called
+included() { asowner git merge-base --is-ancestor "$1" "$CURRENT" 2>/dev/null; }
 
 if [ "$TARGET" = "--status" ]; then
-  echo "Code:       $CURRENT  $(asowner git log -1 --format='%s (%cr)' HEAD)"
+  echo "Code:       $(short "$CURRENT")  $(asowner git log -1 --format='%s (%cr)' HEAD)"
   echo "nginx:      $(label cordon-nginx)"
   echo "Monitor:    $( [ "$MON" = 1 ] && label cordon-monitor || echo 'not set up')"
+  for t in $(release_tags); do
+    newer "$t" "$RUNNING" || break
+    if why=$(verified "$t" 2>&1); then included "$why" || echo "Version:    $t is available (signed)"; else echo "Version:    $why – not installed"; fi
+  done
   echo "GitHub:     $(asowner git rev-parse --short origin/main)  $(asowner git log -1 --format='%s (%cr)' origin/main)"
   echo "New since then:"
   asowner git log --oneline HEAD..origin/main || true
@@ -148,6 +197,11 @@ if [ "$TARGET" = "--status" ]; then
   pending_hint
   exit 0
 fi
+
+# compose_image FILE SERVICE → the image the compose file names for a service ("" when it is not a plain image name)
+compose_image() {
+  awk -v s="  $2:" '$0 == s { on = 1; next } on && /^  [^ ]/ { exit } on && $1 == "image:" { print $2; exit }' "$1" | grep -E '^[a-z0-9][A-Za-z0-9._/:@-]*$' || true
+}
 
 # ── Checks for the dashboard (machine-readable lines, nothing is changed in the running stack) ─────────────
 # image_layers IMAGE → its layer digests, one per line
@@ -177,24 +231,35 @@ base_state() {
   done
   echo "IMAGE $name current $vers"
 }
-# pulled_state NAME CONTAINER → pulls the container's image tag; new when the running container uses an older image
+# pulled_state NAME CONTAINER SERVICE → pulls the image docker-compose.yml names for the service (a fixed version and
+# digest); new when the running container still uses another one
 pulled_state() {
-  name=$1; ref=$(docker inspect -f '{{.Config.Image}}' "$2" 2>/dev/null || true)
+  name=$1; ref=$(compose_image docker-compose.yml "$3")
   [ -n "$ref" ] && docker pull -q "$ref" >/dev/null 2>&1 || { echo "IMAGE $name error"; return 0; }
   running=$(docker inspect -f '{{.Image}}' "$2" 2>/dev/null || true)
   vers="$(img_version "$running") $(img_version "$ref")"
   if [ "$running" = "$(docker image inspect -f '{{.Id}}' "$ref")" ]; then echo "IMAGE $name current $vers"; else echo "IMAGE $name new $vers"; fi
 }
 if [ "$TARGET" = "--tags" ] || [ "$TARGET" = "--check" ]; then
-  # the running code, then the version tags, newest first
-  echo "CURRENT $(asowner git describe --tags --always HEAD 2>/dev/null || echo "$CURRENT")"
-  asowner git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -E '^v[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$' | head -n 30 | sed 's/^/TAG /'
+  # the running code, then the version tags, newest first. TAG = can be installed: a version newer than the running one
+  # is only listed as such when its signature is valid. At most 5 are checked – a flood of tags must not block this.
+  echo "CURRENT $HAVE"
+  n=0
+  for t in $(release_tags); do
+    if newer "$t" "$RUNNING"; then
+      n=$((n + 1))
+      why="$t: not checked"
+      if [ "$n" -le 5 ] && why=$(verified "$t" 2>&1); then echo "TAG $t"; else echo "UNSIGNED $t"; echo "$why"; fi
+    else
+      echo "TAG $t"
+    fi
+  done
   if [ "$TARGET" = "--check" ]; then
     # base images: pulled now (the running stack is untouched – "Update images" then only recreates)
     log "Checking base images"
     base_state nginx "$(sed -n 's/^FROM \([^ ]*\).*/\1/p' nginx/Dockerfile | head -n 1)" cordon-nginx:local
-    pulled_state fail2ban cordon-fail2ban
-    pulled_state acme cordon-acme
+    pulled_state fail2ban cordon-fail2ban fail2ban
+    pulled_state acme cordon-acme acme
     [ "$MON" = 1 ] && base_state node "$(sed -n 's/^ARG NODE_IMAGE=//p' monitor/app/Dockerfile | head -n 1)" cordon-monitor:latest cordon-control:latest
   fi
   exit 0
@@ -204,8 +269,37 @@ REBUILD=0; PULL=0
 if [ "$TARGET" = "--rebuild" ]; then REBUILD=1; TARGET=HEAD; fi
 if [ "$TARGET" = "--pull" ]; then REBUILD=1; PULL=1; TARGET=HEAD; fi
 
-NEW=$(asowner git rev-parse --short "$TARGET^{commit}" 2>/dev/null) || { echo "Unknown version: $TARGET"; exit 1; }
-VERSION=$(asowner git describe --tags --always "$NEW" 2>/dev/null || echo "$NEW")
+if [ -z "$TARGET" ]; then
+  # no argument: the newest signed version, never an older one than the running code
+  n=0
+  for t in $(release_tags); do
+    n=$((n + 1)); { newer "$t" "$RUNNING" && [ "$n" -le 5 ]; } || break
+    if why=$(verified "$t" 2>&1); then included "$why" && continue; TARGET=$t; break; fi
+    echo "Skipped: $why"
+  done
+  [ -n "$TARGET" ] || TARGET=HEAD
+fi
+if [ "$TARGET" = HEAD ]; then
+  COMMIT=$(asowner git rev-parse HEAD)   # the running code – nothing new to check
+elif [ "$UNSIGNED" = 1 ]; then
+  COMMIT=$(asowner git rev-parse -q --verify "$TARGET^{commit}" 2>/dev/null) || { echo "Unknown version: $TARGET"; exit 1; }
+  echo "NOTE: $TARGET is installed without checking its signature (--unsigned)."
+elif printf '%s\n' "$TARGET" | grep -Eq '^v[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$'; then
+  # the commit comes out of the signed text, not from looking the name up a second time
+  if ! COMMIT=$(verified "$TARGET"); then
+    echo "Not installed – nothing was changed. Only versions signed by the maintainer are installed (release-signers)."
+    echo "If you know why (e.g. a version before v1.1.2):  sudo ./deploy.sh --unsigned $TARGET"
+    exit 1
+  fi
+else
+  echo "$TARGET is not a version. A commit or branch has no signature to check – if you want it anyway:"
+  echo "  sudo ./deploy.sh --unsigned $TARGET"
+  exit 1
+fi
+NEW=$(asowner git rev-parse -q --verify "$COMMIT^{commit}" 2>/dev/null) || { echo "Unknown version: $TARGET"; exit 1; }
+case $TARGET in v[0-9]*.[0-9]*.[0-9]*) VERSION=$TARGET ;; *) VERSION=$(version_of "$NEW") ;; esac
+printf '%s\n' "$VERSION" | grep -Eq '^[A-Za-z0-9.-]{1,64}$' || VERSION=$(short "$NEW")
+TAG=$(short "$NEW")   # of the images built here
 
 if [ -n "$(asowner git status --porcelain)" ]; then
   echo "Aborted: the folder has local changes that are not in Git:"
@@ -228,7 +322,7 @@ if [ "$STACK" = 0 ] && [ "$MONUP" = 0 ] && [ "$CURRENT" = "$NEW" ]; then
   exit 0
 fi
 if [ "$CURRENT" != "$NEW" ]; then
-  echo "Switching from $CURRENT to $NEW ($VERSION):"
+  echo "Switching from $(short "$CURRENT") to $TAG ($VERSION):"
   if asowner git merge-base --is-ancestor "$CURRENT" "$NEW"; then asowner git log --oneline "$CURRENT..$NEW"; else echo "(going back / other branch – rollback)"; fi
 fi
 echo "Proxy stack: $( [ "$STACK" = 1 ] && echo 'will be updated' || echo 'unchanged')$( [ "$NGINX_IMG" = 1 ] && echo ' (new nginx image)')"
@@ -244,16 +338,25 @@ if [ "$PULL" = 1 ]; then
 fi
 if [ "$NGINX_IMG" = 1 ]; then
   log "Building nginx image $VERSION"
-  docker build --pull --label cordon.version="$VERSION" -t "cordon-nginx:$NEW" "$BUILD/nginx" || fail_build
+  docker build --pull --label cordon.version="$VERSION" -t "cordon-nginx:$TAG" "$BUILD/nginx" || fail_build
 fi
 if [ "$MONUP" = 1 ]; then
-  if docker image inspect "cordon-monitor:$NEW" >/dev/null 2>&1 && docker image inspect "cordon-control:$NEW" >/dev/null 2>&1 && [ "$REBUILD" = 0 ]; then
-    log "Monitor images $NEW are already built – reusing them"
+  if docker image inspect "cordon-monitor:$TAG" >/dev/null 2>&1 && docker image inspect "cordon-control:$TAG" >/dev/null 2>&1 && [ "$REBUILD" = 0 ]; then
+    log "Monitor images $TAG are already built – reusing them"
   else
     log "Building monitor images $VERSION (takes a few minutes the first time)"
-    docker build --pull --build-arg APP_VERSION="$VERSION" --label cordon.version="$VERSION" -t "cordon-monitor:$NEW" "$BUILD/monitor/app" || fail_build
-    docker build --pull --build-arg APP_VERSION="$VERSION" --label cordon.version="$VERSION" -t "cordon-control:$NEW" "$BUILD/monitor/control" || fail_build
+    docker build --pull --build-arg APP_VERSION="$VERSION" --label cordon.version="$VERSION" -t "cordon-monitor:$TAG" "$BUILD/monitor/app" || fail_build
+    docker build --pull --build-arg APP_VERSION="$VERSION" --label cordon.version="$VERSION" -t "cordon-control:$TAG" "$BUILD/monitor/control" || fail_build
   fi
+fi
+# Fail2Ban and acme.sh come from Docker Hub in the exact version docker-compose.yml names: fetched now, so a failed
+# download stops here and not between the old and the new stack
+if [ "$STACK" = 1 ]; then
+  for svc in fail2ban acme; do
+    img=$(compose_image "$BUILD/docker-compose.yml" "$svc")
+    [ -n "$img" ] || continue
+    docker image inspect "$img" >/dev/null 2>&1 || { log "Fetching the $svc image"; docker pull "$img" || fail_build; }
+  done
 fi
 rm -rf "$BUILD"
 
@@ -269,7 +372,7 @@ if [ "$MONUP" = 1 ] && [ "$(docker inspect -f '{{.State.Running}}' cordon-monito
   else
     MONUP_BACKUP=1
   fi
-  NAME="monitor-$(date +%Y%m%d-%H%M%S)-vor-$NEW.db"
+  NAME="monitor-$(date +%Y%m%d-%H%M%S)-vor-$TAG.db"
   if [ "$MONUP_BACKUP" = 1 ] && mon exec -T monitor node -e "const fs=require('fs');fs.mkdirSync('/data/backups',{recursive:true,mode:0o700});fs.chmodSync('/data/backups',0o700);process.umask(0o077);new (require('node:sqlite').DatabaseSync)('/data/monitor.db').exec(\"VACUUM INTO '/data/backups/$NAME'\");fs.chmodSync('/data/backups/$NAME',0o600)"; then
     BACKUP="monitor/data/backups/$NAME"
     echo "Saved: $BACKUP ($(du -h "$BACKUP" | cut -f1))"
@@ -287,6 +390,13 @@ if [ "$MONUP" = 1 ] && [ "$(docker inspect -f '{{.State.Running}}' cordon-monito
     i=$((i + 1)); [ "$i" -le 10 ] && continue
     p="monitor/data/backups/$f"; [ -f "$p" ] && [ ! -L "$p" ] && rm -f -- "$p"
   done || true
+fi
+
+if [ -f data/agent/backup.env ] && [ -f backup.sh ]; then
+  log "Encrypted backup"
+  # with a limit: a network drive that no longer answers must not hold the update
+  if command -v timeout >/dev/null 2>&1; then timeout 900 sh ./backup.sh || BACKUP_NOTE=1; else sh ./backup.sh || BACKUP_NOTE=1; fi
+  [ -z "${BACKUP_NOTE:-}" ] || echo "The update goes on without it – please look at Settings › Backup afterwards."
 fi
 
 # ── 3. Switch the code ───────────────────────────────────────
@@ -311,6 +421,13 @@ remove_old_builds() {
   for img in cordon-nginx cordon-monitor cordon-control; do
     docker images "$img" --format '{{.Tag}}' | grep -v -e '^latest$' -e '^local$' -e "^$1\$" -e '^<none>$' \
       | while read -r tag; do docker rmi -f "$img:$tag" >/dev/null 2>&1 || true; done
+  done
+  # earlier versions of the images named by digest: Docker keeps them until told otherwise (one in use is refused)
+  for svc in fail2ban acme; do
+    ref=$(compose_image docker-compose.yml "$svc"); keep=$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null || true)
+    repo=${ref%%@*}; repo=${repo%:*}
+    [ -n "$keep" ] && [ -n "$repo" ] || continue
+    docker images -q --no-trunc "$repo" 2>/dev/null | sort -u | grep -vx "$keep" | while read -r id; do docker rmi "$id" >/dev/null 2>&1 || true; done
   done
   remove_unused_images
 }
@@ -340,7 +457,11 @@ grep -q '"mode": *"off"' data/control/state.json 2>/dev/null \
 
 # scripts that run inside the containers need their execute bit – some NAS shares drop it on checkout (nginx then skips
 # its start script "not executable" and stops on missing files)
-exec_bits() { chmod 755 nginx/entrypoint/90-cordon.sh nginx/scripts/logs.sh nginx/scripts/watch.sh cordon.sh cert.sh 2>/dev/null || true; }
+exec_bits() { chmod 755 nginx/entrypoint/90-cordon.sh nginx/scripts/logs.sh nginx/scripts/watch.sh cordon.sh cert.sh backup.sh restore.sh 2>/dev/null || true; }
+acme_changed() {
+  want=$(docker image inspect -f '{{.Id}}' "$(compose_image docker-compose.yml acme)" 2>/dev/null || true)
+  [ -n "$want" ] && [ "$(docker inspect -f '{{.Image}}' cordon-acme 2>/dev/null)" != "$want" ]
+}
 stack_up() {
   exec_bits
   clear_leftovers
@@ -350,8 +471,8 @@ stack_up() {
   else
     $DC up -d --no-build --force-recreate nginx fail2ban
   fi
-  # new acme.sh image (--pull): recreate it too; its state lives in data/acme
-  if [ "$PULL" = 1 ]; then $DC up -d --no-build --force-recreate acme; fi
+  # other acme.sh image: recreate it too; its state lives in data/acme
+  if [ "$PULL" = 1 ] || acme_changed; then $DC up -d --no-build --force-recreate acme; fi
 }
 stack_ok() {
   [ "$NGINX_OFF" = 1 ] && return 0
@@ -366,7 +487,7 @@ stack_ok() {
 rollback() {
   trap - EXIT
   set +e   # a rollback step that fails must not end the rollback halfway
-  log "Automatic rollback to $CURRENT"
+  log "Automatic rollback to $(short "$CURRENT")"
   [ "$CURRENT" != "$NEW" ] && asowner git checkout -q "$CURRENT" 2>/dev/null || true
   if [ "$STACK" = 1 ]; then
     [ -n "$PREV_NGINX" ] && docker tag "$PREV_NGINX" cordon-nginx:local
@@ -378,7 +499,7 @@ rollback() {
     clear_leftovers
     mon up -d --no-build --remove-orphans || true
   fi
-  echo "$(date '+%Y-%m-%d %H:%M:%S')  FAILED $VERSION – back to $CURRENT" >> data/deploy.log
+  echo "$(date '+%Y-%m-%d %H:%M:%S')  FAILED $VERSION – back to $(short "$CURRENT")" >> data/deploy.log
   # say what really runs now instead of assuming it
   if [ "$STACK" = 1 ] && ! stack_ok; then
     echo "WARNING: nginx is not healthy after the rollback either – check with ./cordon.sh status"
@@ -401,7 +522,7 @@ if [ -f ./migrate.sh ]; then sh ./migrate.sh; fi
 # ── 4. Proxy stack ───────────────────────────────────────────
 if [ "$STACK" = 1 ]; then
   log "Updating proxy stack (nginx, Fail2Ban)"
-  [ "$NGINX_IMG" = 1 ] && docker tag "cordon-nginx:$NEW" cordon-nginx:local
+  [ "$NGINX_IMG" = 1 ] && docker tag "cordon-nginx:$TAG" cordon-nginx:local
   stack_up
   if stack_ok; then
     echo "nginx is running, configuration OK."
@@ -416,8 +537,8 @@ fi
 # ── 5. Monitor ───────────────────────────────────────────────
 if [ "$MONUP" = 1 ]; then
   log "Updating monitor"
-  docker tag "cordon-monitor:$NEW" cordon-monitor:latest
-  docker tag "cordon-control:$NEW" cordon-control:latest
+  docker tag "cordon-monitor:$TAG" cordon-monitor:latest
+  docker tag "cordon-control:$TAG" cordon-control:latest
   clear_leftovers
   mon up -d --no-build --remove-orphans
   i=0; ok=0
@@ -435,11 +556,14 @@ if [ "$MONUP" = 1 ]; then
   fi
 fi
 
-echo "$(date '+%Y-%m-%d %H:%M:%S')  $CURRENT -> $VERSION  ($TARGET)  Stack: $STACK  Monitor: $MONUP  backup: $BACKUP" >> data/deploy.log
+echo "$(date '+%Y-%m-%d %H:%M:%S')  $(short "$CURRENT") -> $VERSION  ($TARGET$( [ "$UNSIGNED" = 1 ] && echo ', unsigned'))  Stack: $STACK  Monitor: $MONUP  backup: $BACKUP" >> data/deploy.log
+
+# which version this code is, for the next run (data/ itself is in no container)
+R=$(mktemp data/.release.XXXXXX) && printf '%s %s\n' "$NEW" "$VERSION" > "$R" && mv -fT "$R" data/.release
 
 # remove what this version no longer needs: older builds of the own images (a rollback rebuilds them), base images
 # replaced by a pull, build layers
-remove_old_builds "$NEW"
+remove_old_builds "$TAG"
 remove_unused_images
 trap 'finish' EXIT
 log "Done: $VERSION"

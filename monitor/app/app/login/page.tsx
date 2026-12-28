@@ -3,6 +3,7 @@ import { currentUser } from '@/lib/auth';
 import { LoginForm } from '@/components/LoginForm';
 import { Logo } from '@/components/Logo';
 import { passkeyConfig } from '@/lib/webauthn';
+import { anyPasskeyRule } from '@/lib/passkey-rule';
 import { getT } from '@/lib/i18n/server';
 import { DEMO_DEFAULT_PASSWORD, DEMO_EMAIL, demoPassword, isDemo } from '@/lib/demo-flag';
 import { checkDemoConflict } from '@/lib/demo-guard';
@@ -14,6 +15,8 @@ export default async function LoginPage() {
   if (await currentUser()) redirect('/');
   const { t } = await getT();
   const conflict = checkDemoConflict(db());
+  const pk = passkeyConfig();
+  const rule = !conflict && anyPasskeyRule(db());
   return (
     <main className="signin">
       <section className="story">
@@ -44,7 +47,9 @@ export default async function LoginPage() {
               </dl>
             </div>
           ) : null}
-          <LoginForm passkeys={passkeyConfig().enabled} />
+          {/* a role needs passkeys, but the dashboard runs without HTTPS now: say how to get in again */}
+          {rule && !pk.enabled ? <p className="note bad">{t('login.ruleNoHttps', { reason: pk.reasonKey ? t(pk.reasonKey) : '' })}</p> : null}
+          <LoginForm passkeys={pk.enabled} rule={rule && pk.enabled} />
         </div>
       </section>
     </main>

@@ -285,7 +285,7 @@ chmod 600 .env   # contains DESEC_TOKEN
 echo "== Creating folders"
 # scripts that run inside the containers need their execute bit – some NAS shares drop it on checkout (nginx then skips
 # its start script "not executable" and stops on missing files)
-exec_bits() { chmod 755 nginx/entrypoint/90-cordon.sh nginx/scripts/logs.sh nginx/scripts/watch.sh cordon.sh cert.sh 2>/dev/null || true; }
+exec_bits() { chmod 755 nginx/entrypoint/90-cordon.sh nginx/scripts/logs.sh nginx/scripts/watch.sh cordon.sh cert.sh backup.sh restore.sh 2>/dev/null || true; }
 exec_bits
 mkdir -p data/certs data/acme data/logs data/geo data/blocklist data/fail2ban data/control
 # create log files up front – otherwise Fail2Ban does not start while nginx has not written anything yet.

@@ -1,12 +1,15 @@
-// Roles: create, update (name and permissions), delete. Admin only, password every time. The Admin role is fixed.
+// Roles: create, update (name and permissions), delete, and per role "sign in only with a passkey" (PATCH with
+// passkeyOnly). Admin only, password every time. Name and permissions of the Admin role are fixed, the passkey rule is not.
 import { apiUser, stillAllowed } from '@/lib/auth';
 import { audit } from '@/lib/audit';
 import { db } from '@/lib/db';
+import { setPasskeyRule } from '@/lib/passkey-rule';
 import type { Permission } from '@/lib/permissions';
 import { createRole, deleteRole, roleName as nameOf, updateRole } from '@/lib/roles';
 import { body, errorResponse, fail, posInt, refusalCode, str } from '@/lib/route-input';
 import { stepUp } from '@/lib/user-routes';
 import { getT } from '@/lib/i18n/server';
+import { passkeyConfig } from '@/lib/webauthn';
 import type { Translate } from '@/lib/messages';
 
 const ROLE_NAME_MAX = 40;
@@ -57,6 +60,21 @@ export async function PATCH(req: Request) {
   if (again instanceof Response) return again;
   const id = posInt(b.id);
   if (id === null) return fail(t('err.role.notFound'), 404);
+  if (b.passkeyOnly !== undefined) {
+    if (typeof b.passkeyOnly !== 'boolean') return fail(t('err.api.unknownAction'));
+    const label = b.passkeyOnly ? 'Passkey rule switched on' : 'Passkey rule switched off';
+    const target = roleName(id);
+    const refused = stepUp(u, b.password, label, target, t);
+    if (refused) return refused;
+    try {
+      setPasskeyRule(db(), u.id, id, { on: b.passkeyOnly, available: passkeyConfig().enabled, viaPasskey: again.viaPasskey });
+      audit(u.email, label, target, null, true);
+      return Response.json({ ok: true });
+    } catch (e) {
+      audit(u.email, label, target, null, false, refusalCode(e));
+      return errorResponse(e, 'roles', t);
+    }
+  }
   const f = fields(b, t);
   if (f instanceof Response) return f;
   const label = 'Role updated';

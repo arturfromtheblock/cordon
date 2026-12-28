@@ -6,7 +6,8 @@ import { useT } from '@/lib/i18n/client';
 
 interface P { id: string; name: string; created: string; used: string }
 
-export function PasskeyAdmin({ passkeys, enabled, reason }: { passkeys: P[]; enabled: boolean; reason: string | null }) {
+/** rule: the person's role allows sign-in only with a passkey (lib/passkey-rule.ts) */
+export function PasskeyAdmin({ passkeys, enabled, reason, rule = false }: { passkeys: P[]; enabled: boolean; reason: string | null; rule?: boolean }) {
   const router = useRouter();
   const { t } = useT();
   const [name, setName] = useState('');
@@ -52,7 +53,7 @@ export function PasskeyAdmin({ passkeys, enabled, reason }: { passkeys: P[]; ena
   }
   return (
     <>
-      <p className="muted" style={{ lineHeight: 1.5 }}>{t('pk.introOn')}</p>
+      <p className="muted" style={{ lineHeight: 1.5 }}>{t(rule ? 'pk.introRule' : 'pk.introOn')}</p>
       {passkeys.length === 0 ? <p className="empty" style={{ padding: 0 }}>{t('pk.none')}</p> : (
         <div className="list">
           {passkeys.map((p) => (

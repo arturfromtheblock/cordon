@@ -10,6 +10,7 @@ import { enUa } from './parts/ua.en.ts';
 import { enBp } from './parts/bp.en.ts';
 import { enSiteInfo } from './parts/siteinfo.en.ts';
 import { enFailover } from './parts/failover.en.ts';
+import { enBackup } from './parts/backup.en.ts';
 
 const core = {
   // formatters (lib/format.ts)
@@ -115,6 +116,6 @@ const core = {
   'language.unknown': 'Unknown language',
 } as const;
 
-export const en = { ...core, ...enA, ...enB, ...enC, ...enSites, ...enDemo, ...enNotify, ...enUa, ...enBp, ...enSiteInfo, ...enFailover } as const;
+export const en = { ...core, ...enA, ...enB, ...enC, ...enSites, ...enDemo, ...enNotify, ...enUa, ...enBp, ...enSiteInfo, ...enFailover, ...enBackup } as const;
 
 export type TKey = keyof typeof en;

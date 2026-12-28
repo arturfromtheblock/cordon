@@ -46,6 +46,7 @@ export default async function Control({ searchParams }: { searchParams: Promise<
       version, tags, available: newerVersion(version, tags), agentDown: !up,
       checkedText: up?.versions?.checkedAt ? t('updates.checked', { when: f.when(Date.parse(up.versions.checkedAt)) }) : t('updates.never'),
       checkFailed: !!up?.versions?.failedAt,
+      unsigned: newerVersion(version, up?.versions?.unsigned ?? []),
       lastText: last ? (last.ok ? t('updates.lastOk', { what: what(last.kind, last.target), when: f.when(Date.parse(last.finishedAt)) })
         : t('updates.lastFailed', { what: what(last.kind, last.target), code: last.exitCode ?? '?', when: f.when(Date.parse(last.finishedAt)) })) : null,
       lastOk: last ? last.ok : null,

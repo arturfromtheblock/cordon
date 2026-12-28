@@ -31,7 +31,9 @@ import type { TKey } from '@/lib/i18n';
 import { LanguageSetting } from '@/components/LanguageSetting';
 import { ownSessionView } from '@/lib/session-view';
 import { monitorSettings, monitorSettingsView } from '@/lib/settings-store';
-import { agent } from '@/lib/control';
+import { agent, backupStatus } from '@/lib/control';
+import { backupView } from '@/lib/backup';
+import { BackupSettings } from '@/components/BackupSettings';
 import { AGENT, call, type AcmeReport, type StackReport } from '@/lib/sites-client';
 import { SystemSettings } from '@/components/SystemSettings';
 import { PasswordPromptSettings } from '@/components/PasswordPromptSettings';
@@ -64,6 +66,7 @@ const TABS = [
   { key: 'invitations', admin: true },
   { key: 'countries', admin: false },
   { key: 'system', admin: true },
+  { key: 'backup', admin: true },
   { key: 'notifications', admin: false },
   { key: 'data', admin: false },
 ] as const;
@@ -96,6 +99,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
           {tab === 'people' || tab === 'roles' || tab === 'invitations' ? AdminTab(tab, me, T) : null}
           {tab === 'countries' ? CountriesTab(perms, T) : null}
           {tab === 'system' ? await SystemTab(me, T) : null}
+          {tab === 'backup' ? await BackupTab(me, T) : null}
           {tab === 'notifications' ? NotificationsTab(me, T) : null}
           {tab === 'data' ? DataTab(T) : null}
         </div>
@@ -139,7 +143,7 @@ async function AccountTab(me: Me) {
       <div className="row">
         <section className="card" style={{ flex: '2 1 480px' }}>
           <h3>{t('pg.settings.passkeysTitle')}</h3>
-          <PasskeyAdmin enabled={pk.enabled} reason={pk.reasonKey ? t(pk.reasonKey) : null}
+          <PasskeyAdmin rule={me.passkeyOnly} enabled={pk.enabled} reason={pk.reasonKey ? t(pk.reasonKey) : null}
             passkeys={userPasskeys(me.id).map((p) => ({ id: p.id, name: p.name, created: f.when(p.created_at), used: p.last_used ? f.ago(p.last_used) : t('pg.settings.never') }))} />
         </section>
         <section className="card" style={{ flex: '1 1 320px' }}>
@@ -160,9 +164,10 @@ async function AccountTab(me: Me) {
 function AdminTab(tab: 'people' | 'roles' | 'invitations', me: Me, { t, f }: T) {
   if (!me.perms.has('admin')) return null;
   const d = db();
-  const roles = listRoles(d).map((r) => ({ id: r.id, name: r.name, permissions: [...r.permissions], builtin: r.builtin, people: r.people }));
+  const roles = listRoles(d).map((r) => ({ id: r.id, name: r.name, permissions: [...r.permissions], builtin: r.builtin, people: r.people, passkeyOnly: r.passkeyOnly, withoutPasskey: r.withoutPasskey }));
+  const pk = passkeyConfig();
   const inv = readInviteSettings();
-  if (tab === 'roles') return <RolesAdmin roles={roles} />;
+  if (tab === 'roles') return <RolesAdmin roles={roles} passkeys={{ enabled: pk.enabled, reason: pk.reasonKey ? t(pk.reasonKey) : null, ownRole: me.role_id, viaPasskey: me.viaPasskey }} />;
   if (tab === 'invitations') {
     return (
       <section className="card" aria-label={t('settings.tab.invitations')}>
@@ -172,7 +177,7 @@ function AdminTab(tab: 'people' | 'roles' | 'invitations', me: Me, { t, f }: T) 
   }
   const people: PersonView[] = listPeople(d).map((p) => ({
     id: p.id, email: p.email, roleId: p.role_id, role: p.role, status: p.status,
-    lastLogin: p.last_login_at ? f.ago(p.last_login_at) : null, lastIp: p.last_login_ip, passkeys: p.passkeys,
+    lastLogin: p.last_login_at ? f.ago(p.last_login_at) : null, lastIp: p.last_login_ip, passkeys: p.passkeys, passkeyRule: roles.some((r) => r.id === p.role_id && r.passkeyOnly),
     sessions: p.sessions.map((x) => ({ id: x.id, agent: x.agent, ip: x.ip, signedIn: f.ago(x.created_at), active: x.last_seen ? f.ago(x.last_seen) : t('sessions.unknown') })),
     activity: activity(d, p.email, 10).map((a) => ({ when: f.when(a.ts), action: a.action, target: a.target, ok: a.ok })),
   }));
@@ -226,6 +231,15 @@ async function SystemTab(me: Me, T: T) {
         homeAuto: homeCountry(mapTraffic(getRange('7d')), m.defaults.homeCountry, readGeoPolicy()) }}
       logs={readLogsView()} failover={<FailoverSettings key={JSON.stringify(fo)} v={foView} />} prompt={<PasswordPromptSettings key={stepUpSkip().join(' ')} skip={stepUpSkip()} />} />
   );
+}
+
+/** Encrypted backup (admins only; the API checks again). The private key never comes through here. */
+async function BackupTab(me: Me, T: T) {
+  if (!me.perms.has('admin')) return null;
+  const s = await backupStatus();
+  if (!s) return <section className="card"><h3>{T.t('bak.title')}</h3><p className="note">{T.t('bak.unavailable')}</p></section>;
+  const channels = readConfig(setting).channels.filter((c) => c.enabled && c.events.includes('backup_overdue')).length;
+  return <BackupSettings v={backupView(s, T, Date.now())} channels={channels} />;
 }
 
 /** Notifications: the list for everyone; channels and thresholds only for admins (the API checks again). Times and

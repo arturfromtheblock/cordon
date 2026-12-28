@@ -3,6 +3,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { PRESETS } from './threat-presets.ts';
 import { ROLLUP_SCHEMA } from './rollup.ts';
+import { hideSecretValues } from './waf-redact.ts';
 
 export const ROLE_ADMIN = 1;
 export const ROLE_OPERATOR = 2;
@@ -129,6 +130,45 @@ CREATE INDEX user_tokens_user ON user_tokens(user_id);`);
       if (!Array.isArray(v) || v.includes('action_log')) continue;
       set.run(JSON.stringify([...v, 'action_log']), r.id);
     }
+  },
+  // 10: WAF hits stored before v1.1.2 may quote the value of a cookie, a sign-in header or a password field. The parser
+  //     hides them now; the same is done once for the stored rows. secure_delete: the old text is overwritten in the
+  //     file, not only released.
+  (d) => {
+    if (!d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'waf'").get()) return;
+    d.exec('PRAGMA secure_delete = ON');
+    const set = d.prepare('UPDATE waf SET data = ?, matched = ? WHERE id = ?');
+    const page = d.prepare('SELECT id, data, matched FROM waf WHERE id > ? ORDER BY id LIMIT 5000');
+    for (let last = -1; ;) {
+      const rows = page.all(last) as { id: number; data: string | null; matched: string | null }[];
+      if (!rows.length) break;
+      for (const r of rows) {
+        const h = hideSecretValues(r.data, r.matched);
+        if (h.data !== r.data || h.matched !== r.matched) set.run(h.data, h.matched, r.id);
+      }
+      last = rows[rows.length - 1].id;
+    }
+    d.exec('PRAGMA secure_delete = OFF');
+  },
+  // 11: "sign in only with a passkey" per role (lib/passkey-rule.ts), off everywhere. sessions.method: how the session was
+  //     opened ('password' | 'passkey'; NULL = before this step, counts as password).
+  (d) => {
+    if (!d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'roles'").get()) return;
+    const has = (t: string, c: string) => (d.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).some((x) => x.name === c);
+    if (!has('roles', 'passkey_only')) d.exec('ALTER TABLE roles ADD COLUMN passkey_only INTEGER NOT NULL DEFAULT 0;');
+    if (!has('sessions', 'method')) d.exec('ALTER TABLE sessions ADD COLUMN method TEXT;');
+  },
+  // 12: a channel that hears about stopped services also hears about missing backups (new event, v1.1.2)
+  (d) => {
+    if (!d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get()) return;
+    const row = d.prepare("SELECT value FROM settings WHERE key = 'notify_channels'").get() as { value: string } | undefined;
+    let list: unknown;
+    try { list = JSON.parse(row?.value ?? ''); } catch { return; }
+    if (!Array.isArray(list)) return;
+    for (const c of list) {
+      if (Array.isArray(c?.events) && c.events.includes('service_down') && !c.events.includes('backup_overdue')) c.events.push('backup_overdue');
+    }
+    d.prepare("UPDATE settings SET value = ? WHERE key = 'notify_channels'").run(JSON.stringify(list));
   },
 ];
 

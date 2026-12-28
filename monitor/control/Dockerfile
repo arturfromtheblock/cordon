@@ -1,10 +1,13 @@
-# cordon-control: control agent (Node only, no packages)
+# cordon-control: control agent (Node, no npm packages)
 # Exact Node version (security release 2026-12-07) – keep in sync with monitor/app/Dockerfile
 ARG NODE_IMAGE=node:22.24.0-alpine3.24
 FROM ${NODE_IMAGE}
 ARG APP_VERSION=dev
+# for the host scripts, not for the agent itself: ssh-keygen checks the signature of a new version (verify-release.sh),
+# age encrypts the backup (backup.sh, restore.sh)
+RUN apk add --no-cache openssh-keygen age
 WORKDIR /app
-COPY server.mjs sites.mjs updates.mjs restart.mjs renewals.mjs health.mjs read-capped.mjs ua-rules.mjs ban-paths.mjs ./
+COPY server.mjs sites.mjs updates.mjs restart.mjs renewals.mjs health.mjs read-capped.mjs ua-rules.mjs ban-paths.mjs backup.mjs ./
 ENV NODE_ENV=production APP_VERSION=${APP_VERSION}
 LABEL cordon.version=${APP_VERSION}
 # needs the Docker socket (root) – the network is internal, see docker-compose.yml

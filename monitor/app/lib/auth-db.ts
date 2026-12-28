@@ -40,18 +40,19 @@ export interface User {
   role_id: number | null;
   role: string | null;           // role name; null = no role (no permissions)
   perms: Set<Permission>;
+  passkeyOnly: boolean;          // the role allows sign-in only with a passkey (lib/passkey-rule.ts)
 }
 
 /** The person with their current role and permissions, read fresh on every call (a role change applies to the
  *  next request). null when unknown or blocked (disabled_at set). */
 export function loadUser(d: DatabaseSync, id: number): User | null {
   const r = d.prepare(
-    `SELECT u.id, u.email, u.must_change, u.role_id, r.name AS role, r.permissions, r.builtin
+    `SELECT u.id, u.email, u.must_change, u.role_id, r.name AS role, r.permissions, r.builtin, r.passkey_only
        FROM users u LEFT JOIN roles r ON r.id = u.role_id
       WHERE u.id = ? AND u.disabled_at IS NULL`,
-  ).get(id) as { id: number; email: string; must_change: number; role_id: number | null; role: string | null; permissions: string | null; builtin: number | null } | undefined;
+  ).get(id) as { id: number; email: string; must_change: number; role_id: number | null; role: string | null; permissions: string | null; builtin: number | null; passkey_only: number | null } | undefined;
   if (!r) return null;
   // the built-in Admin role always has the whole catalogue, whatever its stored JSON says
   const perms = r.builtin === 1 ? new Set(PERMISSIONS.map((p) => p.key)) : parsePermissions(r.permissions);
-  return { id: r.id, email: r.email, must_change: r.must_change, role_id: r.role_id, role: r.role, perms };
+  return { id: r.id, email: r.email, must_change: r.must_change, role_id: r.role_id, role: r.role, perms, passkeyOnly: r.passkey_only === 1 };
 }

@@ -916,6 +916,9 @@ table.t .sub { display: block; font-size: 13px; color: var(--faint); margin-top:
 .pcard-log summary { cursor: pointer; color: var(--muted); }
 .pcard-log ol { margin: 6px 0 0; padding: 0; list-style: none; }
 .pcard-log .li { min-height: 36px; flex-wrap: nowrap; align-items: baseline; }
+/* "Sign in only with a passkey" of a role: text left, button right, below each other on narrow cards */
+.rcard-pk { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.rcard-pk .perm-t { flex: 1 1 220px; }
 .rcard-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .rcard-h h3 { margin: 0; font-size: 17px; font-weight: 600; flex: 1 1 auto; }
 /* rows with a switch (role permissions, allowlist protections) – not .perm: that is the permanent-ban badge */
@@ -1947,4 +1950,5 @@ html .fo-status > div { min-width: 0; }
 html .fo-status dt { font-size: 12px; color: var(--muted); }
 html .fo-status dd { margin: 2px 0 0; overflow-wrap: anywhere; }
 html .fo-status .fo-err { grid-column: 1 / -1; }
+html .bak-wrap { overflow-wrap: anywhere; }
 html .fo-mode { width: auto; flex: 0 1 280px; min-width: 0; }

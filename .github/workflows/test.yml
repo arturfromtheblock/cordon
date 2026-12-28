@@ -1,0 +1,62 @@
+# Runs every test on each push and pull request, and once a week against the then current base images.
+# Read-only on purpose: no secrets, no write permission, actions pinned to a commit.
+name: Tests
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  code:
+    name: Types, tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: monitor/app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.24.0
+      # --ignore-scripts: no package may run code of its own while it is installed
+      - run: npm ci --ignore-scripts --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: sudo apt-get update -q && sudo apt-get install -yq age
+      - name: Tests of the control agent and the shell scripts
+        run: node --test '../control/test/*.test.mjs'
+      - run: npm audit --omit=dev
+      - run: npm run build
+  scripts:
+    name: Shell scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck --version && git ls-files -z '*.sh' | xargs -0 shellcheck -S error
+  images:
+    name: Images
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --pull -t cordon-nginx:test nginx
+      - run: docker build --pull -t cordon-monitor:test monitor/app
+      - run: docker build --pull -t cordon-control:test monitor/control
+      - name: The agent image has the tools for signatures and backups
+        run: docker run --rm --network none cordon-control:test sh -c 'command -v ssh-keygen && command -v age-keygen && age --version'

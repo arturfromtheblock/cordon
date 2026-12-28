@@ -16,15 +16,15 @@ export async function POST(req: Request) {
   const ip = await clientIp();
   if (tooManyFailures(email, ip)) return Response.json({ error: t('err.api.tooManyFailed') }, { status: 429 });
   const u = checkCredentials(email, password, ip);
-  if (!u || u === 'disabled') {
-    // a disabled account's refusal is already logged by checkCredentials ('Sign-in refused (disabled)')
+  if (!u || u === 'disabled' || u === 'passkey') {
+    // the refusal of a disabled account or a missing passkey is already logged by checkCredentials ('Sign-in refused (…)')
     if (!u) audit(email.toLowerCase(), 'Sign-in failed', ip === '-' ? null : ip, null, false);
     // the account's password sign-in is paused from now on (lib/login-limit.ts) – once per pause, not per refusal
     if (accountJustPaused(email)) audit(email.toLowerCase(), 'Sign-in paused (too many failures)', null, null, false, '20 failures in 15 minutes from any address; passkeys and the last sign-in address still work');
     await failureDelay();
     return Response.json({ error: t('err.api.loginWrong') }, { status: 401 });
   }
-  await createSession(u.id, h.get('user-agent'), ip);
+  await createSession(u.id, h.get('user-agent'), ip, 'password');
   audit(u.email, 'Signed in', null, null, true);
   return Response.json({ ok: true, mustChange: !!u.must_change });
 }

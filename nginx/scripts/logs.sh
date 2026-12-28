@@ -2,13 +2,15 @@
 # Log rotation for the files in /var/log/nginx (Cordon → Settings › System › Logs).
 #   logs.sh auto    rotate every file over the size limit (watch.sh, every few seconds)
 #   logs.sh rotate  rotate every non-empty file now
+#   logs.sh strip   remove ModSecurity audit logs that still contain request headers, i.e. cookies (written before v1.1.2;
+#                   90-cordon.sh, before nginx starts – the dashboard has read them already)
 #   logs.sh purge   delete the old copies (file.log.N); a .1 younger than 5 minutes stays, the monitor may still read it
 # Settings: /etc/nginx/control/logs.conf (max_mb=5…1000, keep=0…9), written by the control agent; without the file or
 # with an invalid value: 50 MB and one old copy (the behaviour before the setting existed).
 # keep=0 empties a file instead of moving it. cordon-scripts.log is always emptied (its writers keep the file open).
 # Only regular files directly in the folder are touched, never links. Output: one line per changed file.
 set -u
-DIR=/var/log/nginx
+DIR=${CORDON_LOG_DIR:-/var/log/nginx}
 CONF=/etc/nginx/control/logs.conf
 MAX_MB=50
 KEEP=1
@@ -64,7 +66,16 @@ case "$cmd" in
     trim "$KEEP"
     ;;
   purge) trim 0 ;;
-  *) echo "usage: logs.sh auto|rotate|purge" >&2; exit 2 ;;
+  strip)
+    # only the real JSON key matches: the same text inside a request is written with escaped quotes
+    for f in "$DIR"/modsec_audit.log "$DIR"/modsec_audit.log.[0-9] "$DIR"/modsec_audit.log.[0-9][0-9]; do
+      [ -f "$f" ] && [ ! -L "$f" ] || continue
+      grep -Fq ',"headers":{"' "$f" 2>/dev/null || continue
+      rm -f "$f" && echo "removed ${f##*/} (contained request headers)"
+    done
+    exit 0
+    ;;
+  *) echo "usage: logs.sh auto|rotate|strip|purge" >&2; exit 2 ;;
 esac
 
 if [ "$reload" -eq 1 ]; then

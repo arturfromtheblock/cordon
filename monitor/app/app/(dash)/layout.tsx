@@ -15,6 +15,8 @@ import { NavLinks } from '@/components/NavLinks';
 import { MobileNav, HubSwitch, type NavStats } from '@/components/MobileNav';
 import { UserMenu } from '@/components/UserMenu';
 import { PasswordForm } from '@/components/PasswordForm';
+import { PasskeyEnrol } from '@/components/PasskeyEnrol';
+import { passkeyConfig } from '@/lib/webauthn';
 import { Logo } from '@/components/Logo';
 import { NGINX, CONTAINERS } from '@/lib/containers';
 import { applyState } from '@/lib/threat';
@@ -44,6 +46,21 @@ export default async function DashLayout({ children }: { children: React.ReactNo
           <h1 id="pw-title">{t('layout.initialTitle')}</h1>
           <p className="note">{t('layout.initialNote')}</p>
           <PasswordForm mode="initial" minLength={MIN_PASSWORD} />
+        </div>
+      </div>
+    );
+  }
+
+  // the role allows sign-in only with a passkey and this person has none yet: create it first (lib/passkey-rule.ts)
+  if (user.enrol) {
+    const pk = passkeyConfig();
+    return (
+      <div className="overlay">
+        <div role="dialog" aria-modal="true" aria-labelledby="pk-title" className="dialog">
+          <span className="brand" style={{ fontSize: 16, color: 'var(--muted)' }}><Logo size={30} /> Cordon</span>
+          <h1 id="pk-title">{t('enrol.title')}</h1>
+          <p className="note">{t('enrol.note', { role: user.role ?? '–' })}</p>
+          <PasskeyEnrol enabled={pk.enabled} reason={pk.reasonKey ? t(pk.reasonKey) : null} />
         </div>
       </div>
     );

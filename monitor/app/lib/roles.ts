@@ -5,7 +5,7 @@ import { immediate } from './tx.ts';
 import { enText, msg, type Msg } from './messages.ts';
 import { PERMISSIONS, parsePermissions, roleNameProblem, rolePermissionsProblem, type Permission } from './permissions.ts';
 
-export type RoleErrorCode = 'builtin' | 'in_use' | 'name' | 'permissions' | 'not_found';
+export type RoleErrorCode = 'builtin' | 'in_use' | 'name' | 'permissions' | 'not_found' | 'passkey_unavailable' | 'passkey_missing' | 'passkey_session';
 
 /** message is the English text; `text` is the same as a message to translate (lib/messages.ts) */
 export class RoleError extends Error {
@@ -21,7 +21,8 @@ export class RoleError extends Error {
   }
 }
 
-export interface RoleRow { id: number; name: string; permissions: Permission[]; builtin: boolean; people: number }
+/** passkeyOnly: sign-in only with a passkey (lib/passkey-rule.ts); withoutPasskey: active people who have none yet */
+export interface RoleRow { id: number; name: string; permissions: Permission[]; builtin: boolean; people: number; passkeyOnly: boolean; withoutPasskey: string[] }
 
 /** Catalogue order, no duplicates */
 function normalise(keys: Permission[]): Permission[] {
@@ -47,12 +48,18 @@ export function roleName(d: DatabaseSync, id: number | null): string | null {
   return (d.prepare('SELECT name FROM roles WHERE id = ?').get(id) as { name: string } | undefined)?.name ?? null;
 }
 
+/** Active people of a role without any passkey (addresses, sorted) */
+export function withoutPasskey(d: DatabaseSync, roleId: number): string[] {
+  return (d.prepare(`SELECT u.email FROM users u WHERE u.role_id = ? AND u.disabled_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = u.id) ORDER BY u.email COLLATE NOCASE`).all(roleId) as { email: string }[]).map((r) => r.email);
+}
+
 export function listRoles(d: DatabaseSync): RoleRow[] {
   const rows = d.prepare(
-    `SELECT r.id, r.name, r.permissions, r.builtin,
+    `SELECT r.id, r.name, r.permissions, r.builtin, r.passkey_only,
             (SELECT COUNT(*) FROM users u WHERE u.role_id = r.id) AS people
        FROM roles r ORDER BY r.id`,
-  ).all() as { id: number; name: string; permissions: string; builtin: number; people: number }[];
+  ).all() as { id: number; name: string; permissions: string; builtin: number; passkey_only: number; people: number }[];
   return rows.map(r => ({
     id: r.id,
     name: r.name,
@@ -60,6 +67,8 @@ export function listRoles(d: DatabaseSync): RoleRow[] {
     permissions: r.builtin === 1 ? PERMISSIONS.map((p) => p.key) : normalise([...parsePermissions(r.permissions)]),
     builtin: r.builtin === 1,
     people: r.people,
+    passkeyOnly: r.passkey_only === 1,
+    withoutPasskey: withoutPasskey(d, r.id),
   }));
 }
 

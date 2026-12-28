@@ -1,4 +1,5 @@
 // Line parsers for the edge logs. Pure, no side effects – tested in test/parse.test.ts.
+import { hideSecretValues } from './waf-redact.ts';
 
 const MONTHS: Record<string, number> = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 
@@ -139,10 +140,12 @@ export function parseModsec(line: string): WafHit[] {
     const d = (m.details ?? {}) as Json;
     const ruleId = str(d.ruleId, 20);
     if (!ruleId) continue;
+    // before cutting: a value cut in half could lose the variable name that says it is a secret
+    const { data, matched } = hideSecretValues(str(d.data, 100_000), str(d.match, 100_000));
     out.push({
       ts, uniqueId: str(t.unique_id, 64), ip, method: str(req.method, 16), uri: str(req.uri, 2000),
       httpCode: typeof resp.http_code === 'number' ? resp.http_code : null,
-      ruleId, msg: str(m.message, 500), severity: str(d.severity, 16), data: str(d.data, 1000), matched: str(d.match, 1000),
+      ruleId, msg: str(m.message, 500), severity: str(d.severity, 16), data: str(data, 1000), matched: str(matched, 1000),
     });
   }
   return out;

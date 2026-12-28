@@ -65,6 +65,8 @@ export const enA = {
   'login.password': 'Password',
   'login.signingIn': 'Signing in …',
   'login.hint': 'After 5 failed attempts, sign-in is paused for 15 minutes.',
+  'login.hintRule': 'Some roles can only sign in with a passkey. If none works any more: sudo ./cordon.sh passkey-rule off on the server.',
+  'login.ruleNoHttps': '{reason} Roles that need a passkey cannot sign in until then. On the server, sudo ./cordon.sh passkey-rule off allows the password again.',
   'invite.title': 'Join Cordon',
   'invite.lead': 'You were invited. Set your password to sign in.',
   'reset.title': 'Set a new password',

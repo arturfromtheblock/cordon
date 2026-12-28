@@ -167,7 +167,7 @@ const indexes = (d: DatabaseSync) =>
   d.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name").all() as { name: string; sql: string }[];
 
 test('step 2 on a v1 database adds audit_actor_ts; a second run changes nothing', () => {
-  assert.equal(SCHEMA_VERSION, 9);
+  assert.equal(SCHEMA_VERSION, 12);
   const d = v07WithUsers();
   // a v1 database (step 1 only): everything of step 1, no step 2
   migrate(d);
@@ -287,4 +287,22 @@ test('step 8 (Cordon 1.0): read positions, ban history and service alerts follow
   const keys = (d.prepare('SELECT key, subject FROM alert_state ORDER BY key').all() as { key: string; subject: string }[]).map((r) => `${r.key}=${r.subject}`);
   assert.deepEqual(keys, ['service_down|cordon-nginx=cordon-nginx', 'service_down|my-app=my-app']);
   assert.equal(migrate(d), SCHEMA_VERSION);
+});
+
+test('step 10: values of cookies and passwords disappear from stored WAF hits', () => {
+  const d = open(SCHEMA);
+  d.exec(`CREATE TABLE IF NOT EXISTS waf (id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, unique_id TEXT, ip TEXT NOT NULL, cc TEXT, method TEXT, uri TEXT, http_code INTEGER, rule_id TEXT NOT NULL, msg TEXT, severity TEXT, data TEXT, matched TEXT);`);
+  const ins = d.prepare("INSERT INTO waf(ts, ip, rule_id, data, matched) VALUES (1, '198.51.100.7', '942100', ?, ?)");
+  ins.run('Matched Data: s&sos found within REQUEST_COOKIES:session: geheim', 'detected SQLi using libinjection.');
+  ins.run('Matched Data: s&sos found within ARGS:q: 1 or 1', 'detected SQLi using libinjection.');
+  ins.run(null, "Matched \"Operator `Rx' with parameter `x' against variable `ARGS:password' (Value: `geheim' )");
+  ins.run(null, null);
+  assert.equal(migrate(d), SCHEMA_VERSION);
+  const rows = d.prepare('SELECT data, matched FROM waf ORDER BY id').all() as { data: string | null; matched: string | null }[];
+  assert.equal(rows.length, 4);
+  assert.doesNotMatch(JSON.stringify(rows), /geheim/);
+  assert.match(rows[0].data!, /REQUEST_COOKIES:session/);
+  assert.equal(rows[1].data, 'Matched Data: s&sos found within ARGS:q: 1 or 1');
+  assert.match(rows[2].matched!, /ARGS:password/);
+  assert.equal(rows[3].data, null);
 });

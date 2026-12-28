@@ -57,6 +57,9 @@ services:
       MODSEC_AUDIT_ENGINE: "RelevantOnly"
       MODSEC_AUDIT_LOG_FORMAT: "JSON"
       MODSEC_AUDIT_LOG: "/var/log/nginx/modsec_audit.log"
+      # A = who and when, H = matched rules, Z = end. Not B/C/F (headers and bodies): they would write every session cookie
+      # and password of a flagged request into the log
+      MODSEC_AUDIT_LOG_PARTS: "AHZ"
       SERVER_TOKENS: "off"
       # HTTP/2 for the image's own http context; every HTTPS server sets it itself. Needs nginx 1.30.7 / 1.31.9 or newer
       # (CVE-2026-123007, CVE-2026-123633) – nginx/Dockerfile refuses an older base image
@@ -108,7 +111,8 @@ services:
 
   # Let's Encrypt via DNS-01: TXT record in the deSEC subzone ACME_ALIAS (_acme-challenge.<DOMAIN> points there via CNAME)
   acme:
-    image: neilpang/acme.sh:latest
+    # fixed release (its "latest" is a nightly build) and digest: new images arrive with a new version of Cordon
+    image: neilpang/acme.sh:3.1.8@sha256:7b891f6d5740b3bf3a428c23dc322bf66efd68d9691c5f9259c59b6e50fa1ec6
     container_name: cordon-acme
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
@@ -132,7 +136,8 @@ services:
 
 
   fail2ban:
-    image: crazymax/fail2ban:latest
+    # fixed version and digest, see acme
+    image: crazymax/fail2ban:1.1.1@sha256:34a1e5cc4ac7bb2527b806bcf1c3aa7f747db51930540f648521ba927a58c0bc
     container_name: cordon-fail2ban
     restart: unless-stopped
     network_mode: none

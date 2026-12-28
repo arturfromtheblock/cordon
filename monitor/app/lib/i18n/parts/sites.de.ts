@@ -313,6 +313,7 @@ export const deSites: Record<keyof typeof enSites, string> = {
   'sys.own': 'Eigene öffentliche Adressen',
   'sys.ownHelp': 'Die öffentlichen IP-Adressen der Internetanschlüsse, die hierher führen, z. B. Haupt- und Failover-Leitung. Anfragen, die eine davon als Adresse aufrufen, erscheinen unter Anfragen als „eigene Leitung“. Bis zu 10, mit Komma getrennt. Ausnahmen für Fail2Ban bleiben ein eigenes Feld unter Firewall-Vorgaben.',
   'sys.err.own': 'Einzelne IP-Adressen eingeben (keine Netze), höchstens 10.',
+  'sys.help.monitorHostname': 'Passkeys gehören zu diesem Namen: Nach einer Änderung sind neue nötig. Hat eine Rolle die Passkey-Pflicht, diese vorher ausschalten (Einstellungen › Rollen).',
   'sys.help.localNets': 'Gelten wie das LAN, z. B. 100.64.0.0/10 für Tailscale: kein Länderfilter, keine Ratenlimits, Lockdown und „Nur aus dem lokalen Netz“ lassen sie durch. Mit Leerzeichen getrennt, bis zu 20. 10.0.0.0/8, 172.16.0.0/12 und 192.168.0.0/16 sind ohnehin lokal.',
   'sys.key.tz': 'Zeitzone',
   'sys.key.desecToken': 'deSEC-Token',

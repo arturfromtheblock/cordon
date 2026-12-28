@@ -15,6 +15,8 @@ export interface UpdatesView {
   tags: string[];
   checkedText: string;
   checkFailed: boolean;
+  /** newest version on GitHub that has no valid signature (never offered) */
+  unsigned: string | null;
   lastText: string | null;
   lastOk: boolean | null;
   running: boolean;
@@ -94,6 +96,7 @@ export function UpdatesCard({ v }: { v: UpdatesView }) {
             <div className="fig"><span className="v mono">{v.tags[0] ?? '–'}</span><span className="l">{t('updates.newest')} · {v.checkedText}</span></div>
           </div>
           {v.checkFailed ? <p className="note">{t('updates.checkFailed')}</p> : null}
+          {v.unsigned ? <p className="note bad">{t('updates.unsigned', { v: v.unsigned })}</p> : null}
           {v.images.length ? (
             <div className="upd-images" aria-label={t('updates.images')}>
               <span className="small muted">{t('updates.images')}</span>

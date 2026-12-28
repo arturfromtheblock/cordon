@@ -85,6 +85,9 @@ export function createReset(d: DatabaseSync, a: { actorId: number; userId: numbe
     d.prepare("UPDATE users SET pw_hash = 'disabled$', must_change = 1, updated_at = ? WHERE id = ?").run(now, a.userId);
     d.prepare('DELETE FROM sessions WHERE user_id = ?').run(a.userId);
     d.prepare("DELETE FROM user_tokens WHERE kind = 'reset' AND user_id = ? AND used_at IS NULL").run(a.userId);
+    // role with "only with a passkey" (lib/passkey-rule.ts): as long as an old passkey exists the new password would be
+    // refused, and the usual reason for a reset there is a lost device – the person creates a new one after the link
+    d.prepare('DELETE FROM passkeys WHERE user_id = ? AND EXISTS (SELECT 1 FROM roles r WHERE r.id = ? AND r.passkey_only = 1)').run(a.userId, u.role_id);
     return insertToken(d, 'reset', { email: u.email.toLowerCase(), userId: a.userId, roleId: null, actorId: a.actorId }, now);
   });
 }

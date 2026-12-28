@@ -66,7 +66,7 @@ const KEY_LABEL: Record<StackKey, TKey> = {
 };
 const keyLabel = (k: StackKey) => KEY_LABEL[k];
 /** settings with a line of explanation under the field */
-const KEY_HELP: Partial<Record<StackKey, TKey>> = { LOCAL_NETS: 'sys.help.localNets' };
+const KEY_HELP: Partial<Record<StackKey, TKey>> = { LOCAL_NETS: 'sys.help.localNets', MONITOR_HOSTNAME: 'sys.help.monitorHostname' };
 const str = (v: StackValue | undefined): string | null => (typeof v === 'string' ? v : null);
 const isSet = (v: StackValue | undefined) => !!v && typeof v === 'object' && v.set;
 

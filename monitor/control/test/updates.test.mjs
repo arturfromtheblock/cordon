@@ -3,11 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { cleanLog, helperSpec, hostPaths, newerThan, parseTags, safeHostPath } from '../updates.mjs';
+import { cleanLog, helperSpec, JOBS, hostPaths, newerThan, parseTags, safeHostPath } from '../updates.mjs';
 
 const TOKEN = 'test-token-'.padEnd(40, 'x');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -20,18 +20,32 @@ test('host paths come only from plain absolute mount sources', () => {
   assert.equal(hostPaths({ Mounts: [{ Destination: '/cordon/agent', Source: '/x/data/agent' }, { Destination: '/cordon/f2b-jail', Source: '/x/other' }] }, { agentDir: '/cordon/agent', jailDir: '/cordon/f2b-jail' }), null);
 });
 
-test('the helper runs deploy.sh with the argument as a value, never as shell text', () => {
-  const s = helperSpec({ image: 'cordon-control:latest', edge: '/e', agent: '/e/data/agent', arg: 'v1.2.3' });
-  assert.deepEqual(s.Cmd.slice(0, 11), ['nsenter', '-t', '1', '-m', '-u', '-n', '-i', '--', '/bin/sh', '-c', 'cd "$1" && exec ./deploy.sh "$2" > "$3" 2>&1']);
-  assert.deepEqual(s.Cmd.slice(11), ['cordon-update', '/e', 'v1.2.3', '/e/data/agent/update.log']);
+test('the helper runs one of the fixed scripts with the argument as a value, never as shell text', () => {
+  const base = { image: 'cordon-control:latest', edge: '/e', agent: '/e/data/agent' };
+  const s = helperSpec({ ...base, kind: 'install', arg: 'v1.2.3' });
+  assert.deepEqual(s.Cmd.slice(0, 11), ['nsenter', '-t', '1', '-m', '-u', '-n', '-i', '--', '/bin/sh', '-c', 'cd "$1" && exec sh "$2" ${3:+"$3"} > "$4" 2>&1']);
+  assert.deepEqual(s.Cmd.slice(11), ['cordon-update', '/e', './deploy.sh', 'v1.2.3', '/e/data/agent/update.log']);
+  assert.deepEqual(helperSpec({ ...base, kind: 'backup' }).Cmd.slice(11), ['cordon-update', '/e', './backup.sh', '', '/e/data/agent/backup.log']);
+  assert.deepEqual(Object.keys(JOBS), ['check', 'install', 'pull', 'backup']);
+  // the fixed line really hands over values: no argument for an empty one, nothing is evaluated
+  const dir = mkdtempSync(path.join(tmpdir(), 'cordon-cmd-'));
+  writeFileSync(path.join(dir, 'x.sh'), 'echo "$#|$1"');
+  const run = (arg) => { execFileSync('/bin/sh', ['-c', s.Cmd[10], 'cordon-update', dir, './x.sh', arg, path.join(dir, 'log')]); return readFileSync(path.join(dir, 'log'), 'utf8'); };
+  assert.equal(run(''), '0|\n'); assert.equal(run('v1; id'), '1|v1; id\n'); assert.equal(run('$(id)'), '1|$(id)\n');
   assert.equal(s.HostConfig.Privileged, true);
   assert.equal(s.HostConfig.PidMode, 'host');
 });
 
 test('parseTags keeps only well-formed lines', () => {
   const out = '== Fetching\nCURRENT v0.8.0-3-gabc123\nTAG v0.9.0\nTAG v0.8.0\nTAG v0.8.0\nTAG v1.0.0; rm -rf /\nTAG latest\nIMAGE fail2ban new\nIMAGE nginx current\nIMAGE evil new\nIMAGE acme maybe\nnoise';
-  assert.deepEqual(parseTags(out), { current: 'v0.8.0-3-gabc123', tags: ['v0.9.0', 'v0.8.0'], images: { fail2ban: 'new', nginx: 'current' }, imageVersions: {} });
-  assert.deepEqual(parseTags(''), { current: null, tags: [], images: {}, imageVersions: {} });
+  assert.deepEqual(parseTags(out), { current: 'v0.8.0-3-gabc123', tags: ['v0.9.0', 'v0.8.0'], unsigned: [], images: { fail2ban: 'new', nginx: 'current' }, imageVersions: {} });
+  assert.deepEqual(parseTags(''), { current: null, tags: [], unsigned: [], images: {}, imageVersions: {} });
+});
+
+test('parseTags: versions without a valid signature are kept apart and never installable', () => {
+  const r = parseTags('CURRENT v1.1.2\nUNSIGNED v1.1.4\nv1.1.4: not signed\nTAG v1.1.4\nTAG v1.1.3\nUNSIGNED v1.1.4; id\nUNSIGNED main\nTAG v1.1.2');
+  assert.deepEqual(r.tags, ['v1.1.3', 'v1.1.2']);
+  assert.deepEqual(r.unsigned, ['v1.1.4']);
 });
 
 test('parseTags reads the versions of the images (running, latest), "-" = unknown, odd values dropped', () => {
@@ -107,7 +121,7 @@ test('check, install and pull: one job at a time, only fetched tags, result afte
   // check: starts the helper with --tags
   r = await call('POST', '/update/check', { by: 'a@example.com' });
   assert.equal(r.status, 202, await r.text());
-  assert.deepEqual(st.created.Cmd.slice(11), ['cordon-update', '/host/edge', '--check', '/host/edge/data/agent/update-check.log']);
+  assert.deepEqual(st.created.Cmd.slice(11), ['cordon-update', '/host/edge', './deploy.sh', '--check', '/host/edge/data/agent/update-check.log']);
   // while it runs: a second job is refused
   r = await call('POST', '/update/pull', { by: 'a@example.com' });
   assert.equal(r.status, 409);
@@ -135,7 +149,7 @@ test('check, install and pull: one job at a time, only fetched tags, result afte
   }
   r = await call('POST', '/update/install', { by: 'a@example.com', tag: 'v0.9.0' });
   assert.equal(r.status, 202);
-  assert.equal(st.created.Cmd[13], 'v0.9.0');
+  assert.equal(st.created.Cmd[14], 'v0.9.0');
   assert.equal(readFileSync(path.join(agentDir, 'update.log'), 'utf8'), '', 'log starts empty for a new job');
   writeFileSync(path.join(agentDir, 'update.log'), '\x1b[1m== Building\x1b[0m\nstep\n');
   s = await (await call('GET', '/update/status')).json();
@@ -174,7 +188,7 @@ test('check, install and pull: one job at a time, only fetched tags, result afte
   // pull: fixed argument
   r = await call('POST', '/update/pull', { by: 'a@example.com' });
   assert.equal(r.status, 202);
-  assert.equal(st.created.Cmd[13], '--pull');
+  assert.equal(st.created.Cmd[14], '--pull');
   // created but never started (agent gone in between): not a success
   st.updater.State = { Status: 'created', Running: false, ExitCode: 0, StartedAt: '0001-01-01T00:00:00Z' };
   s = await (await call('GET', '/update/status')).json();

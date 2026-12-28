@@ -1,0 +1,4 @@
+# Keys that may sign a version of Cordon (verify-release.sh, used by deploy.sh and the dashboard). One line per key:
+#   cordon-release namespaces="git" ssh-ed25519 AAAA…
+# To replace a key: add the new line in a version signed with the old key, remove the old line one version later.
+cordon-release namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIPhHKLcm2nqft/eKLgkEZSCpLzpBwxOlN8azqEemg4S

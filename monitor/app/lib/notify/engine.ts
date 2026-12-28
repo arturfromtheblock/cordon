@@ -22,10 +22,11 @@ import type { UpdateStatus } from '../updates.ts';
 import type { Channel, Finding, Thresholds } from './config.ts';
 import type { DeliverResult, NotifyMessage } from './deliver.ts';
 import {
-  DASHBOARD_CERT, NGINX_CONTAINER, certFindings, failoverFinding, certSiteIds, loginFinding, modeFinding, renewFindings, serviceFindings, spikeFinding,
+  DASHBOARD_CERT, NGINX_CONTAINER, backupFinding, certFindings, failoverFinding, certSiteIds, loginFinding, modeFinding, renewFindings, serviceFindings, spikeFinding,
   targetFindings, updateFinding, type CertJobRef, type ContainerRef, type Health, type RenewalsFile, type SiteRef,
 } from './rules.ts';
 import { flushQuiet } from './quiet.ts';
+import type { BackupStatus } from '../backup.ts';
 import { applyFindings, dueDeliveries, enqueue, forgetSubjects, recordResult, type NotificationRow } from './state.ts';
 
 export const TICK_MS = 60_000;
@@ -65,6 +66,8 @@ export interface TickDeps {
   certJobs: () => Promise<CertJobRef[]>;
   /** the DNS failover: switched on, and the line its record points at (absent in older tests = no finding) */
   failover?: () => { enabled: boolean; line: 'main' | 'failover' | null } | null;
+  /** the encrypted backup (Settings › Backup) as the agent reports it (absent in older tests = no finding) */
+  backup?: () => Promise<BackupStatus | null>;
   deliver: (channel: Channel, secret: string | null, msg: NotifyMessage) => Promise<DeliverResult>;
   keepEventsDays: () => number;
   log: (line: string) => void;
@@ -167,6 +170,7 @@ async function evaluate(deps: TickDeps, t: Thresholds, now: number, sinceTs: num
   if (agentUp) await rule('update', async () => updateFinding(await deps.updateStatus()));
   await rule('login', () => loginFinding(deps.d, t, now));
   if (deps.failover) await rule('failover', () => failoverFinding(deps.failover!()));
+  if (agentUp && deps.backup) await rule('backup', async () => backupFinding(await deps.backup!(), now));
   return { findings, sinceOk };
 }
 
@@ -299,6 +303,7 @@ export function startNotifications(): void {
           const c = failover.readFailoverConfig(db());
           return { enabled: c.enabled, line: failover.readFailoverState(db()).line };
         },
+        backup: () => control.backupStatus(),
         keepEventsDays: () => settings.monitorSettings().keepEventsDays,
         log: (l) => console.warn(l),
       }, Date.now());

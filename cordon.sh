@@ -7,6 +7,8 @@
 #   sudo ./cordon.sh unban 1.2.3.4       lift a ban (Fail2Ban and manual list)
 #   sudo ./cordon.sh modsec              report: which ModSecurity rules matched
 #   sudo ./cordon.sh mode [normal|lockdown|maintenance]   show / set the operating mode (same as Cordon)
+#   sudo ./cordon.sh passkey-rule [off]  which roles may sign in only with a passkey / switch it off for all of them
+#                                        (way back into the dashboard when every passkey is lost)
 #   sudo ./cordon.sh test                check the nginx configuration
 #   sudo ./cordon.sh logs                live nginx log
 # ─────────────────────────────────────────────────────────────
@@ -94,6 +96,25 @@ case "${1:-status}" in
       maintenance) printf '# maintenance – external clients see the maintenance page\n0 503;\n' > data/control/mode.conf; echo "Mode: maintenance (effective within a few seconds)" ;;
       *) echo "unknown: $2 (normal|lockdown|maintenance)"; exit 1 ;;
     esac ;;
+  passkey-rule)
+    case "${2:-}" in ""|off) ;; *) echo "unknown: $2 (nothing or off)"; exit 1 ;; esac
+    [ "$(docker inspect -f '{{.State.Running}}' cordon-monitor 2>/dev/null)" = "true" ] || { echo "The dashboard (cordon-monitor) is not running – start it first: cd monitor && docker compose up -d"; exit 1; }
+    # the database belongs to the dashboard: changed inside its container; the change is written to its action log
+    docker exec -i -e CORDON_RULE_OFF="$( [ "${2:-}" = off ] && echo 1 || echo 0)" cordon-monitor node - <<'JS'
+const { DatabaseSync } = require('node:sqlite');
+const d = new DatabaseSync(`${process.env.DATA_DIR || '/data'}/monitor.db`);
+d.exec('PRAGMA busy_timeout = 5000');
+const on = d.prepare('SELECT name FROM roles WHERE passkey_only = 1 ORDER BY id').all().map((r) => r.name);
+if (process.env.CORDON_RULE_OFF === '1' && on.length) {
+  d.exec('BEGIN IMMEDIATE');
+  d.prepare('UPDATE roles SET passkey_only = 0, updated_at = ? WHERE passkey_only = 1').run(Date.now());
+  d.prepare('INSERT INTO audit(ts, actor, action, target, reason, ok, detail) VALUES (?,?,?,?,?,1,?)')
+    .run(Date.now(), 'server', 'Passkey rule switched off', on.join(', '), null, 'cordon.sh passkey-rule off');
+  d.exec('COMMIT');
+  console.log(`Switched off for: ${on.join(', ')}. Signing in with e-mail and password works again.`);
+} else console.log(on.length ? `Sign-in only with a passkey: ${on.join(', ')}` : 'No role is limited to passkeys.');
+JS
+    ;;
   test) $DC exec -T nginx nginx -t ;;
   logs) tail -f data/logs/cordon.access.log ;;
   *) echo "unknown: $1"; exit 1 ;;

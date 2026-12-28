@@ -65,6 +65,16 @@ function updates(now: number) {
   };
 }
 
+/** a backup that was set up a while ago and ran last night */
+function backup(now: number) {
+  const at = now - 9 * 3600000;
+  const stamp = new Date(at).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  return {
+    configured: true, recipient: `age1dem0${'q'.repeat(54)}`, target: '/srv/backup/cordon', since: new Date(now - 40 * 86400000).toISOString(), defaultTarget: '/srv/cordon/data/backups',
+    pending: null, ok: { at: new Date(at).toISOString(), file: `cordon-${stamp}.age`, size: 2_480_000 }, failed: null, running: false, log: '',
+  };
+}
+
 /** the agent's answer to `method path` in the demo */
 export function demoAgent(method: 'GET' | 'POST', p: string, now: number = Date.now()): Answer {
   if (method !== 'GET') return { ok: false, status: 403, data: { ok: false, error: DEMO_REFUSED, demo: true } };
@@ -79,6 +89,7 @@ export function demoAgent(method: 'GET' | 'POST', p: string, now: number = Date.
     case '/update/status': return ok(updates(now));
     case '/ua-rules': return ok({ ...demoUaRules(now) });
     case '/ban-paths': return ok({ ...demoBanPaths(now) });
+    case '/backup': return ok(backup(now));
     case '/botcheck': return ok({ available: true, key: true });
     default: return { ok: false, status: 404, data: { error: DEMO_REFUSED, demo: true } };
   }

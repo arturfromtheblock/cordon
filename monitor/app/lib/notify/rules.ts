@@ -19,6 +19,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { readRegularFileSync } from '../safe-file.ts';
 import { newerVersion, newImages, parseVersion, type UpdateStatus } from '../updates.ts';
+import { backupOverdue, type BackupStatus } from '../backup.ts';
 import type { Finding, Thresholds } from './config.ts';
 
 const MIN = 60000, DAY = 86400000;
@@ -183,6 +184,13 @@ export function updateFinding(status: UpdateStatus | null): Finding[] {
 export function failoverFinding(f: { enabled: boolean; line: 'main' | 'failover' | null } | null): Finding[] {
   if (!f || !f.enabled || f.line === null) return [];
   return [{ event: 'dns_failover', subject: null, active: f.line === 'failover', data: {} }];
+}
+
+/** backup_overdue: set up, but the last good backup (or the setup, when there was none yet) is more than two days ago =
+ *  active, a recent one = inactive. Not set up, agent not reachable or a time that cannot be judged: nothing. */
+export function backupFinding(s: BackupStatus | null, now: number): Finding[] {
+  const late = backupOverdue(s, now);
+  return late === null ? [] : [{ event: 'backup_overdue', subject: null, active: late, data: {} }];
 }
 
 /** login_failures: failed dashboard sign-ins in the last 15 minutes; active at loginFails or more */

@@ -6,6 +6,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { AdminRuleError, requireActiveAdmin, target, type Target } from './admin-rules.ts';
 import { appearanceKey } from './appearance.ts';
 import { localeKey } from './i18n/index.ts';
+import { endPasswordSessions } from './passkey-rule.ts';
 import { ROLE_ADMIN } from './schema.ts';
 import { revokeIssuedBy, revokeResets } from './tokens.ts';
 import { immediate } from './tx.ts';
@@ -49,6 +50,7 @@ export function setRole(d: DatabaseSync, actorId: number, userId: number, roleId
     if (!d.prepare('SELECT 1 FROM roles WHERE id = ?').get(roleId)) throw new AdminRuleError('role');
     if (roleId !== ROLE_ADMIN) guardLastAdmin(d, t);
     d.prepare('UPDATE users SET role_id = ?, updated_at = ? WHERE id = ?').run(roleId, now, userId);
+    endPasswordSessions(d, userId);
     // no longer an admin: the invitation and reset links they created go too (lib/tokens.ts findOpen checks it again)
     if (roleId !== ROLE_ADMIN) revokeIssuedBy(d, t.email);
   });

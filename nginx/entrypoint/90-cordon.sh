@@ -60,6 +60,8 @@ fi
 # catches a stack started without them). nginx runs as its own user and owns /var/log/nginx – a regular file is kept.
 TRAP_LOG=/var/log/nginx/cordon.trap.log
 if [ ! -e "$TRAP_LOG" ] && [ ! -L "$TRAP_LOG" ]; then : > "$TRAP_LOG" 2>/dev/null || log "WARNING: $TRAP_LOG could not be created"; fi
+# audit logs of older versions contain the headers of every flagged request (session cookies) – gone before nginx starts
+sh /opt/cordon/logs.sh strip 2>&1 | while IFS= read -r l; do log "logs: $l"; done
 
 CERTS=/etc/nginx/certs
 if [ ! -s "$CERTS/fullchain.pem" ] || [ ! -s "$CERTS/privkey.pem" ]; then

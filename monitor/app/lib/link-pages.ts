@@ -40,7 +40,7 @@ export async function linkStep(kind: 'invite' | 'reset', req: Request): Promise<
   if (problem) return fail(tm(t, problem));
   try {
     const { userId } = kind === 'invite' ? redeemInvite(d, token, password) : redeemReset(d, token, password);
-    await createSession(userId, h.get('user-agent'), ip);
+    await createSession(userId, h.get('user-agent'), ip, 'password');
     audit(open.email, kind === 'invite' ? 'Invitation accepted' : 'Password reset completed', null, null, true);
     return Response.json({ ok: true });
   } catch (e) {

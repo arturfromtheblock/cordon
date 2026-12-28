@@ -53,7 +53,7 @@ export async function POST(req: Request) {
       audit(blocked.email, 'Sign-in refused (disabled)', ip === '-' ? null : ip, null, false, 'passkey');
       return bad(t('err.passkey.unknown'), 401);
     }
-    await createSession(u.id, h.get('user-agent'), ip);
+    await createSession(u.id, h.get('user-agent'), ip, 'passkey');
     audit(u.email, 'Signed in with passkey', pk.name, null, true);
     return Response.json({ ok: true, mustChange: !!u.must_change });
   }

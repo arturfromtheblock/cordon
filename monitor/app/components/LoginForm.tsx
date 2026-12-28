@@ -4,7 +4,8 @@ import { useRouter } from 'next/navigation';
 import { startAuthentication } from '@simplewebauthn/browser';
 import { useT } from '@/lib/i18n/client';
 
-export function LoginForm({ passkeys = false }: { passkeys?: boolean }) {
+/** rule: at least one role may only sign in with a passkey */
+export function LoginForm({ passkeys = false, rule = false }: { passkeys?: boolean; rule?: boolean }) {
   const router = useRouter();
   const { t } = useT();
   const [error, setError] = useState<string | null>(null);
@@ -73,7 +74,7 @@ export function LoginForm({ passkeys = false }: { passkeys?: boolean }) {
       </div>
       {error ? <p className="error" role="alert">{error}</p> : null}
       <button type="submit" className={`btn lg${passkeys ? '' : ' primary'}`} disabled={busy}>{busy ? t('login.signingIn') : t('login.title')}</button>
-      <p className="hint">{t('login.hint')}</p>
+      <p className="hint">{t('login.hint')}{rule ? ` ${t('login.hintRule')}` : ''}</p>
     </form>
   );
 }

@@ -31,7 +31,9 @@ export interface UpdateStatus {
   job: UpdateJob | null;
   last: (UpdateJob & { finishedAt: string; exitCode: number | null; ok: boolean }) | null;
   /** checkedAt: last successful check; failedAt: the last check failed (the list is the older one) */
-  versions: { current: string | null; tags: string[]; images?: Partial<Record<ImageName, 'new' | 'current' | 'error'>> | null;
+  versions: { current: string | null; tags: string[];
+    /** newer versions on GitHub without a valid signature: never offered, only mentioned; missing before 1.1.2 */
+    unsigned?: string[]; images?: Partial<Record<ImageName, 'new' | 'current' | 'error'>> | null;
     /** per image: version in use and in the registry (null = unknown); missing before 1.0.1 */
     imageVersions?: Partial<Record<ImageName, ImageVersions>> | null; checkedAt: string | null; failedAt?: string | null } | null;
   log: string;

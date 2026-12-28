@@ -1,13 +1,16 @@
 'use client';
 // Settings › Roles (admin only): one card per role with a switch per permission, the number of people with it, and
 // save/delete behind your password. The Admin role is built in and shown locked; other roles never get `admin`.
+// Every role, Admin included, can be limited to sign-in with a passkey (lib/passkey-rule.ts).
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { PERMISSIONS, type Permission } from '@/lib/permissions';
 import { StepUpButton, send, useStepUpSkip } from './StepUp';
 import { useT } from '@/lib/i18n/client';
 
-export interface RoleView { id: number; name: string; permissions: Permission[]; builtin: boolean; people: number }
+export interface RoleView { id: number; name: string; permissions: Permission[]; builtin: boolean; people: number; passkeyOnly: boolean; withoutPasskey: string[] }
+/** can passkeys be used here at all, the own role, and whether the own session was opened with a passkey */
+export interface PasskeyView { enabled: boolean; reason: string | null; ownRole: number | null; viaPasskey: boolean }
 
 const EDITABLE = PERMISSIONS.filter((p) => p.key !== 'admin');
 
@@ -32,7 +35,35 @@ function Switches({ id, perms, locked, onToggle }: { id: string; perms: Permissi
   );
 }
 
-function RoleCard({ role, onCancelNew }: { role: RoleView | null; onCancelNew?: () => void }) {
+/** "Sign in only with a passkey" of one role: state, what is still missing, and the switch behind the password */
+function PasskeyRule({ role, pk }: { role: RoleView; pk: PasskeyView }) {
+  const router = useRouter();
+  const { t } = useT();
+  const on = role.passkeyOnly;
+  const blocked = on ? null
+    : !pk.enabled ? t('rol.pkNoHttps', { reason: pk.reason ?? '' })
+    : role.withoutPasskey.length ? t('rol.pkMissing', { list: role.withoutPasskey.join(', ') })
+    : pk.ownRole === role.id && !pk.viaPasskey ? t('rol.pkSession') : null;
+  const change = async (password: string) => {
+    const r = await send('/api/roles', 'PATCH', { id: role.id, passkeyOnly: !on, password });
+    if (!r.ok) return r.error;
+    router.refresh();
+    return null;
+  };
+  return (
+    <div className="rcard-pk">
+      <span className="perm-t">
+        <span>{t('rol.pkTitle')} <span className={`badge ${on ? 'ok' : 'neutral'}`} style={{ marginLeft: 8 }}>{t(on ? 'pg.settings.on' : 'pg.settings.off')}</span></span>
+        <span className="small faint">{blocked ?? t(on ? 'rol.pkHelpOn' : 'rol.pkHelp')}</span>
+      </span>
+      <StepUpButton label={t(on ? 'rol.pkOff' : 'rol.pkOn')} buttonClass="btn sm" disabled={!!blocked} hint={blocked ?? undefined}
+        title={t(on ? 'rol.pkOffTitle' : 'rol.pkOnTitle', { name: role.name })} description={t(on ? 'rol.pkOffText' : 'rol.pkOnText')}
+        confirmLabel={t(on ? 'rol.pkOffConfirm' : 'rol.pkOnConfirm')} onConfirm={change} />
+    </div>
+  );
+}
+
+function RoleCard({ role, pk, onCancelNew }: { role: RoleView | null; pk: PasskeyView; onCancelNew?: () => void }) {
   const router = useRouter();
   const { t } = useT();
   const isNew = role === null;
@@ -71,6 +102,7 @@ function RoleCard({ role, onCancelNew }: { role: RoleView | null; onCancelNew?: 
         {locked ? <span className="badge neutral">{t('rol.builtIn')}</span> : null}
       </header>
       <Switches id={cardId} perms={locked ? PERMISSIONS.map((p) => p.key) : perms} locked={locked} onToggle={(k) => { toggle(k); setMsg(null); }} />
+      {role ? <PasskeyRule role={role} pk={pk} /> : null}
       {locked ? <p className="small faint">{t('rol.adminFixed')}</p> : (
         <div className="rcard-acts">
           <StepUpButton label={isNew ? t('rol.createButton') : t('invs.saveButton')} buttonClass="btn sm primary" disabled={!dirty || !name.trim()}
@@ -91,14 +123,14 @@ function RoleCard({ role, onCancelNew }: { role: RoleView | null; onCancelNew?: 
   );
 }
 
-export function RolesAdmin({ roles }: { roles: RoleView[] }) {
+export function RolesAdmin({ roles, passkeys }: { roles: RoleView[]; passkeys: PasskeyView }) {
   const { t } = useT();
   const [adding, setAdding] = useState(false);
   return (
     <>
       <div className="rcards">
-        {roles.map((r) => <RoleCard key={r.id} role={r} />)}
-        {adding ? <RoleCard role={null} onCancelNew={() => setAdding(false)} /> : null}
+        {roles.map((r) => <RoleCard key={r.id} role={r} pk={passkeys} />)}
+        {adding ? <RoleCard role={null} pk={passkeys} onCancelNew={() => setAdding(false)} /> : null}
       </div>
       {adding ? null : <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => setAdding(true)}>{t('rol.newButton')}</button>}
     </>

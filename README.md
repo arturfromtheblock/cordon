@@ -98,7 +98,12 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
 **Users and roles**
 - Admin, Operator and Viewer, plus custom roles built from single permissions.
 - Invitations by link or e-mail, password resets, disabled accounts, session lists, passkeys.
+- Per role: sign in only with a passkey, so a stolen or guessed password opens nothing.
 - Sensitive changes ask for the password again; every change is written to the action log.
+
+**Backup**
+- One encrypted file per night with settings, sites, users, rules and certificates, written into a folder of your choice.
+  Only the private key, shown once, opens it. `restore.sh` tests a backup or brings it back on a new server.
 
 **Languages**
 - English and German, chosen per user.
@@ -215,7 +220,7 @@ Add one CNAME per domain that gets a certificate. `dig NS acme.example.com +shor
 
 | Where | What | Takes effect |
 |---|---|---|
-| Dashboard | sites (with the health path), site certificates, API ingest, notification channels, events, thresholds and quiet hours, bans, ban rules, country filter, allowlist, threat lists, operating mode, users and roles, e-mail, Let's Encrypt e-mail and ACME alias, retention, VPN prefixes, location on the map, own public addresses, DNS failover, log rotation (size, old copies, rotate or delete now), appearance, language | at once |
+| Dashboard | sites (with the health path), site certificates, API ingest, notification channels, events, thresholds and quiet hours, bans, ban rules, country filter, allowlist, threat lists, operating mode, users and roles, e-mail, Let's Encrypt e-mail and ACME alias, retention, encrypted backup, VPN prefixes, location on the map, own public addresses, DNS failover, log rotation (size, old copies, rotate or delete now), appearance, language | at once |
 | Dashboard, then `sudo ./setup.sh --apply` | proxy and dashboard addresses, interface, subnet, gateway, DNS, time zone, WAF engine and paranoia level, anomaly thresholds, Fail2Ban exceptions, extra local networks, deSEC token, dashboard host name | on the host, after `--apply` shows old → new and you confirm |
 | Only on the host | `CONTROL_TOKEN`, `MONITOR_SECRET`, the initial admin password, own error pages (`PAGES_DIR`), container names | edit `.env` / `monitor/.env`, then `sudo ./deploy.sh --rebuild` |
 
@@ -415,6 +420,15 @@ request) and the TTL of the CNAME at your provider. Visitors that cached the old
 - Every page and every API route checks the session itself. Roles decide what a person may change. Sensitive changes
   (modes, services, ban rules, country filter, allowlist, sites, system settings, users, passkeys) ask for the password
   again; banning, unbanning and threat lists do not.
+- A role can be set to "sign in only with a passkey" (Settings › Roles). The password then opens no session, not even a
+  correct one, and the answer does not reveal which of the two was the case. A person of that role without a passkey signs
+  in once with the password and sees nothing but the dialog to create one. The last passkey of such a person cannot be
+  removed, and an admin can switch the rule on for their own role only from a session opened with a passkey. Way back in when
+  every passkey is lost: `sudo ./cordon.sh passkey-rule off` on the server.
+- Updates are installed only from signed versions, see [Updating and rollback](#updating-and-rollback).
+- The WAF log holds no request headers and no bodies. Where a rule quotes what it matched, the values of cookies, sign-in headers,
+  password and token fields are replaced before a hit is stored in the dashboard; the raw file in `data/logs` can hold such a quote
+  until it is rotated. The access log still contains the query string of a URL.
 - Input is validated twice: in the dashboard and again in the agent (addresses, host names, paths, certificates, list
   lines), with the same rules and shared test fixtures.
 - Generated nginx and Fail2Ban files are written atomically and never through symlinks. Every change is tested with
@@ -456,6 +470,9 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ### Known limitations
 
+- Secrets in WAF hits are recognised by where they were found (cookies, sign-in headers, request bodies, XML, fields named like a
+  password or token). A secret in a field with an unusual name is stored with the hit. The copies of the database made before the
+  update to v1.1.2 (`monitor/data/backups`) still contain the old texts until ten updates have replaced them.
 - The bot check is a proof-of-work task, not a human test: an automated real browser or a purpose-built script passes it. Its cookie is bound to
   the client address, so a visitor whose address changes (mobile networks) is checked again.
 - In `suspicious visitors` mode a search engine crawler that does not send a browser's `User-Agent` gets the check page
@@ -464,9 +481,11 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
   shows up as "certificate expires" once 14 days remain. Renewals of site certificates and manual jobs report at once.
 - Notifications are delivered at least once: a message in flight while the dashboard restarts may be sent again. A
   channel that fails is not replaced by another one.
-
-- The acme.sh image is not pinned to a version (`neilpang/acme.sh:latest`); key type and renewal behaviour follow
-  upstream. Pinning waits for a verified tag.
+- Fail2Ban and acme.sh run at a fixed image version (digest in `docker-compose.yml`) that changes with a Cordon version.
+  The OWASP nginx image is not fixed: "Update images" always takes the newest one, so rule updates arrive without waiting for a
+  Cordon version.
+- An encrypted backup in the default folder (`data/backups`) lies on the same disk as Cordon. It protects against mistakes, not
+  against the loss of the server; have the folder copied elsewhere.
 - Every certificate request runs with `--force`. Repeated requests for the same domains can hit Let's Encrypt's limit
   for duplicate certificates; use the staging switch while you try things out.
 - Site files rendered by a version before v0.11.0 (no WAF settings of their own) still get the old application
@@ -479,17 +498,25 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
 ## Updating and rollback
 
 ```sh
-sudo ./deploy.sh              # latest main
-sudo ./deploy.sh v1.0.0       # a tagged version
-sudo ./deploy.sh 4be350a      # a commit, e.g. to roll back
+sudo ./deploy.sh              # newest signed version
+sudo ./deploy.sh v1.1.3       # a certain version, newer or older
+sudo ./deploy.sh --unsigned v1.1.1   # a version, commit or branch without a valid signature
 sudo ./deploy.sh --status     # what is running, what would be new
 sudo ./deploy.sh --rebuild    # rebuild and restart everything
-sudo ./deploy.sh --pull       # same version, newest base images (acme.sh, Fail2Ban, OWASP nginx, Node)
+sudo ./deploy.sh --pull       # same version, newest base images (OWASP nginx, Node)
 sudo ./deploy.sh --tags       # list the versions on GitHub
 sudo ./deploy.sh --check      # versions plus base images: which ones are newer than the running stack
 ```
 
-`deploy.sh` builds only the images that changed, backs up the monitor database (the last 10 backups are kept), runs the
+From v1.1.2 on every version is a Git tag signed by the maintainer. `deploy.sh` installs a version only when its signature matches
+a key in `release-signers`, and it takes script and key list from the version already running. Somebody who takes over the
+GitHub account can therefore not push a version onto your server, nor lead it back to an older one by moving tags. `sh ./verify-release.sh v1.1.2` does the same check by hand.
+Versions before v1.1.2 carry no signature; going back to one needs `--unsigned`, which works only on the server and never from the
+dashboard. If you maintain your own fork, put your own key into `release-signers` and sign
+your tags with `git tag -s` (`gpg.format ssh`).
+
+`deploy.sh` builds only the images that changed, backs up the monitor database (the last 10 backups are kept), makes an
+encrypted backup if that is set up (a failure there does not stop the update), runs the
 migration steps of the new version, recreates what changed and checks it (`nginx -t`, container health,
 `/api/health`). If a check fails, it rolls back to the previous version. If the operating mode is "off", nginx stays
 stopped. After a successful run it removes what is no longer needed: older builds of its own images (a rollback rebuilds
@@ -501,10 +528,48 @@ after an interrupted recreate are removed before the stack is started again.
 Admins can do the same from the dashboard (Control › Updates): the control agent checks GitHub and the base images
 (OWASP nginx, Fail2Ban, acme.sh, Node) every 3 hours, shows a hint in the header when a newer version or newer images exist (with the version of each image in use and in the registry), and installs it or updates the base images on request (password asked). It
 starts a short-lived helper container (`cordon-updater`, privileged, host PID namespace) that runs this `deploy.sh` on the
-host, so backup, checks and rollback are the same. Only versions newer than the running one can be installed there; a
+host, so signature check, backup, checks and rollback are the same. Only versions newer than the running one can be installed there; a
 rollback to an older version stays a step on the server (`sudo ./deploy.sh <tag>`).
 
 A rollback does not restore the database; the backups taken before each update are in `monitor/data/backups/`.
+
+## Backup and restore
+
+Settings › Backup sets it up: choose a folder on the server (empty = `data/backups`), confirm with the password, and Cordon creates a
+key pair ([age](https://age-encryption.org)). The private key appears once and is stored nowhere on the server, so put it into a
+password manager. Then approve key and folder on the server; the same applies to every later change of either:
+
+```sh
+sudo ./backup.sh --approve    # shows the public key and the folder, asks, and makes the first backup
+```
+
+A backup holds every key and token of the server. The approval keeps a dashboard that somebody has taken over from having it encrypted
+for themselves. From then on a file `cordon-YYYYMMDD-HHMMSS.age` is written every night after 02:00, before each update, and with
+**Back up now**. The last file of each of the newest 30 days stays. The folder
+must not lie inside the Cordon folder (except `data/backups`) or in Docker's storage. Let a backup program or cloud sync (on a NAS for example Hyper Backup or Cloud Sync) carry
+the folder to another place; the files are encrypted before they get there.
+
+| In the file | Not in the file |
+|---|---|
+| both `.env` files, sites, ban rules, allowlist, country filter, Fail2Ban settings and bans, certificates and ACME account, ingest files, own error pages and branding, `docker-compose.override.yml`; from the database people, roles, passkeys, settings and the action log | requests, WAF hits, Fail2Ban events, nginx errors and other logs; sessions (everybody signs in again after a restore) |
+
+If the last good backup is more than two days old, the event "Backup missing" goes to the notification channels that listen to it.
+
+```sh
+sudo ./restore.sh --check /path/to/cordon-….age   # decrypts and tests a backup, changes nothing
+sudo ./backup.sh                                  # a backup now; --list shows the files
+
+# on a new server
+git clone https://github.com/arturfromtheblock/cordon.git && cd cordon
+sudo ./restore.sh /path/to/cordon-….age           # then the commands it prints
+```
+
+`restore.sh` asks for the private key and refuses to run where Cordon is already set up, so nothing is overwritten. On a new
+server, check out the version you want and compare `release-signers` with the copy of a machine you trust before you enter the key.
+Encryption does not prove who made a backup: whoever knows the public key and may write into the backup folder can put a file of
+their own there. `restore.sh` therefore names the parts that could run commands as root (`docker-compose.override.yml`, unusual lines
+in `.env`) and asks first. If the server has other addresses or another network interface, correct them in `.env` and `monitor/.env` before the first start. Everyone who holds the private key and a
+file can read all secrets of the installation: store the two in different places.
 
 ## Demo mode
 
@@ -547,6 +612,8 @@ checks that both dictionaries have the same keys and placeholders. Extend it to 
 | `fail2ban/` | jails, filters and the action that writes the block lists |
 | `setup.sh` | wizard on a first install, folders and networks, `--apply` for dashboard system settings |
 | `deploy.sh`, `migrate.sh` | update and rollback, migration steps per version |
+| `verify-release.sh`, `release-signers` | signature check of a version, keys of the maintainer |
+| `backup.sh`, `restore.sh` | encrypted backup, test and restore |
 | `cert.sh`, `cordon.sh` | main and dashboard certificates; status, bans, mode and logs from the shell |
 | `monitor/` | the dashboard (`app/`) and the control agent (`control/`), see [monitor/README.md](monitor/README.md) |
 | `docs/screenshots/` | the pictures in this file |
@@ -562,6 +629,10 @@ Not in Git: `.env`, `monitor/.env`, `data/`, `monitor/data/`, own error pages.
 | `sudo ./cordon.sh modsec` | matched WAF rules |
 | `sudo ./cordon.sh mode [normal\|lockdown\|maintenance]` | show or set the operating mode |
 | `sudo ./cordon.sh logs` | live log |
+| `sudo ./cordon.sh passkey-rule [off]` | roles that sign in only with a passkey; switch the rule off for all of them |
+| `sudo ./backup.sh [--list]` | encrypted backup now; list the files |
+| `sudo ./backup.sh --approve` | put the backup key and folder chosen in the dashboard to use |
+| `sudo ./restore.sh [--check] FILE` | restore a backup into a fresh copy; `--check` only tests it |
 
 Error and maintenance pages: Cordon ships its own for 403, 413, 429, 500 and maintenance (`nginx/pages/`, light and
 dark, English or German after the browser's language, no external files). To use your own, put `__error-403.html`,
@@ -592,6 +663,11 @@ Was Cordon tut:
   Ersatzleitung um und danach wieder zurück. Die eigenen Domains zeigen per CNAME auf diesen Eintrag; einrichten unter
   Einstellungen › System › DNS-Failover, mit einem Token, der nur diesen Eintrag ändern darf (Befehle oben unter
   „DNS failover“).
+- Je Rolle „Anmeldung nur mit Passkey“ (Einstellungen › Rollen): Ein gestohlenes Passwort allein öffnet nichts mehr.
+- Verschlüsseltes Backup jede Nacht in einen Ordner nach Wahl (Einstellungen › Backup). Den Ordner sollte ein
+  Backup-Programm oder Cloud-Sync an einen anderen Ort übertragen. Der private Schlüssel erscheint nur einmal; ohne ihn
+  lässt sich kein Backup öffnen. Schlüssel und Ordner gelten erst nach der Freigabe auf dem Server
+  (`sudo ./backup.sh --approve`).
 
 ### Installation
 
@@ -620,13 +696,21 @@ ausnehmen, dann unter Einstellungen › System auf „An“ stellen und `sudo ./
 ### Aktualisieren
 
 ```sh
-sudo ./deploy.sh              # neuester Stand
-sudo ./deploy.sh v1.0.0       # eine bestimmte Version
+sudo ./deploy.sh              # neueste signierte Version
+sudo ./deploy.sh v1.1.3       # eine bestimmte Version
 sudo ./deploy.sh --status     # was läuft, was wäre neu
 ```
 
 `deploy.sh` sichert vorher die Datenbank, prüft nach dem Start alle Container und springt bei einem Fehler auf die
-vorige Version zurück. Admins können Updates auch im Dashboard unter Steuerung › Updates einspielen.
+vorige Version zurück. Admins können Updates auch im Dashboard unter Steuerung › Updates einspielen. Ab v1.1.2 wird
+nur installiert, was mit dem Schlüssel des Herausgebers signiert ist; ältere Versionen brauchen `--unsigned`.
+
+### Wiederherstellen
+
+```sh
+sudo ./restore.sh --check /pfad/cordon-….age   # Backup testen, ohne etwas zu ändern
+sudo ./restore.sh /pfad/cordon-….age           # in eine frische Kopie auf einem neuen Server, danach die angezeigten Befehle
+```
 
 Alle weiteren Details stehen oben im englischen Teil.
 

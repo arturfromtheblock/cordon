@@ -11,7 +11,7 @@ export interface RecentView { id: number; time: string; event: string; detail: s
 export interface LastView { tone: 'ok' | 'bad' | 'warn' | 'unknown'; text: string; when: string; failing: boolean }
 
 const camel = (s: string) => s.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
-/** the label of an event of the list (the eight events plus the test message and the quiet-hours summary) */
+/** the label of an event of the list (the events plus the test message and the quiet-hours summary) */
 export function eventLabel(event: string, t: T['t']): string {
   if (event === 'test' || event === 'digest' || (EVENTS as readonly string[]).includes(event)) return t(`nset.ev.${camel(event)}` as TKey);
   return event;
@@ -65,6 +65,7 @@ export function detailText(r: Pick<RecentRow, 'event' | 'subject'>, t: T['t'], c
       return s ? t('nset.detail.version', { version: s.replace(/^v/, '') }) : '–';
     case 'login_failures': return t('nset.detail.dashboard');
     case 'dns_failover': return t('nset.detail.dnsRecord');
+    case 'backup_overdue': return t('nset.detail.backup');
     default: return '–';
   }
 }

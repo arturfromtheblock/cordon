@@ -68,6 +68,9 @@ export function errorAnswer(e: unknown, t: Translate): { status: number; error: 
   if (e instanceof RoleError) {
     switch (e.code) {
       case 'builtin': return a(409, tm(t, e.text)); // 'cannot be changed' / 'cannot be deleted'
+      case 'passkey_unavailable':
+      case 'passkey_missing':
+      case 'passkey_session':
       case 'in_use': return a(409, tm(t, e.text));
       case 'name':
       case 'permissions': return a(400, tm(t, e.text));

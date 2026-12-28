@@ -8,12 +8,14 @@
 // keeps pending stack settings (agent/stack.env) for setup.sh --apply.
 // ─────────────────────────────────────────────────────────────
 import http from 'node:http';
+import { execFile } from 'node:child_process';
 import net from 'node:net';
 import fs from 'node:fs/promises';
 import { constants as FS } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { UPDATER, TAG_RE, JOBS, hostPaths, helperSpec, newerThan, parseRef, parseTags, cleanLog as cleanUpdateLog } from './updates.mjs';
+import { UPDATER, TAG_RE, JOBS, REPLACES, hostPaths, helperSpec, newerThan, parseRef, parseTags, cleanLog as cleanUpdateLog } from './updates.mjs';
+import { backupDue, checkTarget, formatConf, parseConf, parseFailed, parseKeygen, parseOk } from './backup.mjs';
 import { recordRenewal, pruneRenewals, writeRenewals } from './renewals.mjs';
 import { probeArgs, parseProbe, probeFromError, PROBE_EXEC_MS, PROBE_MAX_BYTES, nextHealth, unknownHealth, writeHealth } from './health.mjs';
 import { readCapped } from './read-capped.mjs';
@@ -1050,11 +1052,18 @@ const UPDATE_LAST = path.join(AGENT_DIR, 'update-last.json');
 const UPDATE_VERSIONS = path.join(AGENT_DIR, 'update-versions.json');
 const UPDATE_LOG = path.join(AGENT_DIR, 'update.log');
 const CHECK_LOG = path.join(AGENT_DIR, 'update-check.log');
+const BACKUP_CONF = path.join(AGENT_DIR, 'backup.env');
+const BACKUP_NEW = path.join(AGENT_DIR, 'backup-new.env');
+const BACKUP_OK = path.join(AGENT_DIR, 'backup-ok.json');
+const BACKUP_FAILED = path.join(AGENT_DIR, 'backup-failed.json');
+const BACKUP_LOG = path.join(AGENT_DIR, 'backup.log');
 // automatic check for new versions: every 3 hours (tests may shorten it, never below 1 s). Each check pulls the base
 // images from Docker Hub – far below its limit for anonymous pulls.
 const UPDATE_CHECK_MS = Math.min(10800000, Math.max(1000, Number(process.env.UPDATE_CHECK_MS) || 10800000));
 // how often a running job is looked at (tests may shorten it)
 const UPDATE_WATCH_MS = Math.min(60000, Math.max(200, Number(process.env.UPDATE_WATCH_MS) || 5000));
+// how often the agent looks whether tonight's backup is due (tests may shorten it)
+const BACKUP_TICK_MS = Math.min(600000, Math.max(200, Number(process.env.BACKUP_TICK_MS) || 600000));
 const readJson = async (f) => { try { const t = await readRegular(f); return t ? JSON.parse(t) : null; } catch { return null; } };
 let updateBusy = Promise.resolve();
 /** update jobs never overlap each other (separate from the queue of block lists and modes, a job runs for minutes) */
@@ -1086,8 +1095,14 @@ async function reconcileUpdate() {
       const v = parseTags(await readRegular(CHECK_LOG).catch(() => ''));
       const old = await readJson(UPDATE_VERSIONS);
       const next = ok && v.tags.length ? { ...v, checkedAt: new Date().toISOString(), failedAt: null }
-        : { current: old?.current ?? null, tags: Array.isArray(old?.tags) ? old.tags : [], images: old?.images ?? null, imageVersions: old?.imageVersions ?? null, checkedAt: old?.checkedAt ?? null, failedAt: new Date().toISOString() };
+        : { current: old?.current ?? null, tags: Array.isArray(old?.tags) ? old.tags : [], unsigned: Array.isArray(old?.unsigned) ? old.unsigned : [], images: old?.images ?? null, imageVersions: old?.imageVersions ?? null, checkedAt: old?.checkedAt ?? null, failedAt: new Date().toISOString() };
       await writeAtomic(UPDATE_VERSIONS, JSON.stringify(next, null, 2), 0o600);
+    } else if (job.kind === 'backup') {
+      // backup.sh notes its own result; a run that was cut off (power loss, killed) leaves none
+      const failed = parseFailed(await readJson(BACKUP_FAILED));
+      if (!ok && !(failed && Date.parse(failed.at) >= Date.parse(job.startedAt) - 1000)) {
+        await writeAtomic(BACKUP_FAILED, JSON.stringify({ at: new Date().toISOString(), code: 'other' }), 0o600);
+      }
     } else {
       // the running code changed (or may have): the checked "current" is no longer true until the next check
       // and the image states are stale too: forget both, the next tick checks again
@@ -1101,7 +1116,7 @@ async function reconcileUpdate() {
   }
   if (c) await docker('DELETE', `/containers/${UPDATER}?force=true`).catch(() => {});
   // install/pull: deploy.sh untagged the old builds, but the helper still used the old agent image – now it can go
-  if (c && job && job.kind !== 'check') await pruneImages();
+  if (c && job && REPLACES.has(job.kind)) await pruneImages();
   return { running: false, job: null };
 }
 
@@ -1132,16 +1147,24 @@ function watchUpdate() {
 async function updateStatus() {
   const st = await updateSerial(reconcileUpdate);
   const [last, versions, raw] = await Promise.all([readJson(UPDATE_LAST), readJson(UPDATE_VERSIONS), readRegular(UPDATE_LOG).catch(() => '')]);
-  return { running: st.running, job: st.job ?? null, last, versions, log: cleanUpdateLog(raw) };
+  // a running backup is not an update: the update card does not show it (GET /backup does)
+  const own = st.job?.kind !== 'backup';
+  return { running: st.running && own, job: own ? st.job ?? null : null, last, versions, log: cleanUpdateLog(raw) };
+}
+/** containers are being recreated right now (an unknown job counts as well) – not during a version check or a backup, so an
+ *  emergency switch to lockdown never has to wait for those */
+async function replacing() {
+  const st = await updateSerial(reconcileUpdate);
+  return st.running && !(st.job && Object.hasOwn(JOBS, st.job.kind) && !REPLACES.has(st.job.kind));
 }
 
-/** kind check | install | pull; tag only for install (checked against the fetched list) */
+/** kind check | install | pull | backup; tag only for install (checked against the fetched list) */
 async function startUpdate(kind, tag, meta) {
   return updateSerial(async () => {
     if (!Object.hasOwn(JOBS, kind)) throw Object.assign(new Error('unknown update job'), { status: 400 });
     const st = await reconcileUpdate();
     if (st.running) throw Object.assign(new Error('an update job is already running'), { status: 409 });
-    let arg = JOBS[kind];
+    let { arg } = JOBS[kind];
     if (kind === 'install') {
       const versions = await readJson(UPDATE_VERSIONS);
       if (typeof tag !== 'string' || !TAG_RE.test(tag)) throw Object.assign(new Error('invalid version'), { status: 400 });
@@ -1160,11 +1183,11 @@ async function startUpdate(kind, tag, meta) {
     if (!paths || typeof image !== 'string' || !/^[a-z0-9][a-z0-9._/:@-]{0,200}$/.test(image)) {
       throw Object.assign(new Error('stack folder on the host not found – run deploy.sh by hand'), { status: 500 });
     }
-    await writeAtomic(kind === 'check' ? CHECK_LOG : UPDATE_LOG, '', 0o600);
+    await writeAtomic(path.join(AGENT_DIR, JOBS[kind].log), '', 0o600);
     const job = { kind, target: kind === 'install' ? tag : null, by: meta.by || null, startedAt: new Date().toISOString() };
     await writeAtomic(UPDATE_JOB, JSON.stringify(job, null, 2), 0o600);
     try {
-      await docker('POST', `/containers/create?name=${UPDATER}`, helperSpec({ image, edge: paths.edge, agent: paths.agent, arg, logName: kind === 'check' ? 'update-check.log' : 'update.log' }));
+      await docker('POST', `/containers/create?name=${UPDATER}`, helperSpec({ image, edge: paths.edge, agent: paths.agent, kind, arg }));
       await docker('POST', `/containers/${UPDATER}/start`);
     } catch (e) {
       // the start may have gone through although the call failed (timeout): never kill a running deploy.sh – the job
@@ -1189,6 +1212,60 @@ async function updateTick() {
   const st = await updateSerial(reconcileUpdate);
   if (st.running || (Number.isFinite(at) && Date.now() - at < UPDATE_CHECK_MS)) return;
   await startUpdate('check', null, { by: 'automatic check' });
+}
+
+// ── Encrypted backup (Settings › Backup): backup.sh on the host, started like an update (backup.mjs) ──────────
+let backupTried = 0;
+async function backupStatus() {
+  const st = await updateSerial(reconcileUpdate);
+  const [conf, next, ok, failed, raw, self] = await Promise.all([readRegular(BACKUP_CONF).catch(() => null), readRegular(BACKUP_NEW).catch(() => null), readJson(BACKUP_OK), readJson(BACKUP_FAILED),
+    readRegular(BACKUP_LOG).catch(() => ''), inspectContainer(CONTROL_CONTAINER)]);
+  const c = parseConf(conf), n = parseConf(next);
+  const edge = hostPaths(self, { agentDir: AGENT_DIR, jailDir: F2B_JAIL_DIR })?.edge ?? null;
+  return { configured: !!c, recipient: c?.recipient ?? null, target: c?.target ?? '', since: c?.since ?? null, defaultTarget: edge ? `${edge}/data/backups` : null,
+    pending: n ? { recipient: n.recipient, target: n.target } : null,
+    ok: parseOk(ok), failed: parseFailed(failed), running: st.running && st.job?.kind === 'backup', log: cleanUpdateLog(raw) };
+}
+/** A new key pair: the private half exists only in the answer to this one call. The public half waits in backup-new.env
+ *  until root approves it on the server (backup.sh --approve): whoever holds the dashboard's token must not be able to have
+ *  this server's secrets encrypted for themselves, and an answer that never reached the person must not cost the old key. */
+async function setupBackup(body, meta) {
+  const target = checkTarget(body.target);
+  const before = parseConf(await readRegular(BACKUP_CONF).catch(() => null));
+  // a second key is never made by accident: older backups open only with the older key
+  if (before && body.replace !== true) throw Object.assign(new Error('the backup is already set up'), { status: 409 });
+  const out = await new Promise((done, failed) => execFile('age-keygen', [], { timeout: 10000, maxBuffer: 65536 }, (e, stdout) => (e ? failed(new Error('the key could not be created')) : done(stdout))));
+  const { identity, recipient } = parseKeygen(out);
+  await writeAtomic(BACKUP_NEW, formatConf({ recipient, target, since: new Date().toISOString() }), 0o600);
+  log('backup: key created, waits for approval on the server', by(meta));
+  return { recipient, identity };
+}
+/** another folder: waits for the approval on the server like a new key, together with one that is waiting already */
+async function setBackupTarget(body, meta) {
+  const target = checkTarget(body.target);
+  const [now, next] = await Promise.all([BACKUP_CONF, BACKUP_NEW].map(async (f) => parseConf(await readRegular(f).catch(() => null))));
+  if (!now && !next) throw Object.assign(new Error('the backup is not set up yet'), { status: 409 });
+  const want = { ...(next ?? now), target };
+  if (now && want.recipient === now.recipient && target === now.target) { await fs.rm(BACKUP_NEW, { force: true }); return; }
+  await writeAtomic(BACKUP_NEW, formatConf({ ...want, since: want.since ?? new Date().toISOString() }), 0o600);
+  log('backup: folder chosen, waits for approval on the server', by(meta));
+}
+async function discardBackup(meta) {
+  await fs.rm(BACKUP_NEW, { force: true });
+  log('backup: waiting change discarded', by(meta));
+}
+async function startBackup(meta) {
+  if (!parseConf(await readRegular(BACKUP_CONF).catch(() => null))) throw Object.assign(new Error('the backup is not set up yet'), { status: 409 });
+  const job = await startUpdate('backup', null, meta);
+  backupTried = Date.now();
+  return job;
+}
+/** nightly backup; when something else is running, the next look (a few minutes later) tries again */
+async function backupTick() {
+  if (!parseConf(await readRegular(BACKUP_CONF).catch(() => null))) return;
+  const [ok, failed] = await Promise.all([readJson(BACKUP_OK), readJson(BACKUP_FAILED)]);
+  if (!backupDue({ ok: parseOk(ok), failed: parseFailed(failed), tried: backupTried }, Date.now())) return;
+  await startBackup({ by: 'nightly backup' }).catch((e) => { if (e.status !== 409) throw e; });
 }
 
 // ── Restart of the dashboard or this agent (Control › Services) ─────────────────────────────────────────────
@@ -2159,11 +2236,17 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/update/check') return send(res, 202, { ok: true, job: await startUpdate('check', null, meta) });
     if (req.method === 'POST' && url.pathname === '/update/pull') return send(res, 202, { ok: true, job: await startUpdate('pull', null, meta) });
     if (req.method === 'POST' && url.pathname === '/update/install') return send(res, 202, { ok: true, job: await startUpdate('install', body.tag, meta) });
+    if (req.method === 'GET' && url.pathname === '/backup') return send(res, 200, await backupStatus());
+    if (req.method === 'POST' && url.pathname === '/backup/setup') return send(res, 200, { ok: true, ...(await serial(() => setupBackup(body, meta))) });
+    if (req.method === 'POST' && url.pathname === '/backup/discard') { await serial(() => discardBackup(meta)); return send(res, 200, { ok: true }); }
+    if (req.method === 'POST' && url.pathname === '/backup/target') { await serial(() => setBackupTarget(body, meta)); return send(res, 200, { ok: true }); }
+    if (req.method === 'POST' && url.pathname === '/backup/run') return send(res, 202, { ok: true, job: await startBackup(meta) });
     const selfRestart = url.pathname.match(/^\/self\/([a-z0-9_.-]+)\/restart$/);
     if (req.method === 'POST' && selfRestart) {
       const name = selfRestart[1];
       if (!SELF.includes(name)) return send(res, 403, { error: 'container not allowed' });
       // not while deploy.sh runs: it recreates these two itself, a restart in between could make it roll back
+      // (a backup reads from the dashboard: it is not interrupted either)
       if ((await updateSerial(reconcileUpdate)).running) return send(res, 409, { error: 'an update is running – restart after it has finished' });
       // the restart runs in its own short-lived container: Docker's restart (stop + start) belongs to the connection
       // that asked for it, and this agent – the asker – is stopped by it (or killed while the dashboard restarts)
@@ -2173,7 +2256,7 @@ const server = http.createServer(async (req, res) => {
     }
     // while deploy.sh runs it recreates and health-checks the stack itself: no container actions or mode changes in between
     if (req.method === 'POST' && (/^\/containers\/[a-z0-9_.-]+\/(start|stop|restart)$/.test(url.pathname) || url.pathname === '/mode')
-      && (await updateSerial(reconcileUpdate)).running) return send(res, 409, { error: 'an update is running – try again after it has finished' });
+      && await replacing()) return send(res, 409, { error: 'an update is running – try again after it has finished' });
     const m = url.pathname.match(/^\/containers\/([a-z0-9_.-]+)\/(start|stop|restart)$/);
     if (req.method === 'POST' && m) {
       const [, name, action] = m;
@@ -2308,6 +2391,9 @@ setInterval(() => { sampleLoad().catch(() => {}); }, STATS_TICK_MS).unref();
 const updateTickSafe = () => updateTick().catch((e) => log('update check failed:', e.message));
 setTimeout(updateTickSafe, Math.min(60000, UPDATE_CHECK_MS)).unref();
 setInterval(updateTickSafe, Math.min(1800000, UPDATE_CHECK_MS)).unref();
+const backupTickSafe = () => backupTick().catch((e) => log('backup not started:', e.message));
+setTimeout(backupTickSafe, Math.min(240000, BACKUP_TICK_MS)).unref();
+setInterval(backupTickSafe, BACKUP_TICK_MS).unref();
 // a job that was running when this agent (re)started – e.g. deploy.sh replaced the agent itself – is watched again
 readJson(UPDATE_JOB).then((j) => { if (j) watchUpdate(); }).catch(() => {});
 // allowlist expiry: once right after start (entries may have expired while the agent was down), then every minute
