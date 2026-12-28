@@ -15,7 +15,11 @@ once the fix is out. Tell us if you would like to be credited.
 
 ## Supported versions
 
-Only the latest minor version gets security fixes (currently 0.8.x). Update with `sudo ./deploy.sh`.
+Only the latest version gets security fixes (currently 1.1.x). Update with `sudo ./deploy.sh` or in the dashboard under
+Control › Updates.
+
+From v1.1.2 on, every version is a signed Git tag. `deploy.sh` and the dashboard install a version only when its
+signature matches a key in `release-signers` of the version already running.
 
 ## Scope
 

@@ -8,7 +8,7 @@ so we can agree on the approach.
 You need Node 22.23.4 or newer. Docker is only needed to run the full stack.
 
 ```sh
-git clone https://github.com/arturfromtheblock/cordon.git && cd cordon-monitor/monitor/app
+git clone https://github.com/arturfromtheblock/cordon.git && cd cordon/monitor/app
 npm install
 npm run demo        # the dashboard with invented data on http://127.0.0.1:3000
 ```
@@ -27,6 +27,8 @@ npm run build
 npm audit --omit=dev
 node --test '../control/test/*.test.mjs'
 ```
+
+GitHub runs the same checks, `shellcheck` and the image builds for every pull request (`.github/workflows/test.yml`).
 
 For UI changes, also check the page at 1440 px and 390 px wide (no horizontal scrolling, widgets in a row equally
 high) in light and dark mode and in both languages. For changes to nginx, ModSecurity or Fail2Ban, run `nginx -t` with
