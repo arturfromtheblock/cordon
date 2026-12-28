@@ -5,6 +5,7 @@ import { PRESETS } from './threat-presets.ts';
 import { ROLLUP_SCHEMA } from './rollup.ts';
 import { hideSecretValues } from './waf-redact.ts';
 import { VULN_SCHEMA } from './vulns-store.ts';
+import { WATCH_SCHEMA } from './waf-watch.ts';
 
 export const ROLE_ADMIN = 1;
 export const ROLE_OPERATOR = 2;
@@ -184,6 +185,45 @@ CREATE INDEX user_tokens_user ON user_tokens(user_id);`);
     for (const c of list) {
       if (Array.isArray(c?.events) && c.events.includes('service_down') && !c.events.includes('waf_update_failed')) c.events.push('waf_update_failed');
       if (Array.isArray(c?.events) && (c.events.includes('service_down') || c.events.includes('update_available')) && !c.events.includes('app_vulnerability')) c.events.push('app_vulnerability');
+    }
+    d.prepare("UPDATE settings SET value = ? WHERE key = 'notify_channels'").run(JSON.stringify(list));
+  },
+  // 14: hits only the watch level of the WAF noticed (lib/waf-watch.ts): an empty table. A channel that hears about stopped
+  //     services also hears about a used tripwire (new event, v1.2.0). v1.1.4 ignores both.
+  (d) => {
+    d.exec(WATCH_SCHEMA);
+    if (!d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get()) return;
+    const row = d.prepare("SELECT value FROM settings WHERE key = 'notify_channels'").get() as { value: string } | undefined;
+    let list: unknown;
+    try { list = JSON.parse(row?.value ?? ''); } catch { return; }
+    if (!Array.isArray(list)) return;
+    for (const c of list) {
+      if (Array.isArray(c?.events) && c.events.includes('service_down') && !c.events.includes('tripwire_hit')) c.events.push('tripwire_hit');
+    }
+    d.prepare("UPDATE settings SET value = ? WHERE key = 'notify_channels'").run(JSON.stringify(list));
+  },
+  // 15: sign-in from a new country (lib/login-country.ts) and log forwarding (lib/forward-store.ts). login_countries: cc '' = own
+  //     network, alerted/ip = when and from where the country was last found to be new. site_signins: sign-ins on sites, written
+  //     only while they are forwarded. A channel that hears about stopped services also hears about the two new events (v1.2.0).
+  (d) => {
+    d.exec(`
+CREATE TABLE IF NOT EXISTS login_countries (
+  site TEXT NOT NULL, cc TEXT NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL, alerted INTEGER, ip TEXT,
+  PRIMARY KEY (site, cc)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS site_signins (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, site TEXT NOT NULL, host TEXT NOT NULL, ip TEXT NOT NULL, cc TEXT,
+  status INTEGER NOT NULL, ok INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS site_signins_ts ON site_signins(ts);`);
+    if (!d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get()) return;
+    const row = d.prepare("SELECT value FROM settings WHERE key = 'notify_channels'").get() as { value: string } | undefined;
+    let list: unknown;
+    try { list = JSON.parse(row?.value ?? ''); } catch { return; }
+    if (!Array.isArray(list)) return;
+    for (const c of list) {
+      if (!Array.isArray(c?.events) || !c.events.includes('service_down')) continue;
+      for (const e of ['login_new_country', 'forward_failed']) if (!c.events.includes(e)) c.events.push(e);
     }
     d.prepare("UPDATE settings SET value = ? WHERE key = 'notify_channels'").run(JSON.stringify(list));
   },

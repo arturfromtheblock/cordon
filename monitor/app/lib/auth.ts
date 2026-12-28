@@ -14,6 +14,7 @@ import { demoRefuses } from './demo-flag';
 import { checkDemoConflict } from './demo-guard';
 import { originOk } from './origin';
 import { passkeyCount, passwordSignInAllowed, sessionGate, type SignInMethod } from './passkey-rule';
+import { noteDashboardSignIn } from './signins';
 import { accountFailures, accountPaused, MAX_FAILS_ACCOUNT } from './login-limit';
 
 export const COOKIE = 'cordon_session';
@@ -128,6 +129,7 @@ export async function createSession(userId: number, userAgent: string | null, ip
   run('INSERT INTO sessions(id, user_id, created_at, expires_at, agent, ip, last_seen, method) VALUES (?,?,?,?,?,?,?,?)',
     id, userId, now, now + SESSION_MS, userAgent ? userAgent.slice(0, 200) : null, addr, now, method);
   run('UPDATE users SET last_login_at = ?, last_login_ip = ? WHERE id = ?', now, addr, userId);
+  noteDashboardSignIn(addr);
   (await cookies()).set(COOKIE, token, sessionCookieOptions(process.env.COOKIE_SECURE === '1'));
 }
 

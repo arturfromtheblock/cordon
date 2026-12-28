@@ -67,6 +67,7 @@ test('step 13: channels that hear about stopped services also hear about a refus
   d.exec('PRAGMA user_version = 12');
   assert.equal(migrate(d), SCHEMA_VERSION);
   const out = JSON.parse((d.prepare("SELECT value FROM settings WHERE key = 'notify_channels'").get() as { value: string }).value);
-  assert.deepEqual(out[0].events, ['service_down', 'backup_overdue', 'waf_update_failed', 'app_vulnerability']);
+  // later steps add their own events
+  assert.deepEqual(out[0].events.filter((e: string) => !['login_new_country', 'forward_failed'].includes(e)), ['service_down', 'backup_overdue', 'waf_update_failed', 'app_vulnerability', 'tripwire_hit']);
   assert.deepEqual(out[1].events, ['attack_spike']);
 });

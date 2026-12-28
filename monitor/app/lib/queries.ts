@@ -9,10 +9,12 @@ import { CORDON_CERTS } from './paths';
 import type { CountryTraffic } from './worldmap';
 import { makeT, type T } from './i18n/index';
 import { hostFilter, REJECTED } from './site-stats';
-import { BLOCKED_403 } from './request-mark';
+import { BLOCKED_403, UA_CLOSED } from './request-mark';
 import { requestBuckets, requestsByCountry, requestTotals } from './rollup';
 import { reqMessage, reqReason } from './req-reason';
 import { wafKpis } from './waf-kpis.ts';
+import { decoyPaths } from './detect-file';
+import { wafRuleText } from './waf-watch.ts';
 
 const SUMMARY = [...SUMMARY_RULES].map((r) => `'${r}'`).join(',');
 // REJECTED lives in lib/site-stats.ts (testable without the app)
@@ -30,7 +32,7 @@ const CORDON_HOST = `(SELECT q.host FROM requests q WHERE q.ip = waf.ip AND q.ts
   ORDER BY (q.uri IS waf.uri) DESC, ABS(q.ts - waf.ts) LIMIT 1)`;
 export interface Kpis {
   total: number; prevTotal: number; rejected: number; r444: number; r429: number; r400: number;
-  /** of the 444: closed by a user-agent rule (access log uar=1) */
+  /** of the 444: closed because of the user agent (access log uar=1 or 3) */
   rUa: number;
   wafBlocked: number; wafDropped: number; wafDetected: number; wafRules: number; wafIps: number; s5xx: number; s502: number; s504: number; s503: number;
 }
@@ -90,6 +92,7 @@ export function liveEvents(limit = 30, sinceMs = Date.now() - 86400000, ip?: str
        SELECT id, ts, 'f2b', ip, cc, 0, action, NULL, jail, NULL, NULL, NULL, NULL, NULL, NULL FROM f2b_events
          WHERE ts > ? ${ipCond} AND action IN ('ban', 'unban') ORDER BY ts DESC LIMIT ${limit}
      ) ORDER BY ts DESC LIMIT ${limit}`, ...p, ...p, ...p);
+  const decoys = decoyPaths();
   return rows.map((r) => {
     if (r.src === 'f2b') {
       const ban = r.method === 'ban';
@@ -98,10 +101,10 @@ export function liveEvents(limit = 30, sinceMs = Date.now() - 86400000, ip?: str
     if (r.src === 'waf') {
       const [rule, msg] = (r.extra ?? '|').split('|');
       // one short badge for every WAF event; "logged only" (detection mode, no 403) goes into the text
-      return { key: `w${r.id}`, ts: r.ts, kind: 'WAF', tone: 'waf', ip: r.ip, cc: r.cc, msg: `${r.status === 403 ? '' : `${t('evt.loggedOnly')} · `}${rule} ${msg}`.trim(), allow: '' };
+      return { key: `w${r.id}`, ts: r.ts, kind: 'WAF', tone: 'waf', ip: r.ip, cc: r.cc, msg: `${r.status === 403 ? '' : `${t('evt.loggedOnly')} · `}${rule} ${wafRuleText(rule, msg, t)}`.trim(), allow: '' };
     }
     const tone = r.status >= 500 ? 'neutral' : r.status === 429 ? 'rate' : 'rej';
-    return { key: `r${r.id}`, ts: r.ts, kind: String(r.status), tone, ip: r.ip, cc: r.cc, msg: reqMessage(r, t), allow: r.allow ?? '' };
+    return { key: `r${r.id}`, ts: r.ts, kind: String(r.status), tone, ip: r.ip, cc: r.cc, msg: reqMessage(r, t, decoys), allow: r.allow ?? '' };
   });
 }
 
@@ -203,7 +206,7 @@ function requestWhere(r: Range, f: RequestFilter) {
   if (f.only === 'rejected') where.push(REJECTED);
   if (f.only === 'external') where.push("(cc IS NULL OR cc NOT IN ('LAN', 'VPN'))");
   // user-agent rules and bot check (v0.14.0): closed by a rule / everything the bot check answered or passed
-  if (f.only === 'ua') where.push('(status = 444 AND uar = 1)');
+  if (f.only === 'ua') where.push(UA_CLOSED);
   if (f.only === 'bot') where.push('bot IS NOT NULL');
   return { where, p };
 }

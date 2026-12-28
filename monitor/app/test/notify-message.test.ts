@@ -23,9 +23,12 @@ const SAMPLE: Record<EventKey, { subject: string | null; data: Finding['data'] }
   dns_failover: { subject: null, data: {} },
   backup_overdue: { subject: null, data: {} },
   waf_update_failed: { subject: null, data: { code: 'trial' } },
+  tripwire_hit: { subject: 'svc-4f9a2c7e', data: { name: 'svc-4f9a2c7e', note: 'team wiki', site: 'app', count: 1 } },
   app_vulnerability: { subject: 'app', data: { name: 'app.example.com', count: 2, exploited: 0, packages: '[{"p":"next","v":"15.2.2","f":"15.2.6","n":2,"c":2,"x":0}]' } },
+  login_new_country: { subject: 'app|BR|1', data: { site: 'app.example.com', id: 'app', cc: 'BR', ip: '203.0.113.9', at: NOW } },
+  forward_failed: { subject: null, data: {} },
 };
-const RECOVERY: EventKey[] = ['target_down', 'service_down', 'cert_expiring', 'dns_failover', 'backup_overdue', 'waf_update_failed'];
+const RECOVERY: EventKey[] = ['target_down', 'service_down', 'cert_expiring', 'dns_failover', 'backup_overdue', 'waf_update_failed', 'forward_failed'];
 const tr = (event: EventKey, kind: Transition['kind'], extra: Finding['data'] = {}, over: Partial<Finding> = {}): Transition =>
   ({ kind, finding: { event, subject: SAMPLE[event].subject, active: kind !== 'recovered', data: { ...SAMPLE[event].data, ...extra }, ...over } });
 
@@ -73,7 +76,7 @@ test('texts carry the whitelisted facts', () => {
 test('only whitelisted fields get in: addresses, query strings and token-like values never appear in text or json', () => {
   const evil = { ip: '203.0.113.9', client: '198.51.100.7', url: 'https://x.example/path?token=abcdef0123456789abcdef', query: 'a=1&password=hunter2hunter2',
     token: 'sk_live_abcdef0123456789abcdef', secret: 'topsecretvalue', header: 'Bearer abcdef0123456789', uri: '/login?session=deadbeefdeadbeef', ua: 'curl/8' };
-  for (const t of [tEn, tDe]) for (const ev of EVENTS) for (const kind of ['raised', 'recovered', 'reminder'] as const) {
+  for (const t of [tEn, tDe]) for (const ev of EVENTS.filter((e) => e !== 'login_new_country')) for (const kind of ['raised', 'recovered', 'reminder'] as const) {
     const m = buildMessage(t, tr(ev, kind, evil), NOW);
     const blob = JSON.stringify(m);
     for (const needle of ['203.0.113.9', '198.51.100.7', 'token=', 'password', 'hunter2', 'sk_live', 'topsecret', 'Bearer', 'deadbeef', 'curl/8', '?']) {
@@ -81,6 +84,11 @@ test('only whitelisted fields get in: addresses, query strings and token-like va
     }
     assert.ok(!/\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(blob.replace(/\d{4}-\d\d-\d\dT[\d:]+Z/g, '').replace(/v\d+\.\d+\.\d+/g, '')), 'no address');
   }
+  // the one event with an address: the person must be able to tell whether it was them – and nothing else
+  const own = JSON.stringify(buildMessage(tEn, tr('login_new_country', 'raised', { ...evil, ip: '203.0.113.9' }), NOW));
+  assert.match(own, /203\.0\.113\.9/);
+  for (const needle of ['198.51.100.7', 'token=', 'hunter2', 'sk_live', 'topsecret', 'Bearer', 'deadbeef', 'curl/8', '?']) assert.ok(!own.includes(needle), needle);
+  assert.doesNotMatch(JSON.stringify(buildMessage(tEn, tr('login_new_country', 'raised', { ip: 'x\" y' }), NOW)), /x\\\\?" y/);
 });
 
 test('json for webhooks is exactly { event, state, site, title, text, time, version }', () => {

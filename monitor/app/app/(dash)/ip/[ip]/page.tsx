@@ -15,7 +15,8 @@ import { statusTone } from '@/lib/explain';
 import { pageUser } from '@/lib/auth';
 import { abuseContactQuick } from '@/lib/rdap';
 import { banLevelLabel } from '@/lib/policy';
-import { isCrossSiteJail } from '@/lib/jail-xs';
+import { isCrossSiteJail, jailHint } from '@/lib/jail-xs';
+import { wafRuleText } from '@/lib/waf-watch';
 import { getT } from '@/lib/i18n/server';
 import type { T } from '@/lib/i18n';
 
@@ -139,8 +140,8 @@ export default async function IpPage({ params }: { params: Promise<{ ip: string 
             <div className="card-head"><h2>{t('ip.rulesBans')}</h2>{waf.length ? <Link href={`/firewall?r=30d&ip=${encodeURIComponent(ip)}`}>{t('fw.title')}</Link> : null}</div>
             {waf.length === 0 && hist.length === 0 ? <p className="empty">{t('ip.noRulesBans')}</p> : (
               <div className="list">
-                {waf.map((w) => <div key={`w${w.id}`} className="li" style={{ minHeight: 38 }}><span className="c-accent">{w.rule_id}</span><span className="ellipsis muted" style={{ flex: '1 1 0' }} title={w.msg ?? undefined}>{w.msg}</span></div>)}
-                {hist.slice(0, 6).map((h) => <div key={`h${h.id}`} className="li" style={{ minHeight: 38 }}><span className="faint nowrap">{f.when(h.ts)}</span><span>{h.action === 'unban' ? t('evt.banLifted') : t('ip.histBan')}</span><span className="muted ellipsis" title={isCrossSiteJail(h.jail) ? `${h.jail} – ${t('jail.xsHint')}` : h.jail}>{h.jail}{isCrossSiteJail(h.jail) ? ` · ${t('jail.xsHint')}` : ''}</span></div>)}
+                {waf.map((w) => <div key={`w${w.id}`} className="li" style={{ minHeight: 38 }}><span className="c-accent">{w.rule_id}</span><span className="ellipsis muted" style={{ flex: '1 1 0' }} title={wafRuleText(w.rule_id, w.msg, t) || undefined}>{wafRuleText(w.rule_id, w.msg, t)}</span></div>)}
+                {hist.slice(0, 6).map((h) => <div key={`h${h.id}`} className="li" style={{ minHeight: 38 }}><span className="faint nowrap">{f.when(h.ts)}</span><span>{h.action === 'unban' ? t('evt.banLifted') : t('ip.histBan')}</span><span className="muted ellipsis" title={jailHint(h.jail) ? `${h.jail} – ${t(jailHint(h.jail)!)}` : h.jail}>{h.jail}{jailHint(h.jail) ? ` · ${t(jailHint(h.jail)!)}` : ''}</span></div>)}
               </div>
             )}
           </section>

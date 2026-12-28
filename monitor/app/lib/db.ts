@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS requests (
   mode INTEGER,
   host TEXT,
   ua TEXT,
-  uar INTEGER,                       -- user-agent rule: 0 none, 1 blocked, 2 bot check; NULL = line without the field
+  uar INTEGER,                       -- user-agent rule: 0 none, 1 blocked, 2 bot check, 3 attack tool; NULL = line without the field
   bot TEXT                           -- bot check: c page shown, d refused, p passed, f forged; NULL = none
 );
 CREATE INDEX IF NOT EXISTS requests_ts ON requests(ts);

@@ -20,6 +20,10 @@ log_format cordon '$remote_addr - [$time_local] "$request_method $request_uri $s
 # Fail2Ban jails without "-xs". The maps and formats stand in the site files (renderSite() in
 # monitor/control/sites.mjs, templates-fallback/site-env.conf.template); nothing in this file refers to them.
 
+# every site defines its own maps: room for the variables of 50 sites (nginx warns with its default of 1024)
+variables_hash_max_size 4096;
+variables_hash_bucket_size 128;
+
 # ── Block lists: Fail2Ban (automatic), permanent (manual) and threat lists ─────
 geo $cordon_banned {
     default 0;

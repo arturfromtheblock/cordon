@@ -43,6 +43,11 @@ import { parseWafAuto, wafAutoView } from '@/lib/waf-auto';
 import { FailoverSettings } from '@/components/FailoverSettings';
 import { failoverView } from '@/lib/failover-view';
 import { hasFailoverToken, readFailoverConfig, readFailoverState } from '@/lib/failover-store';
+import { ForwardSettings } from '@/components/ForwardSettings';
+import { forwardView } from '@/lib/forward-view';
+import { backlog, readForward, readForwardState } from '@/lib/forward-store';
+import { LoginCountrySettings } from '@/components/LoginCountrySettings';
+import { DASHBOARD_SITE, knownCountries, loginCountryOn } from '@/lib/login-country';
 import { NotificationSettings, type NotifyAdmin } from '@/components/NotificationSettings';
 import { secretKeyOk } from '@/lib/secret-box';
 import { EVENTS, MAX_CHANNELS, MAX_RECIPIENTS, THRESHOLD_LIMITS, URGENT, readConfig } from '@/lib/notify/config';
@@ -225,6 +230,7 @@ async function SystemTab(me: Me, T: T) {
   const m = monitorSettingsView();
   const d = db();
   const fo = readFailoverConfig(d);
+  const fw = readForward(d);
   const waf = parseWafAuto((await updateStatus(true))?.waf);
   const foView = failoverView(fo, readFailoverState(d), hasFailoverToken(d), secretKeyOk(), T);
   return (
@@ -232,7 +238,7 @@ async function SystemTab(me: Me, T: T) {
       acme={acme.ok ? acme.data : null} acmeError={acme.ok ? null : acme.json.error}
       monitor={{ vpnPrefixes: m.vpnPrefixes, keepRequestsDays: m.keepRequestsDays, keepEventsDays: m.keepEventsDays, homeCountry: m.homeCountry, ownAddresses: m.ownAddresses, defaults: m.defaults, stored: m.stored,
         homeAuto: homeCountry(mapTraffic(getRange('7d')), m.defaults.homeCountry, readGeoPolicy()) }}
-      logs={readLogsView()} firewall={<WafAutoSettings key={waf ? 'on' : 'off'} v={waf ? wafAutoView(waf, T) : null} />} failover={<FailoverSettings key={JSON.stringify(fo)} v={foView} />} prompt={<PasswordPromptSettings key={stepUpSkip().join(' ')} skip={stepUpSkip()} />} />
+      logs={readLogsView()} firewall={<WafAutoSettings key={waf ? 'on' : 'off'} v={waf ? wafAutoView(waf, T) : null} />} forward={<ForwardSettings key={`f-${JSON.stringify(fw)}`} v={forwardView(fw, readForwardState(d), backlog(d), T)} />} failover={<FailoverSettings key={JSON.stringify(fo)} v={foView} />} prompt={<PasswordPromptSettings key={stepUpSkip().join(' ')} skip={stepUpSkip()} />} />
   );
 }
 
@@ -268,7 +274,19 @@ function NotificationsTab(me: Me, T: T) {
       events: [...EVENTS], urgent: EVENTS.filter((e) => URGENT.has(e)), loginWindow: LOGIN_WINDOW_MIN, secretOk: secretKeyOk(),
     };
   }
-  return <NotificationSettings admin={admin} recent={recent} />;
+  if (!admin) return <NotificationSettings admin={null} recent={recent} />;
+  const on = loginCountryOn(d);
+  return (
+    <NotificationSettings admin={admin} recent={recent}>
+      <LoginCountrySettings key={on ? 'on' : 'off'} v={{ enabled: on, channel: admin.channels.some((c) => c.channel.enabled && c.channel.events.includes('login_new_country')),
+        // sites that no longer exist are left out
+        sites: knownCountries(d, Date.now()).filter((s) => s.site === DASHBOARD_SITE || !sites.size || sites.has(s.site)).map((s) => ({
+          site: s.site === DASHBOARD_SITE ? T.t('login.dashboard') : sites.get(s.site) ?? s.site,
+          countries: s.countries.map((cc) => countryName(cc, T.locale)).join(', ') || T.t('login.ownOnly'),
+          learning: s.learningUntil ? T.t('login.learning', { when: T.f.day(s.learningUntil) }) : null,
+        })) }} />
+    </NotificationSettings>
+  );
 }
 
 function DataTab({ t, f }: T) {

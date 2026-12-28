@@ -1,6 +1,6 @@
 // Notification texts: turns a transition into { subject, text, json, priority } in the channel's language.
 // Content rules: only whitelisted data fields per event get in (site name or id, counts, days left, version, image names,
-// mode, actor, reason, status code, container name, package names with versions, times as ISO UTC). No addresses, tokens, request content or query
+// mode, actor, reason, tripwire name and its note, status code, container name, package names with versions, times as ISO UTC; for a sign-in from a new country also its address and country). No other addresses, no tokens, request content or query
 // strings: anything not listed in `facts()` is dropped. The only free text is the reason of a mode change (a person typed
 // it): control characters are removed and it is cut to 200 characters.
 // Pure: the time comes from the caller, the version from APP_VERSION (the same variable /api/health reports).
@@ -11,13 +11,16 @@ import { URGENT, type EventKey, type Finding } from './config.ts';
 import type { Transition } from './state.ts';
 import { DASHBOARD_CERT, MAIN_CERT } from './rules.ts';
 import { SELF_APP } from '../vulns.ts';
+import net from 'node:net';
+import { countryName } from '../country.ts';
+import { DASHBOARD_SITE } from '../login-country.ts';
 import { packageLines } from './vuln-rule.ts';
 
 export type Translate = T['t'];
 export interface Message { subject: string; text: string; json: MessageJson; priority: 'default' | 'high' }
 export interface MessageJson { event: string; state: 'raised' | 'recovered' | 'reminder'; site: string | null; title: string; text: string; time: string; version: string }
 
-const REASON_MAX = 200, NAME_MAX = 100, DIGEST_MAX = 50;
+const REASON_MAX = 200, NAME_MAX = 100, DIGEST_MAX = 50, COUNTRY_LINES = 20;
 const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/gu;
 
 /** one line of plain text: control characters become spaces, runs of blanks collapse, cut to `max` characters */
@@ -64,10 +67,34 @@ function facts(t: Translate, f: Finding): Facts {
       const self = f.subject === SELF_APP;
       return { site: self ? null : subject || null, vars: { site: self ? t(key('vuln.self')) : line(d.name, NAME_MAX) || subject, sites: line(d.names, 400) || line(d.name, NAME_MAX) || subject, n: num(d.count), list: packageLines(t, d.packages) } };
     }
+    case 'tripwire_hit': {
+      const site = line(d.site, NAME_MAX);
+      return { site: site || null, vars: { name: line(d.name, NAME_MAX), note: line(d.note, REASON_MAX), site } };
+    }
+    case 'login_new_country': {
+      const own = d.id === DASHBOARD_SITE;
+      const lang = t(key('login.locale')) === 'de' ? 'de' : 'en';
+      const ipOf = (v: unknown) => (typeof v === 'string' && net.isIP(v) ? v : '-');
+      const name = own ? t(key('login.dashboard')) : line(d.site, NAME_MAX), site = own ? null : line(d.id, NAME_MAX) || null;
+      if (typeof d.list === 'string') return { site, vars: { site: name, n: num(d.flood === 1 ? d.total : d.count), total: num(d.total), list: countryLines(t, d.list, (cc) => countryName(cc, lang), ipOf) } };
+      return { site, vars: { site: name, country: countryName(line(d.cc, 2), lang), ip: ipOf(d.ip), time: isoSecond(d.at) } };
+    }
+    case 'forward_failed':
     case 'dns_failover':
     case 'backup_overdue':
       return { site: null, vars: {} };
   }
+}
+
+/** the list of a message about several new countries, one line each; anything that is not a country, an address or a time is left out */
+function countryLines(t: Translate, raw: string, name: (cc: string) => string, ip: (v: unknown) => string): string {
+  let list: unknown;
+  try { list = JSON.parse(raw); } catch { return ''; }
+  const ok = (Array.isArray(list) ? list as { cc?: unknown; ip?: unknown; at?: unknown }[] : []).filter((x) => typeof x?.cc === 'string' && /^[A-Z]{2}$/.test(x.cc));
+  const lines = ok.slice(0, COUNTRY_LINES).map((x) => t(key('notify.loginNewCountry.line'), { country: name(x.cc as string), ip: ip(x.ip), time: isoSecond(x.at) }));
+  const rest = ok.slice(COUNTRY_LINES);
+  if (rest.length) lines.push(t(key('notify.loginNewCountry.more'), { n: rest.length, list: rest.map((x) => name(x.cc as string)).join(', ') }));
+  return lines.join('\n');
 }
 
 const camel = (s: string) => s.replace(/_(\w)/g, (_, c: string) => c.toUpperCase());
@@ -87,8 +114,13 @@ function keysFor(event: EventKey, kind: Transition['kind'], f: Finding): { subje
       return { subject: `${p}.raised.subject`, text: `${p}.${f.subject === 'new_bans' ? 'newBans' : 'wafBlocks'}.text` };
     case 'update_available':
       return { subject: `${p}.raised.subject`, text: f.subject?.startsWith('images:') ? `${p}.images.text` : `${p}.raised.text` };
+    case 'tripwire_hit':
+      return { subject: `${p}.raised.subject`, text: `${p}.${d.name ? 'raised' : 'unnamed'}.text` };
     case 'app_vulnerability':
       return { subject: d.exploited === 1 ? `${p}.exploited.subject` : `${p}.raised.subject`, text: `${p}.${f.subject === SELF_APP ? 'self' : 'raised'}.text` };
+    case 'login_new_country':
+      if (typeof d.list !== 'string') return { subject: `${p}.raised.subject`, text: `${p}.raised.text` };
+      return { subject: `${p}.many.subject`, text: `${p}.${d.flood === 1 ? 'flood' : 'many'}.text` };
     default:
       return { subject: `${p}.${kind === 'recovered' ? 'recovered' : 'raised'}.subject`, text: `${p}.${kind === 'recovered' ? 'recovered' : 'raised'}.text` };
   }
@@ -102,6 +134,8 @@ export function buildMessage(t: Translate, tr: Transition, now: number): Message
   let text = t(key(k.text), vars);
   if (f.event === 'target_down' && tr.kind === 'raised' && vars.status) text += ' ' + t(key('notify.detail.status'), { status: vars.status });
   if (f.event === 'mode_changed' && vars.reason) text += ' ' + t(key('notify.detail.reason'), { reason: vars.reason });
+  if (f.event === 'tripwire_hit' && vars.site) text += ' ' + t(key('notify.detail.site'), { site: vars.site });
+  if (f.event === 'tripwire_hit' && vars.note) text += ' ' + t(key('notify.detail.placed'), { note: vars.note });
   const json: MessageJson = { event: f.event, state: tr.kind, site, title: subject, text, time: iso(now), version: version() };
   return { subject, text, json, priority: tr.kind === 'raised' && (URGENT.has(f.event) || f.event === 'app_vulnerability' && f.data.exploited === 1) ? 'high' : 'default' };
 }

@@ -25,7 +25,8 @@ export interface AccessEntry {
   ts: number; ip: string; method: string | null; uri: string | null; proto: string | null;
   status: number; bytes: number; rt: number | null; geo: number | null; ban: number | null; mode: number | null; allow: string;
   host: string | null; ua: string | null;
-  /** user-agent rule of the site that applied: 0 none, 1 blocked (the request got 444), 2 sent to the bot check;
+  /** user-agent rule of the site that applied: 0 none, 1 blocked (the request got 444), 2 sent to the bot check,
+   *  3 on Cordon's own list of attack tools (444, banned at once);
    *  null for lines without the field (default servers, lines written before v0.14.0) */
   uar: number | null;
   /** bot check: c check page shown, d refused without page, p passed, f forged solution; null for none or no field */
@@ -33,7 +34,7 @@ export interface AccessEntry {
 }
 
 // $remote_addr - [$time_local] "$request_method $request_uri $server_protocol" $status $body_bytes_sent
-//   rt=$request_time geo=$geo_ok ban=$cordon_banned [mode=$cordon_lock] [allow=$cordon_allow] host="$host" ua="$http_user_agent" [up="$upstream_status"] [login=0|1] [uar=0|1|2 bot=-|c|d|p|f] [xs=0|1]
+//   rt=$request_time geo=$geo_ok ban=$cordon_banned [mode=$cordon_lock] [allow=$cordon_allow] host="$host" ua="$http_user_agent" [up="$upstream_status"] [login=0|1] [uar=0|1|2|3 bot=-|c|d|p|f] [xs=0|1]
 //   (login= only on a site's login paths: 1 = the application refused a sign-in, see fail2ban/filter.d/cordon-auth.conf;
 //   uar= and bot= only together, on lines of a site, always last – they are read at the line end after the quoted
 //   fields, so the same text inside a path or a User-Agent is never taken for them; xs= – the cross-site mark that
@@ -43,7 +44,7 @@ export interface AccessEntry {
 export function allowFlags(v: string | undefined): string {
   return v && /^f?r?b?g?$/.test(v) ? v : '';
 }
-const ACCESS_RE = /^(\S+) - \S* ?\[([^\]]+)\] "(.*?)" (\d{3}) (\d+) rt=(\S+) geo=(\S*) ban=(\S*)(?: mode=(\S*))?(?: allow=(\S*))? host="((?:[^"\\]|\\.)*)" ua="((?:[^"\\]|\\.)*)"(?: up="[^"]*")?(?: login=[01])?(?: uar=([012]) bot=([-cdpf])(?: xs=[01])?)?\s*$/;
+const ACCESS_RE = /^(\S+) - \S* ?\[([^\]]+)\] "(.*?)" (\d{3}) (\d+) rt=(\S+) geo=(\S*) ban=(\S*)(?: mode=(\S*))?(?: allow=(\S*))? host="((?:[^"\\]|\\.)*)" ua="((?:[^"\\]|\\.)*)"(?: up="[^"]*")?(?: login=[01])?(?: uar=([0-3]) bot=([-cdpf])(?: xs=[01])?)?\s*$/;
 
 const num = (s: string | undefined) => (s === undefined || s === '' || s === '-' ? null : Number.isFinite(+s) ? +s : null);
 const unesc = (s: string) => s.replace(/\\x([0-9A-Fa-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
@@ -69,6 +70,13 @@ export function parseAccess(line: string): AccessEntry | null {
     uar: m[13] === undefined ? null : +m[13],
     bot: m[14] === undefined || m[14] === '-' ? null : m[14],
   };
+}
+
+/** login= of an access line (only on a site's login paths; 1 = the application refused the sign-in), else null. Read at the line
+ *  end behind the quoted fields, where nothing a client sends can stand (nginx writes a quote inside a field as \\x22). */
+export function loginMark(line: string): 0 | 1 | null {
+  const m = /" up="[^"]*" login=([01])(?: uar=\d bot=\S(?: xs=[01])?)?\s*$/.exec(line);
+  return m ? (m[1] === '1' ? 1 : 0) : null;
 }
 
 export interface ErrorEntry { ts: number; level: string; msg: string; client: string | null; modsec: boolean }
@@ -110,6 +118,8 @@ export function parseF2b(line: string): F2bEntry | null {
 export interface WafHit {
   ts: number; uniqueId: string | null; ip: string; method: string | null; uri: string | null; httpCode: number | null;
   ruleId: string; msg: string | null; severity: string | null; data: string | null; matched: string | null;
+  /** rule level (tag "paranoia-level/N" of the Core Rule Set), null for other rules */
+  level: number | null;
 }
 
 const STAMP_RE = /^\w{3} (\w{3})\s+(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
@@ -123,6 +133,11 @@ function parseStamp(s: unknown): number | null {
 
 type Json = Record<string, unknown>;
 const str = (v: unknown, max = 1000) => (typeof v === 'string' && v !== '' ? v.slice(0, max) : null);
+
+function levelTag(tags: unknown): number | null {
+  for (const x of Array.isArray(tags) ? tags : []) { const m = /^paranoia-level\/([1-4])$/.exec(String(x)); if (m) return Number(m[1]); }
+  return null;
+}
 
 /** One line of the ModSecurity audit log (JSON) → one hit per rule */
 export function parseModsec(line: string): WafHit[] {
@@ -144,8 +159,9 @@ export function parseModsec(line: string): WafHit[] {
     const { data, matched } = hideSecretValues(str(d.data, 100_000), str(d.match, 100_000));
     out.push({
       ts, uniqueId: str(t.unique_id, 64), ip, method: str(req.method, 16), uri: str(req.uri, 2000),
-      httpCode: typeof resp.http_code === 'number' ? resp.http_code : null,
-      ruleId, msg: str(m.message, 500), severity: str(d.severity, 16), data: str(data, 1000), matched: str(matched, 1000),
+      // 460: what a decoy name ends with inside nginx (monitor/control/sites.mjs), the client gets a 403
+      httpCode: typeof resp.http_code === 'number' ? (resp.http_code === 460 ? 403 : resp.http_code) : null,
+      ruleId, msg: str(m.message, 500), severity: str(d.severity, 16), data: str(data, 1000), matched: str(matched, 1000), level: levelTag(d.tags),
     });
   }
   return out;

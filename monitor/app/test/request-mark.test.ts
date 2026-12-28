@@ -9,6 +9,7 @@ import { de } from '../lib/i18n/de.ts';
 
 test('requestMark: user agent only for a 444 a rule caused; the bot check marks by their letter', () => {
   assert.equal(requestMark(444, 1, null), 'userAgent');
+  assert.equal(requestMark(444, 3, null), 'attackTool'); // Cordon's own list of attack tools
   assert.equal(requestMark(444, 0, null), null);      // probe path, ban, country …
   assert.equal(requestMark(444, null, null), null);   // default server or a line of an older version
   assert.equal(requestMark(200, 1, null), null);      // never written by nginx; not a rejection

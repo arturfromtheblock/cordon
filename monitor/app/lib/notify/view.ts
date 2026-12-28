@@ -5,6 +5,9 @@ import type { T, TKey } from '../i18n/index.ts';
 import { EVENTS, type EventKey } from './config.ts';
 import type { LastDelivery, RecentRow } from './recent.ts';
 import { DASHBOARD_CERT, MAIN_CERT } from './rules.ts';
+import { countryName } from '../country.ts';
+import { DASHBOARD_SITE } from '../login-country.ts';
+import { newCountryParts } from './login-rule.ts';
 import { SELF_APP } from '../vulns.ts';
 
 export type Tone = 'ok' | 'bad' | 'warn' | 'neutral' | 'info';
@@ -68,7 +71,15 @@ export function detailText(r: Pick<RecentRow, 'event' | 'subject'>, t: T['t'], c
     case 'dns_failover': return t('nset.detail.dnsRecord');
     case 'backup_overdue': return t('nset.detail.backup');
     case 'waf_update_failed': return t('nset.detail.waf');
+    case 'tripwire_hit': return s ?? '–';
     case 'app_vulnerability': return s === SELF_APP ? t('vuln.self') : s ? ctx.site(s) ?? s : '–';
+    case 'login_new_country': {
+      const p = newCountryParts(s);
+      if (!p) return '–';
+      const what = 'cc' in p ? countryName(p.cc, t('login.locale') === 'de' ? 'de' : 'en') : t('login.countries', { n: p.count });
+      return `${p.site === DASHBOARD_SITE ? t('nset.detail.dashboard') : ctx.site(p.site) ?? p.site} · ${what}`;
+    }
+    case 'forward_failed': return t('fwd.title');
     default: return '–';
   }
 }

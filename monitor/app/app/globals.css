@@ -1985,3 +1985,41 @@ html .vl-form { padding-top: 16px; border-top: 1px solid var(--line); display: f
 html .vl-form h3, html .vl-self h3 { margin: 0; }
 html .vl-self { display: flex; flex-direction: column; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
 @media (max-width: 760px) { html .vl-card > summary, html .vl details > summary { min-height: 44px; } }
+
+/* ── v1.2.0: Bans › Detection. Two cards per row, equally high; below each other on a phone ── */
+.dt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); align-items: stretch; }
+@media (max-width: 1100px) { .dt-grid { grid-template-columns: minmax(0, 1fr); } }
+.dt-lead { margin: 0; line-height: 1.5; }
+.dt-end { margin-top: auto; }
+.dt-paths td { overflow-wrap: anywhere; }
+.dt-paths td.right, .dt-paths th.right { white-space: nowrap; width: 1%; }
+.dt-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.dt-chips li { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; max-width: 100%; padding: 0 4px 0 10px; border-radius: 8px; background: var(--raised); font-size: 13px; }
+.dt-chips li > .mono { min-width: 0; overflow-wrap: anywhere; }
+.dt-chips li > .n { color: var(--waf-text); font-variant-numeric: tabular-nums; }
+.dt-chips li > button { flex: none; width: 28px; height: 28px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 17px; line-height: 1; cursor: pointer; }
+.dt-chips li > :last-child:not(button) { margin-right: 6px; }
+.dt-chips li > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (hover: hover) and (pointer: fine) { .dt-chips li > button:hover { color: var(--text); background: var(--line); } }
+@media (pointer: coarse) { .dt-chips li { min-height: 40px; } .dt-chips li > button { width: 36px; height: 40px; } }
+.dt-add { display: flex; align-items: flex-end; gap: 10px; }
+.dt-add .field { flex: 1 1 auto; }
+.dt-add .btn { height: 40px; }
+.dt-made { display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: 8px; background: var(--deep); box-shadow: inset 0 0 0 1px var(--line); }
+.dt-wires { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.dt-wires li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+.dt-wires li:first-child { border-top: 0; padding-top: 0; }
+.dt-w { display: flex; flex-direction: column; gap: 2px; flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  /* path below the site, hits beside both */
+  table.t.dt-paths tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  table.t.dt-paths thead tr { padding-top: 0; }
+  table.t.dt-paths tbody tr:last-child { border-bottom: 0; }
+  table.t.dt-paths td, table.t.dt-paths th { padding: 0; border: 0; height: auto; width: auto; }
+  table.t.dt-paths th:nth-child(2) { display: none; }
+  table.t.dt-paths td.right { grid-row: 1 / 3; grid-column: 2; align-self: center; }
+  .dt-w { flex-basis: 100%; }
+}
+
+/* log forwarding (Settings › System): the certificate authority as PEM text */
+html .fwd-ca { width: 100%; min-height: 76px; font-size: 12px; line-height: 1.5; resize: vertical; overflow-wrap: anywhere; }

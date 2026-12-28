@@ -59,7 +59,8 @@ test('every rule message the validators can produce has a translation', () => {
     for (const m of src.matchAll(/(?:err|siteErr|pubErr)\(\s*(?:'[^']*'|\d{3}|[a-zA-Z.[\]0-9]+)\s*,\s*'((?:[^'\\]|\\.)+)'/g)) seen.add(m[1].replace(/\\'/g, "'"));
   }
   assert.ok(seen.size > 60, `only ${seen.size} messages found`);
-  const internal = /^(Saving failed|Sites could not be applied|nginx could not be prepared|nginx reload failed|sites\.json|stack\.env|Certificate installed)/;
+  // "Invalid decoy path": the agent checks a path it made up itself, no input of a person leads there
+  const internal = /^(Saving failed|Invalid decoy path|Sites could not be applied|nginx could not be prepared|nginx reload failed|sites\.json|stack\.env|Certificate installed)/;
   const missing = [...seen].filter((m) => !knownSiteMessage(m) && !internal.test(m));
   assert.deepEqual(missing, []);
 });

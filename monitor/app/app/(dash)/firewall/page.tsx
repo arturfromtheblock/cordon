@@ -15,6 +15,11 @@ import { wafEngine } from '@/lib/waf-engine';
 import { agent } from '@/lib/control';
 import { AGENT, call, type SitesReport } from '@/lib/sites-client';
 import { covered, excludable, hitTarget, siteForHost, suggestPath } from '@/lib/waf-exception';
+import { PageTabs } from '@/components/PageTabs';
+import { WatchLevel } from '@/components/WatchLevel';
+import { pickTab, tabHref } from '@/lib/tabs';
+import { db } from '@/lib/db';
+import { wafRuleText, watchTotals } from '@/lib/waf-watch';
 import { ExcludeHit, type ExcludeSite } from '@/components/ExcludeHit';
 
 export const dynamic = 'force-dynamic';
@@ -43,12 +48,22 @@ export default async function Firewall({ searchParams }: { searchParams: Promise
   const wafSites = siteList?.ok ? siteList.data.sites.filter((s) => s.enabled && s.waf !== 'off') : [];
   const pick: ExcludeSite[] = wafSites.map((s) => ({ id: s.id, label: `${s.id} · ${s.domains[0]}` }));
   const addr = (c: number) => t(c === 1 ? 'fw.addressOne' : 'fw.addressMany', { n: n(c) });
+  // ?tab=watch: what only the watch level noticed – kept apart from the hits, nothing there was blocked
+  const tab = pickTab(sp.tab, ['hits', 'watch']);
+  const tabs = (
+    <PageTabs label={t('fw.tabs')} items={[
+      { key: 'hits', label: t('fw.tabHits'), href: tabHref(sp, 'hits', 'hits', ['r']), current: tab === 'hits' },
+      { key: 'watch', label: t('fw.tabWatch'), count: n(watchTotals(db(), r.from, r.to).requests), href: tabHref(sp, 'watch', 'hits', ['r']), current: tab === 'watch' },
+    ]} />
+  );
   return (
     <>
       <div className="page-head">
         <div><h1>{t('fw.title')}</h1><p className="lead">{engine ? t('fw.leadEngine', { engine }) : t('fw.leadUnknown')}</p></div>
         <RangeSwitch current={r.key} params={sp} />
       </div>
+      {tabs}
+      {tab === 'watch' ? <WatchLevel r={r} sp={sp} rule={rule} ip={ip} /> : <>
 
       <section className="kpis" aria-label={t('bview.keyFigures')}>
         <div className="kpi"><span className="label">{t('fw.blocked')}</span><span className="value c-bad">{n(k.wafBlocked)}</span><span className="sub">{t('fw.blockedSub')}</span></div>
@@ -65,7 +80,7 @@ export default async function Firewall({ searchParams }: { searchParams: Promise
             {internal.map((x) => (
               <Link key={x.rule_id} href={`?r=${r.key}&rule=${encodeURIComponent(x.rule_id)}`} className="li" style={{ color: 'inherit' }}>
                 <span style={{ color: 'var(--rej-text)', width: 72 }}>{x.rule_id}</span>
-                <span className="ellipsis" style={{ flex: '1 1 auto' }}>{x.msg}</span>
+                <span className="ellipsis" style={{ flex: '1 1 auto' }}>{wafRuleText(x.rule_id, x.msg, t)}</span>
                 <span className="nowrap">{n(x.n)} ×</span>
               </Link>
             ))}
@@ -90,7 +105,7 @@ export default async function Firewall({ searchParams }: { searchParams: Promise
             {rules.length === 0 ? <p className="empty">{t('fw.noHitsPeriod')}</p> : rules.map((x) => (
               <Link key={x.rule_id} className="rule" aria-current={rule === x.rule_id ? 'true' : undefined}
                 href={rule === x.rule_id ? `?r=${r.key}` : `?r=${r.key}&rule=${encodeURIComponent(x.rule_id)}`}>
-                <span className="line"><span className="c-accent">{x.rule_id}</span><span className="ellipsis" style={{ flex: '1 1 auto' }} title={x.msg ?? ''}>{x.msg}</span><span className="muted nowrap">{n(x.n)}</span></span>
+                <span className="line"><span className="c-accent">{x.rule_id}</span><span className="ellipsis" style={{ flex: '1 1 auto' }} title={wafRuleText(x.rule_id, x.msg, t)}>{wafRuleText(x.rule_id, x.msg, t)}</span><span className="muted nowrap">{n(x.n)}</span></span>
                 <span className="meter"><span style={{ width: `${pct(x.n, rMax)}%`, background: 'var(--warn)' }} /></span>
                 <span className="small faint">{addr(x.ips)}</span>
               </Link>
@@ -115,7 +130,7 @@ export default async function Firewall({ searchParams }: { searchParams: Promise
 
         <section className="card" style={{ flex: '2 1 560px' }}>
           <div className="card-head"><h2>{rule ? (ip ? t('fw.titleRuleFrom', { rule, ip }) : t('fw.titleRule', { rule })) : (ip ? t('fw.titleLatestFrom', { ip }) : t('fw.titleLatest'))}</h2>{rule || ip ? <Link href={`?r=${r.key}`}>{t('fw.showAll')}</Link> : <span className="small faint">{t('fw.newest')}</span>}</div>
-          {sel ? <p className="muted" style={{ marginTop: -6 }}>{t('fw.ruleSummary', { msg: sel.msg ?? '', n: n(sel.n), addresses: addr(sel.ips) })}</p> : null}
+          {sel ? <p className="muted" style={{ marginTop: -6 }}>{t('fw.ruleSummary', { msg: wafRuleText(sel.rule_id, sel.msg, t), n: n(sel.n), addresses: addr(sel.ips) })}</p> : null}
           <div className="card-body">
             {hits.length === 0 ? <p className="empty">{t('fw.noHits')}</p> : (
               <table className="t stack">
@@ -127,7 +142,7 @@ export default async function Firewall({ searchParams }: { searchParams: Promise
                       <td><Ip ip={x.ip} cc={x.cc} /></td>
                       <td className="uri full">
                         <span><span className="faint">{x.method}</span> {x.uri}</span>
-                        <span className="sub">{rule ? '' : <><Link href={`?r=${r.key}&rule=${encodeURIComponent(x.rule_id)}`}>{x.rule_id}</Link> · </>}{x.msg}{x.data ? `: ${x.data.slice(0, 160)}` : ''}</span>
+                        <span className="sub">{rule ? '' : <><Link href={`?r=${r.key}&rule=${encodeURIComponent(x.rule_id)}`}>{x.rule_id}</Link> · </>}{wafRuleText(x.rule_id, x.msg, t)}{x.data ? `: ${x.data.slice(0, 160)}` : ''}</span>
                       </td>
                       <td className="act"><span className="act-stack"><Outcome code={x.http_code} edge={x.cordon_status} t={t} /><Exclude hit={x} sites={wafSites} pick={pick} t={t} /></span></td>
                     </tr>
@@ -139,6 +154,7 @@ export default async function Firewall({ searchParams }: { searchParams: Promise
           <Pager page={hitPage} sp={sp} label={t('fw.titleLatest')} />
         </section>
       </div>
+      </>}
     </>
   );
 }

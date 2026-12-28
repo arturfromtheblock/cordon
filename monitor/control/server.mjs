@@ -24,6 +24,7 @@ import { cached, softwareReport } from './software.mjs';
 import { noRoutes, readRoutes } from './routes.mjs';
 import { checkUaRules, renderUaRules } from './ua-rules.mjs';
 import { checkBanPaths, defaultBanPaths, renderBanPaths, storedBanPaths } from './ban-paths.mjs';
+import { BOT_COUNTS, checkDetect, defaultDetect, renderBotList, siteDetect, storedDetect, withPaths } from './detect.mjs';
 import { checkSite, checkStack, checkStackMerged, checkStackValue, checkIngestToken, emailOk as emailRule, normHost, renderEnvAllow, renderIngest, renderSite, siteErr, STACK_KEYS } from './sites.mjs';
 
 const PORT = Number(process.env.PORT || 7070);
@@ -44,11 +45,21 @@ const POLICY_FILE = path.join(CONTROL_DIR, 'f2b-policy.json');
 const THREAT_SRC = process.env.THREAT_SRC || '/monitor-threat/threat.conf';
 const GEO_POLICY_FILE = path.join(CONTROL_DIR, 'geo.policy');
 const JAILS = ['cordon-probe', 'cordon-notfound', 'cordon-limit', 'cordon-auth', 'cordon-modsec', 'cordon-trap'];
+// v1.2.0: the jails of the detection – no twin *-xs (nginx writes no line for a request sent for another site)
+const DECOY_JAILS = ['cordon-decoy', 'cordon-decoy-br'];
+const POLICY_JAILS = [...JAILS, ...DECOY_JAILS];
 // the same jails for requests a browser sent for another site (xs=1 in the log, fail2ban/filter.d/cordon-*-xs.conf): they
 // follow the rule of the jail without "-xs" and are not shown on their own in the ban rules
 const XS_JAILS = JAILS.map((j) => `${j}-xs`);
 // v0.22.0: a policy saved before the jail existed has no entry for it – it gets the values of fail2ban/jail.d/cordon.local
-const JAIL_DEFAULTS = { 'cordon-trap': { enabled: true, maxretry: 2, findtime: 10 } };
+const JAIL_DEFAULTS = {
+  'cordon-trap': { enabled: true, maxretry: 2, findtime: 10 },
+  'cordon-decoy': { enabled: true, maxretry: 1, findtime: 10 },
+  'cordon-decoy-br': { enabled: true, maxretry: 2, findtime: 10 },
+};
+// jails younger than the first version: a policy file left behind after a rollback must not switch on a jail the older
+// stack has no filter for (renderPolicy)
+const LATE_JAILS = Object.keys(JAIL_DEFAULTS);
 
 if (TOKEN.length < 32) {
   console.error('[cordon-control] CONTROL_TOKEN missing or too short (min. 32 characters) – exiting');
@@ -355,6 +366,103 @@ async function syncBanPaths() {
   if (await writeBpConf(renderBanPaths(await getBanPaths()))) log('ban paths: rendered file brought in line with ban-paths.json');
 }
 
+// ── Detection (control/detect.json) ───────────────────────────────────────────────────────────────────────────────
+// Same flow as the ban paths. The setting ends in two places: the shipped user-agent list as ua-rules.list.conf (every
+// site's map reads ua-rules*.conf), and the decoy path, decoy names, tripwires and watch level inside the site files
+// (renderAll). Both are written, tested and – when nginx rejects them – put back together (applySites).
+const DETECT_JSON = path.join(CONTROL_DIR, 'detect.json');
+const BOT_LIST_CONF = path.join(CONTROL_DIR, 'ua-rules.list.conf');
+const detectFail = (status, message) => Object.assign(new Error(message), { status, detect: true });
+const detectJson = (d) => JSON.stringify({ version: 1, ...d }, null, 2) + '\n';
+async function getDetect() {
+  const t = await readRegular(DETECT_JSON);
+  return t === null ? defaultDetect() : storedDetect(JSON.parse(t));
+}
+/** the setting for these sites: a site without a decoy path gets one, which is stored before it is rendered (stable) */
+async function detectFor(sites, given = null) {
+  const d = given ?? await getDetect();
+  const paths = withPaths(d.paths, sites.map((s) => s.id));
+  if (paths === d.paths) return d;
+  const next = { ...d, paths };
+  if (!given) await writeAtomic(DETECT_JSON, detectJson(next));
+  return next;
+}
+let detectProblem = null;
+/** for rendering the sites: an unreadable detect.json must not stop a site from being saved or served */
+async function detectLenient(sites) {
+  try { const d = await detectFor(sites); detectProblem = null; return d; } catch (e) {
+    if (detectProblem !== e.message) log(`ERROR detection: detect.json cannot be used (${e.message}) – sites are served without decoys and watch level`);
+    detectProblem = e.message;
+    return null;
+  }
+}
+async function siteList() {
+  return (await readSitesRaw()) === null ? null : (await loadSites(await siteCtx())).sites;
+}
+/** what the dashboard gets: the setting, the decoy path per site and how many entries each group of the list has */
+async function detectView() {
+  const sites = await siteList().catch(() => null) ?? [];
+  const { paths, ...d } = await detectFor(sites);
+  return { ...d, decoyPaths: Object.fromEntries(sites.map((s) => [s.id, paths[s.id]])), botCounts: BOT_COUNTS };
+}
+async function applyDetect(raw, meta) {
+  const set = checkDetect(raw);
+  // an unreadable file is replaced: saving again is the way out of it
+  const before = await getDetect().catch(() => defaultDetect());
+  const sites = await siteList();
+  const next = await detectFor(sites ?? [], { ...set, updated: new Date().toISOString(), updatedBy: meta.by || null, paths: before.paths });
+  await putDetect(sites, next, meta);
+  log(`detection: list ${Object.keys(set.bots).filter((g) => set.bots[g]).join(' ') || 'off'}, decoy path ${set.decoyPath ? 'on' : 'off'}, ${set.decoyNames.length} decoy names, ${set.tripwires.length} tripwires, watch level ${set.watch ? 'on' : 'off'}`, by(meta));
+  return detectView();
+}
+/** detect.json, the list and the site files in one go; without sites managed here only the list */
+async function putDetect(sites, d, meta) {
+  const list = renderBotList(d.bots);
+  if (sites) {
+    await applySites(sites, { quiet: true, meta, detect: d, extra: [{ file: BOT_LIST_CONF, content: list, nginx: true }, { file: DETECT_JSON, content: detectJson(d) }] });
+    return;
+  }
+  const before = await readRegular(BOT_LIST_CONF);
+  if (before !== list) {
+    await writeAtomic(BOT_LIST_CONF, list);
+    const restore = async () => { if (before === null) await fs.rm(BOT_LIST_CONF, { force: true }); else await writeAtomic(BOT_LIST_CONF, before); };
+    let t;
+    try { t = await testNginx(); } catch (e) { await restore(); throw e; }
+    if (!t.ok) {
+      await restore();
+      log('detection: nginx rejected the list –', String(t.output ?? '').slice(-300));
+      throw detectFail(409, 'nginx rejected the rules – nothing changed');
+    }
+    if (!t.skipped) {
+      const r = await exec(NGINX, ['nginx', '-s', 'reload']).catch((e) => ({ exitCode: null, output: e.message }));
+      if (r.exitCode !== 0) {
+        await restore();
+        log('detection: nginx reload failed –', String(r.output ?? '').slice(-300));
+        throw detectFail(500, 'nginx did not reload – nothing changed');
+      }
+    }
+  }
+  await writeAtomic(DETECT_JSON, detectJson(d));
+}
+/** after a start and with every tick of the sites: the files follow detect.json (restored backup, a longer list in a new
+ *  version, an attempt nginx refused before); without it the defaults are put in force once */
+async function syncDetect() {
+  const first = (await readRegular(DETECT_JSON)) === null;
+  const d = await getDetect();
+  if (!first && (await readRegular(BOT_LIST_CONF)) === renderBotList(d.bots)) { detectSyncError = null; return; } // the site files: syncSites
+  const sites = await siteList().catch(() => null);
+  await putDetect(sites, await detectFor(sites ?? [], d), { by: null });
+  log(first ? 'detection: defaults in force' : 'detection: files brought in line with detect.json');
+  detectSyncError = null;
+}
+let detectSyncError = null;
+/** the same failure is logged once, not every minute */
+function detectSyncFailed(e) {
+  if (e.message === detectSyncError) return;
+  detectSyncError = e.message;
+  log(`ERROR detection: list not applied, tried again every minute – ${e.message}`);
+}
+
 // ── Bot check: the key nginx signs tasks and cookies with (control/botcheck.key) ──────────────────────────────
 // 64 hex characters, readable for root and the group nginx only – the dashboard never sees it. A new key makes every
 // cookie invalid: all visitors of checked sites solve the task again.
@@ -481,7 +589,7 @@ function checkPolicy(p) {
   const r = p.recidive ?? {};
   const recidive = { enabled: r.enabled !== false, count: whole(r.count, 2, 20, 'recidive count'), days: whole(r.days, 1, 90, 'recidive days') };
   const jails = {};
-  for (const k of JAILS) {
+  for (const k of POLICY_JAILS) {
     const j = p.jails?.[k] ?? JAIL_DEFAULTS[k] ?? {};
     jails[k] = { enabled: j.enabled !== false, maxretry: whole(j.maxretry, 1, 1000, `${k} maxretry`), findtime: whole(j.findtime, 1, 1440, `${k} findtime`) };
   }
@@ -498,15 +606,15 @@ function renderPolicy(p, meta) {
     `bantime.multipliers = ${p.stages.join(' ')}`,
     '',
   ];
-  // "cordon-trap" (v0.22.0) is enabled by jail.d/cordon.local only: after a rollback to a stack without that jail, a line
+  // "cordon-trap" (v0.22.0) and the jails of the detection (v1.2.0) are enabled by jail.d/cordon.local only: after a rollback to a stack without that jail, a line
   // "enabled = true" here would make Fail2Ban look for a filter that does not exist (errors on every start); without it
   // the section is inert there
   // The jails *-xs get the rule of their jail; the same holds for them: "enabled = false" only (a stack without them – an
   // older version after a rollback – reads the section as inert), enabled by jail.d/cordon.local
-  for (const k of JAILS) {
-    const on = k === 'cordon-trap' && p.jails[k].enabled ? [] : [`enabled = ${p.jails[k].enabled}`];
+  for (const k of POLICY_JAILS) {
+    const on = LATE_JAILS.includes(k) && p.jails[k].enabled ? [] : [`enabled = ${p.jails[k].enabled}`];
     out.push(`[${k}]`, ...on, `maxretry = ${p.jails[k].maxretry}`, `findtime = ${p.jails[k].findtime}m`, '');
-    out.push(`[${k}-xs]`, ...(p.jails[k].enabled ? [] : ['enabled = false']), `maxretry = ${p.jails[k].maxretry}`, `findtime = ${p.jails[k].findtime}m`, '');
+    if (!DECOY_JAILS.includes(k)) out.push(`[${k}-xs]`, ...(p.jails[k].enabled ? [] : ['enabled = false']), `maxretry = ${p.jails[k].maxretry}`, `findtime = ${p.jails[k].findtime}m`, '');
   }
   out.push('[cordon-recidive]', `enabled = ${p.recidive.enabled}`, `maxretry = ${p.recidive.count}`, `findtime = ${p.recidive.days}d`, '');
   return out.join('\n');
@@ -689,7 +797,7 @@ function nestingProblem(entries) {
 const allowFlags = (e) => (e.f2b ? 'f' : '') + (e.rate ? 'r' : '') + (e.bans ? 'b' : '') + (e.geo ? 'g' : '');
 // Fail2Ban: "%(known/ignoreip)s" works only inside a jail section (in [DEFAULT] it recurses), so every edge jail gets
 // its own line; known/ resolves to the [DEFAULT] list of 00-ignore.local (setup.sh, F2B_IGNORE_IP), which stays in force.
-const ALLOW_JAILS = [...JAILS, ...XS_JAILS, 'cordon-recidive'];
+const ALLOW_JAILS = [...JAILS, ...XS_JAILS, ...DECOY_JAILS, 'cordon-recidive'];
 function renderAllowlist(entries) {
   // every entry gets a line, also one without nginx flags ("-": no letter, so no map lifts anything) – otherwise geo's
   // longest-prefix match would fall back to a surrounding network and hand its flags to the narrower entry
@@ -1497,12 +1605,13 @@ async function ingestState(id, over = new Map()) {
   return { files, token: token !== null, tokenValue: token, complete };
 }
 /** desired derived files for a checked site list. `over`: files about to be written (path → content | null). */
-async function renderAll(sites, over = new Map()) {
+async function renderAll(sites, over = new Map(), detect = null) {
   const files = new Map();
   const active = new Set();
+  const d = detect ?? await detectLenient(sites);
   for (const s of sites) {
     if (!s.enabled) continue;
-    files.set(path.join(SITES_DIR, `${s.id}.conf`), renderSite(s, { ownCert: s.cert === 'own' && (await hasOwnCert(s)) }));
+    files.set(path.join(SITES_DIR, `${s.id}.conf`), renderSite(s, { ownCert: s.cert === 'own' && (await hasOwnCert(s)), detect: d && siteDetect(d, s.id) }));
     if (s.ingest?.enabled) {
       const st = await ingestState(s.id, over);
       if (!st.complete) continue;
@@ -1582,9 +1691,9 @@ async function restartNginx(reason) {
  * and when a fallback was removed while nothing had been rendered before, nginx is restarted (the entrypoint renders
  * the fallback again). Must run inside serial().
  */
-async function applySites(sites, { extra = [], quiet = false, meta = {} } = {}) {
+async function applySites(sites, { extra = [], quiet = false, meta = {}, detect = null } = {}) {
   const over = new Map(extra.filter((e) => e.ingestOf).map((e) => [e.file, e.content]));
-  const { files, active } = await renderAll(sites, over);
+  const { files, active } = await renderAll(sites, over, detect);
   const hash = hashOf(files);
   const disk = await renderedOnDisk();
   const prevActive = new Set(disk.ingest.filter((f) => f.endsWith('/ingest.conf')).map((f) => path.basename(path.dirname(f))));
@@ -1594,8 +1703,8 @@ async function applySites(sites, { extra = [], quiet = false, meta = {} } = {}) 
   for (const e of extra) {
     // a certificate/key of an ingest host that is (or was) live needs a reload; the token reaches nginx via ingest.conf
     const pem = e.ingestOf && path.basename(e.file) !== TOKEN_FILE;
-    const nginx = !!pem && (active.has(e.ingestOf) || prevActive.has(e.ingestOf));
-    plan.set(e.file, { content: e.content, mode: e.mode ?? 0o644, nginx, rank: e.file === SITES_FILE ? 8 : 0 });
+    const nginx = !!e.nginx || !!pem && (active.has(e.ingestOf) || prevActive.has(e.ingestOf));
+    plan.set(e.file, { content: e.content, mode: e.mode ?? 0o644, nginx, rank: e.file === SITES_FILE || e.file === DETECT_JSON ? 8 : 0 });
   }
   plan.set(SITES_HASH, { content: `${hash}\n`, mode: 0o644, nginx: false, rank: 9 });
   // folders and targets: plain folders and regular files only (readRegular refuses links and FIFOs)
@@ -2298,7 +2407,7 @@ const server = http.createServer(async (req, res) => {
   try {
     // larger bodies: the allowlist (up to 100 entries with notes), ingest PEM files (4 × 64 KB), one site, the user-agent
     // rules (up to 200 with notes)
-    const LIMITS = { '/allowlist': 262144, '/sites/ingest-files': 262144, '/sites/save': 65536, '/ua-rules': 131072, '/ban-paths': 131072 };
+    const LIMITS = { '/allowlist': 262144, '/sites/ingest-files': 262144, '/sites/save': 65536, '/ua-rules': 131072, '/ban-paths': 131072, '/detect': 65536 };
     const body = req.method === 'POST' ? await readBody(req, LIMITS[url.pathname] ?? 16384) : {};
     const src = body.meta && typeof body.meta === 'object' ? body.meta : body;
     // free text from the dashboard: control and format characters become spaces, so it cannot start a fake line in
@@ -2420,6 +2529,17 @@ const server = http.createServer(async (req, res) => {
         return send(res, 500, { error: req.method === 'GET' ? 'Ban paths could not be read' : 'Not applied – check the agent log' });
       }
     }
+    if (url.pathname === '/detect' && (req.method === 'GET' || req.method === 'POST')) {
+      try {
+        if (req.method === 'GET') return send(res, 200, await serial(detectView));
+        return send(res, 200, { ok: true, ...(await serial(() => applyDetect(body, meta))) });
+      } catch (e) {
+        // a site or Docker condition (`public`) has a message for the dashboard as well
+        if (e.detect || e.public) { log(`detection: ${e.message}`, by(meta)); return send(res, e.status, { error: e.message }); }
+        log('detection error:', e.message);
+        return send(res, 500, { error: req.method === 'GET' ? 'Detection settings could not be read' : 'Not applied – check the agent log' });
+      }
+    }
     if (req.method === 'GET' && url.pathname === '/botcheck') return send(res, 200, await botState());
     if (req.method === 'POST' && url.pathname === '/botcheck/reset') {
       try {
@@ -2487,9 +2607,10 @@ serial(ensureBotKey).catch((e) => log('bot check: key could not be created –',
 serial(syncUaRules).catch((e) => log('user-agent rules: sync failed –', e.message));
 serial(syncBanPaths).catch((e) => log('ban paths: sync failed –', e.message));
 // sites: once shortly after start (a seeded sites.json is picked up), then every minute
-const sitesTick = () => serial(syncSites).catch(sitesSyncFailed);
+const sitesTick = () => serial(syncSites).catch(sitesSyncFailed).then(() => serial(syncDetect)).catch(detectSyncFailed);
 await loadJobs();
 if (certJobs.some((j) => j.error === 'Interrupted (agent restarted)')) await saveJobs();
+serial(syncDetect).catch(detectSyncFailed);
 setTimeout(sitesTick, Math.min(3000, SITES_TICK_MS)).unref();
 setInterval(sitesTick, SITES_TICK_MS).unref();
 // site certificates: renewal check 10 minutes after start, then every 12 hours (acme.sh renews ~30 days before expiry)

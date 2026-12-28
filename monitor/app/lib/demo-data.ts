@@ -3,6 +3,7 @@
 // documentation ranges (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32), domains only example.com /
 // example.org / example.net. Pure apart from the database handle passed in – tested in test/demo.test.ts.
 import type { BanPathSet } from './ban-path-limits.ts';
+import { seedDetect } from './demo-detect.ts';
 import { BP_PRESETS } from './ban-path-presets.ts';
 import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -554,7 +555,10 @@ export function seedDb(d: DatabaseSync, o: SeedOptions): Bans {
   // ── block lists ──
   const temporary = [...tempEnd].filter(([ip, end]) => end > now && !permanent.has(ip)).map(([ip]) => ip);
   const bips = [...newest].map(([ip, b]) => ({ ip, jail: b.jail, timeofban: Math.floor(b.ts / 1000), bantime: b.bantime, bancount: history.get(ip)?.length ?? 1 }));
-  return { temporary, permanent: permList, manual, bips };
+  const bans: Bans = { temporary, permanent: permList, manual, bips };
+  const pool = demoPool();
+  seedDetect(d, { now, rng: mulberry32(0xdec0 ^ Math.floor(now / DAY)), offenders: [...pool.offenders.values()].flat(), people: pool.humans.get('DE') ?? [], cc: demoCountry, bans });
+  return bans;
 }
 
 /** people, threat lists, settings and the action log */
@@ -610,20 +614,33 @@ export function seedConfig(d: DatabaseSync, o: { now: number; hash: (pw: string)
   ];
   for (const [ago, actor, action, target, reason, ok, detail] of rows) a.run(now - Math.round(ago), actor, action, target, reason, ok, detail);
   seedNotify(d, now);
+  seedSignInsAndForward(d, now);
+}
+
+/** countries of earlier sign-ins (v1.2.0) and a log receiver that works; nothing is sent in the demo, so the positions stand
+ *  far ahead and no backlog piles up */
+function seedSignInsAndForward(d: DatabaseSync, now: number) {
+  const c = d.prepare('INSERT INTO login_countries(site, cc, first, last) VALUES (?, ?, ?, ?)');
+  for (const [site, cc, first, last] of [['app', 'DE', 80, 0], ['app', 'AT', 40, 2], ['app', 'BR', 0, 0], ['shop', 'DE', 5, 1], ['_dashboard', '', 90, 0]] as const) c.run(site, cc, now - first * DAY - HOUR, now - last * DAY - HOUR);
+  const set = d.prepare('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  set.run('login_country:filled', String(now));
+  set.run('forward:config', JSON.stringify({ enabled: true, host: 'logs.example.com', port: 6514, transport: 'tls', kinds: { bans: true, waf: true, signins: true, actions: true }, ca: null, rev: 1 }));
+  const far = Number.MAX_SAFE_INTEGER;
+  set.run('forward:state', JSON.stringify({ cursors: { bans: far, waf: far, signins: far, audit: far }, lastOk: now - 40 * 1000 }));
 }
 
 // ── notifications (v0.13.0): three channels and ten deliveries; the engine does not run in the demo ──
 const MIN = 60000;
 export const DEMO_CHANNELS = [
   { id: 'demo-mail', kind: 'email', name: 'Ops mail', enabled: true, lang: 'en', quiet: null, secret_enc: null,
-    events: ['target_down', 'cert_expiring', 'cert_renew_failed', 'service_down', 'attack_spike', 'mode_changed', 'update_available', 'login_failures'],
+    events: ['target_down', 'cert_expiring', 'cert_renew_failed', 'service_down', 'attack_spike', 'mode_changed', 'update_available', 'login_failures', 'tripwire_hit', 'login_new_country', 'forward_failed'],
     email: { to: ['ops@example.com', 'oncall@example.com'] } },
   // the token is shown only as "stored": a placeholder, never opened (the demo sends nothing)
   { id: 'demo-phone', kind: 'ntfy', name: 'Phone', enabled: true, lang: 'en', quiet: { from: '22:00', to: '07:00' }, secret_enc: 'demo-placeholder',
-    events: ['target_down', 'cert_expiring', 'cert_renew_failed', 'service_down', 'attack_spike', 'login_failures'],
+    events: ['target_down', 'cert_expiring', 'cert_renew_failed', 'service_down', 'attack_spike', 'login_failures', 'tripwire_hit'],
     ntfy: { url: 'https://ntfy.sh', topic: 'cordon-alerts-demo', hasToken: true } },
   { id: 'demo-hook', kind: 'webhook', name: 'Chat hook', enabled: true, lang: 'de', quiet: null, secret_enc: null,
-    events: ['target_down', 'cert_renew_failed', 'service_down', 'attack_spike'],
+    events: ['target_down', 'cert_renew_failed', 'service_down', 'attack_spike', 'tripwire_hit'],
     webhook: { url: 'https://chat.example.com/hooks/ops', headerName: null, hasSecret: false } },
 ] as const;
 
@@ -641,6 +658,7 @@ function seedNotify(d: DatabaseSync, now: number) {
   row(10 * HOUR, 'login_failures', null, 'demo-phone', 'sent', 'digest', 0);
   row(9 * HOUR, 'cert_expiring', '_main', 'demo-phone', 'sent', 'digest', 0);
   row(7 * HOUR, 'digest', null, 'demo-phone', 'sent');
+  row(60 * MIN, 'login_new_country', `app|BR|${now - HOUR}`, 'demo-mail', 'sent');
   row(27 * MIN, 'attack_spike', 'waf_blocks', 'demo-mail', 'sent');
   row(27 * MIN, 'attack_spike', 'waf_blocks', 'demo-hook', 'failed', 'connection', 4);
   row(3 * MIN, 'target_down', 'shop', 'demo-hook', 'pending', 'connection', 2, now + 2 * MIN);

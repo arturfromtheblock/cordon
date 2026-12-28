@@ -11,7 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 // Tables whose rows stay out (the empty tables are in the copy). A new table is backed up unless it is named here.
 const EMPTY = new Set([
-  'requests', 'requests_hourly', 'requests_hourly_state', 'waf', 'f2b_events', 'nginx_errors', 'offsets', // from the logs
+  'requests', 'requests_hourly', 'requests_hourly_state', 'waf', 'waf_watch', 'f2b_events', 'nginx_errors', 'site_signins', 'offsets', // from the logs
   'sessions', 'login_failures', 'webauthn_challenges', // everyone signs in again
 ]);
 

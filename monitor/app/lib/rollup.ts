@@ -8,7 +8,7 @@
 // caught up – and in a database without these tables – every figure comes from the request log as before.
 // Takes the database handle first and imports with .ts, so the tests can load it without the app.
 import type { DatabaseSync } from 'node:sqlite';
-import { BLOCKED_403, REJECTED } from './request-mark.ts';
+import { BLOCKED_403, REJECTED, UA_CLOSED } from './request-mark.ts';
 import { immediate } from './tx.ts';
 
 export const HOUR = 3600000;
@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS requests_hourly (
   total INTEGER NOT NULL,
   rejected INTEGER NOT NULL,
   r444 INTEGER NOT NULL,
-  rua INTEGER NOT NULL,              -- of the 444: closed by a user-agent rule
+  rua INTEGER NOT NULL,              -- of the 444: closed because of the user agent (rule or attack list)
   r429 INTEGER NOT NULL,
   r400 INTEGER NOT NULL,             -- TLS without a server name
   s5xx INTEGER NOT NULL,
@@ -46,7 +46,7 @@ INSERT OR IGNORE INTO requests_hourly_state VALUES (1, 0, 0, 0);
 
 const COLS = 'total, rejected, r444, rua, r429, r400, s5xx, s502, s503, s504, blocked, geo1';
 /** one request line as a row of sums – the same columns as requests_hourly */
-const RAW = `1 AS total, ${REJECTED} AS rejected, status = 444 AS r444, (status = 444 AND uar = 1) AS rua, status = 429 AS r429,
+const RAW = `1 AS total, ${REJECTED} AS rejected, status = 444 AS r444, ${UA_CLOSED} AS rua, status = 429 AS r429,
   (status = 400 AND method IS NULL) AS r400, status >= 500 AS s5xx, status = 502 AS s502, status = 503 AS s503, status = 504 AS s504,
   ${BLOCKED_403} AS blocked, geo = 1 AS geo1`;
 const sum0 = (c: string) => `COALESCE(SUM(${c}), 0)`;

@@ -12,7 +12,7 @@ import { SCHEMA } from '../lib/db.ts';
 import { migrate, ROLE_ADMIN, SCHEMA_VERSION } from '../lib/schema.ts';
 
 const MONITOR = path.join(import.meta.dirname, '..', '..');
-const FROM_LOGS = ['requests', 'requests_hourly', 'requests_hourly_state', 'waf', 'f2b_events', 'nginx_errors', 'offsets', 'sessions', 'login_failures', 'webauthn_challenges'];
+const FROM_LOGS = ['requests', 'requests_hourly', 'requests_hourly_state', 'waf', 'waf_watch', 'f2b_events', 'site_signins', 'nginx_errors', 'offsets', 'sessions', 'login_failures', 'webauthn_challenges'];
 const tables = (d: DatabaseSync) => (d.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[]).map((r) => r.name);
 const count = (d: DatabaseSync, t: string) => (d.prepare(`SELECT COUNT(*) AS n FROM "${t}"`).get() as { n: number }).n;
 
@@ -24,6 +24,7 @@ test('export: every table of the schema is in the copy, people and roles with co
   live.prepare("INSERT INTO settings(key, value) VALUES ('k', 'v')").run();
   live.prepare("INSERT INTO login_failures(ts, email, ip) VALUES (1, 'a@example.test', '192.0.2.1')").run();
   live.prepare("INSERT INTO f2b_events(ts, jail, action, ip) VALUES (1, 'cordon-probe', 'ban', '192.0.2.1')").run();
+  live.prepare("INSERT INTO site_signins(ts, site, host, ip, cc, status, ok) VALUES (1, 'app', 'app.example.test', '192.0.2.1', NULL, 200, 1)").run();
   for (const t of FROM_LOGS) assert.ok(tables(live).includes(t), `${t} is not a table any more – correct EMPTY in db-export.mjs`);
 
   const r = spawnSync(process.execPath, ['--no-warnings', '--input-type=module', '-'], { input: fs.readFileSync(path.join(MONITOR, 'db-export.mjs')), env: { ...process.env, DATA_DIR: dir }, maxBuffer: 50 * 1024 * 1024 });

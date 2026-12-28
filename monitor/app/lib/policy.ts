@@ -12,8 +12,8 @@ export interface BanPolicy {
   recidive: { enabled: boolean; count: number; days: number };
   jails: Record<JailKey, JailRule>;
 }
-export type JailKey = 'cordon-probe' | 'cordon-notfound' | 'cordon-limit' | 'cordon-auth' | 'cordon-modsec' | 'cordon-trap';
-const JAIL_SHORT = { 'cordon-probe': 'probe', 'cordon-notfound': 'notfound', 'cordon-limit': 'limit', 'cordon-auth': 'auth', 'cordon-modsec': 'modsec', 'cordon-trap': 'trap' } as const;
+export type JailKey = 'cordon-probe' | 'cordon-notfound' | 'cordon-limit' | 'cordon-auth' | 'cordon-modsec' | 'cordon-trap' | 'cordon-decoy' | 'cordon-decoy-br';
+const JAIL_SHORT = { 'cordon-probe': 'probe', 'cordon-notfound': 'notfound', 'cordon-limit': 'limit', 'cordon-auth': 'auth', 'cordon-modsec': 'modsec', 'cordon-trap': 'trap', 'cordon-decoy': 'decoy', 'cordon-decoy-br': 'decoyBr' } as const;
 export const JAIL_KEYS = Object.keys(JAIL_SHORT) as JailKey[];
 export interface JailInfo { key: JailKey; label: string; what: string; counts: string }
 /** the jails with label, explanation and counted thing in the language of `t` */
@@ -32,6 +32,9 @@ export const DEFAULT_POLICY: BanPolicy = {
     'cordon-modsec': { enabled: true, maxretry: 5, findtime: 10 },
     // v0.22.0 ban paths: banned on the second request (one request alone – a link or an image on a foreign page – does not ban)
     'cordon-trap': { enabled: true, maxretry: 2, findtime: 10 },
+    // v1.2.0 detection: attack tools, decoy path and decoy names; -br = asked for by a real browser
+    'cordon-decoy': { enabled: true, maxretry: 1, findtime: 10 },
+    'cordon-decoy-br': { enabled: true, maxretry: 2, findtime: 10 },
   },
 };
 
@@ -57,7 +60,7 @@ export function validatePolicy(raw: unknown, t: Translate = makeT('en').t): BanP
   const recidive = { enabled: r.enabled !== false, count: inRange(r.count, LIMITS.count, t('err.policy.count'), t), days: inRange(r.days, LIMITS.days, t('err.policy.days'), t) };
   const jails = {} as Record<JailKey, JailRule>;
   for (const j of jailInfo(t)) {
-    // a policy saved before a jail existed (cordon-trap, v0.22.0) has no entry for it – the jail keeps its default
+    // a policy saved before a jail existed (cordon-trap, cordon-decoy) has no entry for it – the jail keeps its default
     const x = ((p.jails ?? {}) as Record<string, Partial<JailRule>>)[j.key] ?? DEFAULT_POLICY.jails[j.key];
     jails[j.key] = { enabled: x.enabled !== false, maxretry: inRange(x.maxretry, LIMITS.maxretry, t('err.policy.attempts', { label: j.label }), t), findtime: inRange(x.findtime, LIMITS.findtime, t('err.policy.minutes', { label: j.label }), t) };
   }

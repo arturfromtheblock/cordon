@@ -14,6 +14,7 @@
 //   - attack_spike has two subjects, 'waf_blocks' and 'new_bans'; the pause after a spike is the engine's job.
 //   - mode_changed is a one-off event: every successful switch since sinceTs is returned as active, subject = the
 //                    audit row id (each change is its own key); there is no inactive form.
+//   - tripwire_hit is momentary: active for every tripwire used since sinceTs; there is no inactive form.
 import type { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -22,6 +23,8 @@ import { newerVersion, newImages, parseVersion, type UpdateStatus } from '../upd
 import { backupOverdue, type BackupStatus } from '../backup.ts';
 import { parseWafAuto, wafFailed } from '../waf-auto.ts';
 import type { Finding, Thresholds } from './config.ts';
+import { RULE_TRIPWIRE } from '../detect-limits.ts';
+import { matchName } from '../detect.ts';
 
 const MIN = 60000, DAY = 86400000;
 /** health.json older than this is not evidence of anything (the agent writes it every few seconds) */
@@ -206,4 +209,27 @@ export function wafFinding(status: UpdateStatus | null, now: number): Finding[] 
 export function loginFinding(d: DatabaseSync, t: Thresholds, now: number): Finding[] {
   const n = (d.prepare('SELECT COUNT(*) AS n FROM login_failures WHERE ts >= ?').get(now - LOGIN_WINDOW_MIN * MIN) as { n: number }).n;
   return [{ event: 'login_failures', subject: null, active: n >= t.loginFails, data: { count: n, minutes: LOGIN_WINDOW_MIN } }];
+}
+
+/** a line can reach the database a little after the time it carries: hits this much older than the last tick still count
+ *  (the engine's pause keeps them from being announced twice) */
+export const TRIPWIRE_SLACK_MS = 5 * MIN;
+/** tripwire_hit: WAF hits of rule 12101 since sinceTs, one finding per tripwire (subject = its name) with note, site and
+ *  number of tries. Only configured names and known site ids get in, nothing of the request. A hit no current tripwire
+ *  explains (removed since) has subject null and an empty name. */
+export function tripwireFindings(d: DatabaseSync, wires: readonly { name: string; note: string }[], sites: readonly SiteRef[], sinceTs: number): Finding[] {
+  const rows = d.prepare('SELECT ts, ip, uri, data, matched FROM waf WHERE rule_id = ? AND ts >= ? ORDER BY ts DESC, id DESC LIMIT 500')
+    .all(RULE_TRIPWIRE, sinceTs - TRIPWIRE_SLACK_MS) as { ts: number; ip: string; uri: string | null; data: string | null; matched: string | null }[];
+  // the audit log line has no host name: the access log line of the same address, path and moment does
+  const host = d.prepare('SELECT host FROM requests WHERE ip = ? AND ts BETWEEN ? AND ? AND uri IS ? LIMIT 1');
+  const out = new Map<string | null, Finding>();
+  for (const r of rows) {
+    const name = matchName(r.data, r.matched, wires.map((w) => w.name));
+    const seen = out.get(name);
+    if (seen) { seen.data.count = Number(seen.data.count) + 1; continue; }
+    const h = (host.get(r.ip, r.ts - 2000, r.ts + 2000, r.uri) as { host: string | null } | undefined)?.host;
+    out.set(name, { event: 'tripwire_hit', subject: name, active: true, data: { name: name ?? '', note: wires.find((w) => w.name === name)?.note ?? '',
+      site: sites.find((s) => h && s.domains.includes(h))?.id ?? '', count: 1 } });
+  }
+  return [...out.values()];
 }

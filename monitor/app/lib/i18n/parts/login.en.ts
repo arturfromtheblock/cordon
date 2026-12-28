@@ -1,0 +1,33 @@
+// English texts of batch "login" – sign-in from a new country, v1.2.0 (merged into en.ts). Same rules as en.ts.
+export const enLogin = {
+  'err.login.invalid': 'Invalid setting for sign-ins from new countries',
+  /** which language this is, for country names in messages */
+  'login.locale': 'en',
+  'login.dashboard': 'Cordon dashboard',
+  'login.title': 'Sign-in from a new country',
+  'login.lead': 'Cordon remembers for each site which countries successful sign-ins came from, and sends a message when a country appears that was not seen there for 90 days. This covers sites with login paths and the dashboard itself. Cordon sees that a sign-in worked, not who it was.',
+  'login.enabled': 'Report sign-ins from new countries',
+  'login.enabledHelp': 'Off: countries are neither compared nor recorded.',
+  'login.stateOn': 'on',
+  'login.stateOff': 'off',
+  'login.known': 'Seen in the last 90 days',
+  'login.none': 'No successful sign-in seen yet.',
+  'login.ownOnly': 'only from your own network',
+  'login.learning': 'learning until {when}',
+  'login.noChannel': 'No active channel sends the event “Sign-in from a new country”. It can be switched on in a channel above.',
+  'login.saveTitle': 'Save the setting for new countries?',
+  'login.saveOn': 'Countries already in the request log count as known. A site without earlier sign-ins only learns for 7 days.',
+  'login.saveOff': 'Sign-ins from new countries are no longer noticed.',
+
+  'notify.loginNewCountry.raised.subject': 'Sign-in from a new country: {site}',
+  'notify.loginNewCountry.raised.text': 'There was a successful sign-in at {site}. Country: {country}, address: {ip}, time: {time}. No sign-in from this country was seen there in the last 90 days. If nobody expected it, change the password and end the sessions of the account.',
+  'notify.loginNewCountry.many.subject': 'Sign-ins from {n} new countries: {site}',
+  'notify.loginNewCountry.many.text': 'There were successful sign-ins at {site} from {n} countries not seen there in the last 90 days:\n{list}\nIf nobody expected them, change the passwords and end the sessions of the accounts.',
+  'notify.loginNewCountry.flood.text': 'There were sign-ins at {site} from {total} countries not seen there in the last 90 days, all within a short time. Often this means that the application answers failed sign-ins with status 200: then these are attempts, not successful sign-ins. The sign-in log of the application shows which it is. New since the last message:\n{list}\nFurther new countries on this site are collected and reported in an hour at the earliest.',
+  'notify.loginNewCountry.line': '{country}, address {ip}, {time}',
+  'notify.loginNewCountry.more': '… and {n} more: {list}',
+  'login.countries': '{n} countries',
+  'nset.ev.loginNewCountry': 'Sign-in from a new country',
+  'nset.evText.loginNewCountry': 'A successful sign-in to a site or the dashboard from a country not seen there for 90 days.',
+  'nset.thr.newCountry': 'at once, after 7 days of learning per site',
+} as const;

@@ -14,6 +14,9 @@ import { deFailover } from './parts/failover.de.ts';
 import { deBackup } from './parts/backup.de.ts';
 import { deWaf } from './parts/waf.de.ts';
 import { deVulns } from './parts/vulns.de.ts';
+import { deDetect } from './parts/detect.de.ts';
+import { deLogin } from './parts/login.de.ts';
+import { deForward } from './parts/forward.de.ts';
 
 const core = {
   'fmt.justNow': 'gerade eben',
@@ -111,4 +114,4 @@ const core = {
   'language.unknown': 'Unbekannte Sprache',
 };
 
-export const de: Record<TKey, string> = { ...core, ...deA, ...deB, ...deC, ...deSites, ...deDemo, ...deNotify, ...deUa, ...deBp, ...deSiteInfo, ...deFailover, ...deBackup, ...deWaf, ...deVulns };
+export const de: Record<TKey, string> = { ...core, ...deA, ...deB, ...deC, ...deSites, ...deDemo, ...deNotify, ...deUa, ...deBp, ...deSiteInfo, ...deFailover, ...deBackup, ...deWaf, ...deVulns, ...deDetect, ...deLogin, ...deForward };

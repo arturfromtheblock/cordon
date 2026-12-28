@@ -334,6 +334,9 @@ function ThresholdsCard({ admin }: { admin: NotifyAdmin }) {
     backup_overdue: t('nset.thr.backup'),
     waf_update_failed: t('nset.thr.atOnce'),
     app_vulnerability: t('nset.thr.vuln'),
+    tripwire_hit: t('nset.thr.tripwire'),
+    login_new_country: t('nset.thr.newCountry'),
+    forward_failed: t('nset.thr.forward'),
   };
   return (
     <section className="card" aria-labelledby="nev-h">
@@ -394,7 +397,7 @@ function Recent({ rows }: { rows: RecentView[] }) {
 
 // ── the section ──
 
-export function NotificationSettings({ admin, recent }: { admin: NotifyAdmin | null; recent: RecentView[] }) {
+export function NotificationSettings({ admin, recent, children }: { admin: NotifyAdmin | null; recent: RecentView[]; children?: ReactNode }) {
   const { t } = useT();
   const [editing, setEditing] = useState<string | null>(null);
   if (!admin) {
@@ -434,6 +437,7 @@ export function NotificationSettings({ admin, recent }: { admin: NotifyAdmin | n
         )}
       </section>
       <ThresholdsCard admin={admin} />
+      {children}
       <Recent rows={recent} />
     </>
   );

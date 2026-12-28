@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { getRange, rangeLabel, RANGE_KEYS } from '@/lib/range';
 import { monitorSettings } from '@/lib/settings-store';
 import { readGeoPolicy } from '@/lib/geo-policy-store';
+import { decoyPaths } from '@/lib/detect-file';
 import { buckets, certInfo, change, kpis, liveEvents, mapTraffic, recentErrors, reqReason } from '@/lib/queries';
 import { activeBans } from '@/lib/bans';
 import { db, setting } from '@/lib/db';
@@ -72,6 +73,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
   const axisFmt = r.bucketMs >= 86400000 / 4 ? f.day : f.hm;
   const delta = change(k.total, k.prevTotal);
 
+  const decoys = decoyPaths();
   const why = [
     { label: t('overview.why.noAnswer'), n: k.r444 - k.rUa, c: 'var(--rej)' },
     // closed by a user-agent rule (also 444): its own line once there is one
@@ -207,7 +209,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
                 <thead><tr><th>{t('bview.time')}</th><th>{t('overview.address')}</th><th>{t('rq.request')}</th><th className="r">{t('bview.status')}</th></tr></thead>
                 <tbody>
                   {latest.map((x) => {
-                    const why2 = reqReason(x, t);
+                    const why2 = reqReason(x, t, decoys);
                     return (
                       <tr key={x.id}>
                         <td className="dim nowrap">{f.time(x.ts)}</td>

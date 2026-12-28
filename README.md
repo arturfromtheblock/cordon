@@ -40,12 +40,15 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
 - Ban paths: a request for a path only scanners ask for (`/.git/config`, `/.env`, `/wp-login.php` …) is closed and its
   address is banned on the second hit. Version control and secret files are on from the start; groups for WordPress,
   PHP tools, admin consoles and backups are one click away.
+- Detection: a shipped list of attack tools banned on the first request, a decoy path per site, decoy user names,
+  tripwires (invented credentials to leave where nobody should look) and a stricter firewall level that only watches
+  (see [Detection](#detection)). Every part can be switched off.
 - Bot check per site: suspicious visitors, or all of them, solve a short proof-of-work task in the browser before the
   site answers. Self-hosted, no pictures to click, no third-party service.
 - Local network only per site: the app keeps a valid certificate, but only LAN and VPN addresses reach it.
 - ModSecurity v3 with the OWASP Core Rule Set, per site `on`, `detect` (log only) or `off`.
-- Fail2Ban jails for probes, 404 floods, rate-limit hits, failed logins, WAF blocks and ban paths. Bans go in stages (10 min,
-  1 hour, 1 day) and become permanent after repeated offences from at least two different triggers; stages and triggers
+- Fail2Ban jails for probes, 404 floods, rate-limit hits, failed logins, WAF blocks, ban paths and decoys. Bans go in
+  stages (10 min, 1 hour, 1 day) and become permanent after repeated offences from at least two different triggers; stages and triggers
   are editable in the dashboard. Requests a browser sent for another site (`Sec-Fetch-Site: cross-site` or `same-site`:
   an image or a form on a foreign page or in an HTML mail) are banned the same way, but in jails of their own (`*-xs`)
   whose bans never become permanent; the dashboard labels them "possibly triggered by another site".
@@ -76,14 +79,19 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
 - The proxy reports by itself when something needs attention: target not reachable (and reachable again), certificate
   expiring (14 days or less, one reminder per day), failed certificate renewal, container stopped or unhealthy, attack
   spike (WAF blocks or new bans), operating mode changed, failed dashboard sign-ins, DNS failover switched (and back),
-  known vulnerabilities in an app (critical, high or actively exploited), and, off by default, a new version.
+  tripwire used to sign in, known vulnerabilities in an app (critical, high or actively exploited), and, off by default,
+  a new version.
+- A successful sign-in from a country that was not seen on that site for 90 days, see
+  [Sign-in from a new country](#sign-in-from-a-new-country).
+- Log forwarding (optional): bans, firewall hits, sign-ins and the action log go to another device as syslog, see
+  [Log forwarding](#log-forwarding).
 - Channels: e-mail (through the SMTP settings), webhook (JSON `POST`, optional secret header) and ntfy; up to 10, each
   with its own events, language and quiet hours. Telegram, Slack and similar services connect through the webhook.
 - Every site's target is probed once a minute from inside the nginx container; the site card shows state, response time
   and certificate expiry. A target counts as down after the set number of failed checks in a row (3 by default).
   Thresholds are editable within fixed limits.
-- Quiet hours hold back everything but the urgent events (target down, service down, renewal failed, DNS failover) and
-  send it as one digest when the window ends. Urgent messages are sent first. Every delivery is retried after 1, 5 and
+- Quiet hours hold back everything but the urgent events (target down, service down, renewal failed, DNS failover,
+  tripwire used) and send it as one digest when the window ends. Urgent messages are sent first. Every delivery is retried after 1, 5 and
   15 minutes; the latest ones are listed under Settings › Notifications, and admins see a hint in the header when a delivery failed.
 
 **Sites and certificates**
@@ -223,7 +231,7 @@ Add one CNAME per domain that gets a certificate. `dig NS acme.example.com +shor
 
 | Where | What | Takes effect |
 |---|---|---|
-| Dashboard | sites (with the health path), site certificates, API ingest, notification channels, events, thresholds and quiet hours, bans, ban rules, country filter, allowlist, threat lists, operating mode, users and roles, e-mail, Let's Encrypt e-mail and ACME alias, retention, encrypted backup, VPN prefixes, location on the map, own public addresses, nightly firewall update, DNS failover, log rotation (size, old copies, rotate or delete now), appearance, language | at once |
+| Dashboard | sites (with the health path), site certificates, API ingest, notification channels, events, thresholds and quiet hours, bans, ban rules, country filter, allowlist, threat lists, operating mode, users and roles, e-mail, Let's Encrypt e-mail and ACME alias, retention, encrypted backup, VPN prefixes, location on the map, own public addresses, nightly firewall update, DNS failover, sign-ins from new countries, log forwarding, log rotation (size, old copies, rotate or delete now), appearance, language | at once |
 | Dashboard, then `sudo ./setup.sh --apply` | proxy and dashboard addresses, interface, subnet, gateway, DNS, time zone, WAF engine and paranoia level, anomaly thresholds, Fail2Ban exceptions, extra local networks, deSEC token, dashboard host name | on the host, after `--apply` shows old → new and you confirm |
 | Only on the host | `CONTROL_TOKEN`, `MONITOR_SECRET`, the initial admin password, own error pages (`PAGES_DIR`), container names | edit `.env` / `monitor/.env`, then `sudo ./deploy.sh --rebuild` |
 
@@ -372,6 +380,34 @@ password. The jail "Ban paths" under Bans › Rules can be switched off or set t
 Ban paths never apply to LAN and VPN addresses, allowlisted addresses or addresses that are already banned. Hits are
 written to a log of their own (`cordon.trap.log`), which only this jail reads; the access log keeps the 444 line.
 
+## Detection
+
+**Detection** (Bans › Detection) recognises attackers by what no visitor does. Its five parts apply to all sites. Attack
+tools, the decoy path and the watch level are on from the start. Changes need the permission `ban_rules` and the password.
+
+| Part | What it does |
+|---|---|
+| Attack tools and crawlers | A list of user agents shipped with Cordon, in four groups. Attack tools (sqlmap, nikto, nuclei …) are closed and banned on the first request, except on webhook paths. Website copiers, SEO and monitoring services and AI crawlers are off by default and only closed when switched on. A name counts as a whole word. Own user-agent rules come first. |
+| Decoy path | Each site gets a path that does not exist, such as `/backup-4c1e90b7/`. Only `robots.txt` mentions it, as a path not to open. A program that opens it is closed and banned; a browser gets a 404 page and is banned on the second hit. Search engines, link previews and mail programs, known by their user agent, only get the 404 page. |
+| Decoy names | User names nobody has but attackers try first, such as `admin`. A sign-in with one is refused (403) and banned. Up to 50 names; empty at the start. |
+| Tripwires | Cordon invents a user name to store in a password manager, a wiki or a backup, next to any password. A sign-in with it means somebody read that place: it is refused, banned and sent as the urgent event "Tripwire used". Up to 20. |
+| Watch level | ModSecurity also checks the address line of GET requests with the next stricter rule level, without blocking. What only that level finds is listed under Firewall › Watch level, apart from the hits. |
+
+Names are compared on the login paths of a site, also where the firewall is off: in the body of a POST, PUT or PATCH request, in
+fields named like a user name (containing `user`, `login`, `mail`, `name`, `account` …), never in a password field or the query
+string. So a decoy name must not be one a real person signs in with, nor a value the form sends by itself. A site without login paths
+checks no names, a site with the firewall off has no watch level, and a site with its user-agent rules switched off does not use the
+shipped list.
+
+The watch level looks only at the address line (path and query string) of GET and HEAD requests. Forms and other bodies, cookies
+and headers are not checked by the stricter rules, so their contents do not get into the log that way. Requests on login paths and
+requests with a query field that sounds like a secret (`token`, `password`, `api_key`, `code` …) are left out altogether. As
+before, a request the firewall blocks is logged with the value that set off the rule.
+
+Bans come from the jails `cordon-decoy` (first hit) and `cordon-decoy-br` (second hit within 10 minutes, for requests that look
+like a browser; never permanent). Both can be changed under Bans › Rules. LAN and VPN addresses and allowlisted
+addresses are never banned by them; a decoy name is refused there as well.
+
 ## API ingest for agents (mutual TLS)
 
 Some apps receive data from machine clients, for example agents or connectors on other systems. For those, a site can have an
@@ -443,6 +479,57 @@ automatic. Every switch is written to the action log and sent as the urgent even
 How fast it switches: about 90 seconds to notice, plus the TTL of the record (deSEC allows 3600 s by default, lower on
 request) and the TTL of the CNAME at your provider. Visitors that cached the old address keep it until then.
 
+## Sign-in from a new country
+
+Cordon remembers for each site, and for the dashboard itself, which countries successful sign-ins came from. A sign-in from a
+country that was not seen there for 90 days raises the event "Sign-in from a new country" with site, country and address. It is
+on after the update; the switch and the list of known countries are under Settings › Notifications.
+
+- **What counts:** a `POST` to one of the site's login paths that the app answered with 2xx, 302 or 303 and that is not marked as a
+  failed sign-in. Cordon sees that a sign-in worked, not whose it was.
+- **Learning time:** the first 7 days after the first sign-in of a site only learn. After the update the stored request log is
+  read once, so a site in use for longer starts right away.
+- **Never a new country:** the local network, the VPN prefixes and your own public addresses. They do start the learning time: the first
+  sign-in from outside to something that was only used at home is worth a message.
+- **Several new countries** of one site come in one message. Five or more within an hour are reported once with the hint that the app may
+  answer failed sign-ins with 200; what follows on that site is collected and sent an hour later at the earliest.
+- **Without a country database** nothing is recorded and nothing is reported. Sign-ins from an unknown country during the learning time start it again.
+
+Limits: an app that answers a failed sign-in with 200 makes it look like a success. Other forms below a login path (a
+password reset, for example) count as sign-ins as well. Links from an e-mail that sign in with a `GET` are not seen. A country
+that shows up during the learning time is taken as known. A VPN exit abroad is a new country, and an attacker in your own country is not.
+
+## Log forwarding
+
+Off until a receiver is entered under Settings › System › Log forwarding. Cordon then sends new entries every few seconds to
+another device, so that a trace remains even if this server is taken over or its logs are deleted.
+
+- **What is sent**, each kind with its own switch: bans and unbans, firewall hits (rule, address, path), sign-ins (sites and
+  dashboard), the action log. IP addresses and the e-mail addresses of dashboard users are included. Passwords, cookies,
+  request bodies, query strings and the text a rule matched are not. Path segments that look like a token (20 or more characters with a digit, such as
+  a JWT, a reset link or a UUID) are replaced by `…`. A token that is shorter or has no digit stays readable. The names of tripwires and decoy
+  names, which are secret, are never sent; the log then says only that one was added, removed or used.
+- **Format:** syslog RFC 5424, facility `local0`, UTF-8, app name `cordon`, message types `BAN`, `UNBAN`, `WAF`, `SIGNIN`,
+  `ACTION` and `TEST`. The values are in the structured data `[cordon@32473 …]`; every entry except the test carries an `id`.
+- **Transport:** TLS (usual port 6514), TCP or UDP (514). With TLS the certificate and the name in it are always checked; for a
+  receiver with its own certificate authority, paste that authority in PEM format, then only it is trusted. TCP and UDP are not encrypted: use them only in your own network.
+- **Receiver:** TCP and TLS use octet counting (RFC 6587, RFC 5425). rsyslog understands it as it is (`imtcp`). syslog-ng needs the
+  `syslog()` source; its `network()` source runs the messages together. An address of the dashboard itself is refused.
+- **Receiver not reachable:** entries wait and are sent later, in order, with pauses from 5 seconds up to 5 minutes. After one hour the event
+  "Log forwarding interrupted" is sent.
+- **Slow receiver:** when it does not finish a batch in time, the next ones are smaller. The entries of the unfinished batch are sent again, with the same `id`.
+- **When it is switched off** or gets another receiver, the old receiver is told so in a last message. Entries still waiting go to the new
+  receiver; when forwarding is switched off, they are not sent.
+
+A receiver for a first test, rsyslog on another machine:
+
+```
+module(load="imtcp")
+input(type="imtcp" port="514" ruleset="cordon")
+template(name="cordon" type="string" string="%timereported:::date-rfc3339% %msgid% %structured-data% %msg%\n")
+ruleset(name="cordon") { action(type="omfile" file="/var/log/cordon.log" template="cordon") }
+```
+
 ## Security model
 
 - The dashboard is reachable only in your LAN: it has its own macvlan address and no route through the proxy. Optional
@@ -480,7 +567,10 @@ request) and the TTL of the CNAME at your provider. Visitors that cached the old
   loopback, link-local, unspecified and reserved addresses (also in IPv6 spellings), the dashboard's own addresses and the
   network between dashboard and control agent are refused; other LAN addresses stay allowed, for a self-hosted ntfy server. A message holds the site name,
   counts, times and, for a mode change, the person and their reason. It never holds tokens, request content, paths or
-  query strings; attacking addresses appear only as a count.
+  query strings; attacking addresses appear only as a count. The one exception is "Sign-in from a new country", which names the address.
+- Log forwarding: only an admin can change it, with the password again. Text in log fields is chosen by attackers, so control characters and line
+  breaks are removed, values are quoted and cut, and the length stands in front of each message: no content can forge a second
+  entry (over UDP every entry is its own packet). The receiver's address is checked at every connection like that of a notification.
 - The target probe runs in the control agent: one `wget` with a fixed argument array inside the nginx container, built
   only from a validated site, no shell string. The agent has no new network, the dashboard no new route to the apps.
 - Headers that only the proxy may set (`X-Forwarded-*`, `X-Ingest-*`) are overwritten or cleared before a request
@@ -505,6 +595,7 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ### Known limitations
 
+- The attack-tool list goes by the `User-Agent` header, which every program can change. It stops careless scans only.
 - Secrets in WAF hits are recognised by where they were found (cookies, sign-in headers, request bodies, XML, fields named like a
   password or token). A secret in a field with an unusual name is stored with the hit. The copies of the database made before the
   update to v1.1.2 (`monitor/data/backups`) still contain the old texts until ten updates have replaced them.
@@ -516,6 +607,11 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
   shows up as "certificate expires" once 14 days remain. Renewals of site certificates and manual jobs report at once.
 - Notifications are delivered at least once: a message in flight while the dashboard restarts may be sent again. A
   channel that fails is not replaced by another one.
+- Log forwarding delivers at least once over TCP and TLS: if the connection breaks while a batch is on its way, or the receiver does not finish it within about a minute, up to 1000 entries arrive
+  again, with the same `id`. Syslog has no receipt; an entry counts as delivered when the receiver took the data and closed the connection cleanly.
+  UDP can lose entries without anyone noticing. Entries wait only as long as the retention and the size limit of the database keep them.
+  An outage is noticed only when there is something to send.
+- "Sign-in from a new country" depends on the answer of the app, see [its limits](#sign-in-from-a-new-country).
 - Fail2Ban and acme.sh run at a fixed image version (digest in `docker-compose.yml`) that changes with a Cordon version.
   The OWASP nginx image is not fixed: the nightly firewall update and "Update images" take the newest signed one, so rule updates
   arrive without waiting for a Cordon version.
@@ -540,7 +636,7 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ```sh
 sudo ./deploy.sh              # newest signed version
-sudo ./deploy.sh v1.1.4       # a certain version, newer or older
+sudo ./deploy.sh v1.2.0       # a certain version, newer or older
 sudo ./deploy.sh --unsigned v1.1.1   # a version, commit or branch without a valid signature
 sudo ./deploy.sh --status     # what is running, what would be new
 sudo ./deploy.sh --rebuild    # rebuild and restart everything
@@ -600,7 +696,8 @@ builds the image without these checks.
 The signature check needs outgoing HTTPS from the server to Docker Hub, `gcr.io` (the checker, once) and `tuf-repo-cdn.sigstore.dev`.
 Without it nothing is installed and the running firewall stays.
 
-A rollback does not restore the database; the backups taken before each update are in `monitor/data/backups/`.
+A rollback does not restore the database; the backups taken before each update are in `monitor/data/backups/`. An older version drops events it
+does not know when a notification channel is saved there: after the next update, tick the new events in that channel again.
 
 ## Backup and restore
 
@@ -724,6 +821,10 @@ Was Cordon tut:
 - Sperrpfade (`/.git/config`, `/.env`, `/wp-login.php` …) sperren beim zweiten Treffer, User-Agent-Regeln und eine
   Bot-Prüfung ohne Fremddienst halten Scanner fern. Site-Icons (`/favicon.ico`, `/apple-touch-icon.png` …) und
   Web-App-Manifeste sind von der Bot-Prüfung ausgenommen, weil Browser sie ohne Cookie abrufen.
+- Erkennung (Sperren › Erkennung): bekannte Angriffswerkzeuge werden bei der ersten Anfrage gesperrt, dazu ein Köderpfad je Site,
+  Ködernamen und Stolperdrähte (erfundene Zugangsdaten für Passwort-Manager, Wiki oder Backup; eine Anmeldung damit löst eine
+  dringende Benachrichtigung aus). Eine strengere Firewall-Stufe beobachtet nur und sperrt niemanden. Jeder Teil lässt
+  sich abschalten.
 - Dashboard mit Live-Weltkarte, Anfragen, Firewall-Treffern, Bans, IP-Seiten mit Abuse-Bericht, Betriebsmodi, Benutzern
   und Passkeys; auf dem Handy voll nutzbar, auf Deutsch und Englisch.
 - Anfragen lassen sich als CSV exportieren (alle Zeilen des aktiven Filters und Zeitraums). Hosts ohne Site erscheinen als
@@ -736,6 +837,12 @@ Was Cordon tut:
 - Bekannte Schwachstellen in den Node.js-Apps hinter Cordon: Alle 6 Stunden werden Paketnamen und Versionen mit OSV.dev verglichen;
   die Seite Sites zeigt betroffene Pakete, die Version mit der Behebung und ob Angreifer die Lücke bereits ausnutzen, auf Wunsch mit
   Benachrichtigung. Geprüft werden nur direkte Abhängigkeiten von Apps in Containern auf demselben Host.
+- Anmeldung aus neuem Land: Cordon merkt sich je Site und für das Dashboard die Länder erfolgreicher Anmeldungen und meldet ein Land,
+  das dort 90 Tage lang nicht dabei war, mit Site, Land und Adresse. Die ersten 7 Tage je Site wird nur gelernt.
+  Schalter und bekannte Länder: Einstellungen › Benachrichtigungen.
+- Protokolle weiterleiten (optional, anfangs aus): Sperren, Firewall-Treffer, Anmeldungen und Aktionsprotokoll gehen laufend per
+  Syslog (TLS, TCP oder UDP) an ein anderes Gerät, einzurichten unter Einstellungen › System. Passwörter, Cookies, Inhalte von
+  Anfragen und Query-Strings werden nicht mitgeschickt. Hinweise zum Empfänger stehen oben unter „Log forwarding“.
 - Je Rolle „Anmeldung nur mit Passkey“ (Einstellungen › Rollen): Ein gestohlenes Passwort allein öffnet nichts mehr.
 - Verschlüsseltes Backup jede Nacht in einen Ordner nach Wahl (Einstellungen › Backup). Den Ordner sollte ein
   Backup-Programm oder Cloud-Sync an einen anderen Ort übertragen. Der private Schlüssel erscheint nur einmal; ohne ihn
@@ -770,7 +877,7 @@ ausnehmen, dann unter Einstellungen › System auf „An“ stellen und `sudo ./
 
 ```sh
 sudo ./deploy.sh              # neueste signierte Version
-sudo ./deploy.sh v1.1.4       # eine bestimmte Version
+sudo ./deploy.sh v1.2.0       # eine bestimmte Version
 sudo ./deploy.sh --status     # was läuft, was wäre neu
 ```
 

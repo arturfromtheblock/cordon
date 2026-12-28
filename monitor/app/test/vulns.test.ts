@@ -212,7 +212,7 @@ test('schema step: safe to run again, channels hear about the new event once, v1
   const d = new DatabaseSync(':memory:');
   d.exec(SCHEMA);
   migrate(d, NOW);
-  d.exec(`PRAGMA user_version = ${SCHEMA_VERSION - 1}`);
+  d.exec('PRAGMA user_version = 12');
   d.prepare('INSERT INTO settings(key, value) VALUES (?, ?)').run('notify_channels', JSON.stringify([{ id: 'a', events: ['service_down'] }, { id: 'b', events: ['update_available'] }, { id: 'c', events: ['attack_spike'] }, { id: 'd' }, null]));
   saveInventory(d, [app()], NOW);
   saveFindings(d, 'shop:3000', [finding('GHSA-1x')], NOW);
@@ -220,7 +220,7 @@ test('schema step: safe to run again, channels hear about the new event once, v1
   const ch = JSON.parse((d.prepare("SELECT value FROM settings WHERE key = 'notify_channels'").get() as { value: string }).value);
   assert.deepEqual(ch.map((c: { events?: string[] } | null) => c?.events?.includes('app_vulnerability') ?? null), [true, true, false, null, null]);
   assert.equal(readApps(d)[0].findings.length, 1, 'data kept');
-  d.exec(`PRAGMA user_version = ${SCHEMA_VERSION - 1}`);
+  d.exec('PRAGMA user_version = 12');
   migrate(d);
   const again = JSON.parse((d.prepare("SELECT value FROM settings WHERE key = 'notify_channels'").get() as { value: string }).value);
   assert.equal(again[0].events.filter((e: string) => e === 'app_vulnerability').length, 1);

@@ -7,6 +7,11 @@ import { FILES } from './paths';
 import { seedAdmin } from './auth';
 import { monitorSettings } from './settings-store';
 import { pruneRollup, rollStep } from './rollup';
+import { splitWatch } from './waf-watch';
+import { wafLevel } from './waf-level';
+import { agent } from './control';
+import { signInSink, learnSignIns } from './signins';
+import { clampCursors } from './forward-store';
 import { capBytes, dbLimitBytes, DEFAULT_BUDGET_MS } from './db-cap';
 
 
@@ -20,10 +25,13 @@ export function ingestStatus(): IngestStatus {
 
 function ingestAccess(lines: string[]) {
   const st = db().prepare('INSERT INTO requests(ts, ip, cc, method, uri, proto, status, bytes, rt, geo, ban, mode, allow, host, ua, uar, bot) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+  const signIn = signInSink();
   for (const l of lines) {
     const e = parseAccess(l);
     if (!e) continue;
-    st.run(e.ts, e.ip, country(e.ip), e.method, e.uri, e.proto, e.status, e.bytes, e.rt, e.geo, e.ban, e.mode, e.allow || null, e.host, e.ua, e.uar, e.bot);
+    const cc = country(e.ip);
+    signIn(l, e, cc);
+    st.run(e.ts, e.ip, cc, e.method, e.uri, e.proto, e.status, e.bytes, e.rt, e.geo, e.ban, e.mode, e.allow || null, e.host, e.ua, e.uar, e.bot);
   }
 }
 function ingestError(lines: string[]) {
@@ -33,10 +41,16 @@ function ingestError(lines: string[]) {
     if (e && !isBenignError(e)) st.run(e.ts, e.level, e.msg, e.client, e.modsec ? 1 : 0);
   }
 }
+// the level the WAF blocks at, asked before every read (lib/waf-level.ts)
+let askLevel: ReturnType<typeof wafLevel> | null = null;
+let blockLevel: number | null = null;
 function ingestModsec(lines: string[]) {
-  const st = db().prepare('INSERT INTO waf(ts, unique_id, ip, cc, method, uri, http_code, rule_id, msg, severity, data, matched) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
+  const into = (table: 'waf' | 'waf_watch') => db().prepare(`INSERT INTO ${table}(ts, unique_id, ip, cc, method, uri, http_code, rule_id, msg, severity, data, matched) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const waf = into('waf'), watch = into('waf_watch');
   for (const l of lines) {
-    for (const h of parseModsec(l)) st.run(h.ts, h.uniqueId, h.ip, country(h.ip), h.method, h.uri, h.httpCode, h.ruleId, h.msg, h.severity, h.data, h.matched);
+    // what only the watch level noticed goes into its own table (lib/waf-watch.ts)
+    const s = splitWatch(parseModsec(l), blockLevel);
+    for (const [st, hits] of [[waf, s.waf], [watch, s.watch]] as const) for (const h of hits) st.run(h.ts, h.uniqueId, h.ip, country(h.ip), h.method, h.uri, h.httpCode, h.ruleId, h.msg, h.severity, h.data, h.matched);
   }
 }
 function ingestF2b(lines: string[]) {
@@ -64,6 +78,7 @@ async function tick() {
   busy = true;
   const s = (g.__cordonIngestStatus ??= { lastRun: null, lastError: null, counts: {} });
   try {
+    blockLevel = await (askLevel ??= wafLevel(db(), agent))(Date.now());
     const errors: string[] = [];
     const readStart = Date.now();
     for (const [name, file, fn] of SOURCES) {
@@ -77,7 +92,7 @@ async function tick() {
     }
     // byte limit after every read (lib/db-cap.ts): a flood of long lines must not fill the host disk before the hourly cleanup
     // (deleting gets at least as long as reading took, so it keeps up; a large database is trimmed over several runs)
-    try { capBytes(db(), MAX_DB_BYTES, { budgetMs: Math.max(DEFAULT_BUDGET_MS, Date.now() - readStart) }); } catch (e) { errors.push(`size limit: ${(e as Error).message}`); console.error('[ingest]', errors[errors.length - 1]); }
+    try { if (capBytes(db(), MAX_DB_BYTES, { budgetMs: Math.max(DEFAULT_BUDGET_MS, Date.now() - readStart) })) clampCursors(db()); } catch (e) { errors.push(`size limit: ${(e as Error).message}`); console.error('[ingest]', errors[errors.length - 1]); }
     // only errors of the latest run – a source that recovered no longer shows an old error
     // hourly sums for the long ranges: a bounded piece per run, after the new lines are stored
     // (a failure only means long ranges read the request log again; it shows with the ingest errors)
@@ -99,6 +114,7 @@ function capRows(table: string, max: number) {
   const cut = get<{ ts: number }>(`SELECT ts FROM ${table} ORDER BY ts DESC LIMIT 1 OFFSET ?`, max);
   if (cut) run(`DELETE FROM ${table} WHERE ts <= ?`, cut.ts);
 }
+const EVENT_TABLES = ['waf', 'waf_watch', 'f2b_events', 'nginx_errors'];
 function cleanup() {
   const now = Date.now();
   // retention: Settings › System › Monitor (defaults KEEP_REQUESTS_DAYS / KEEP_EVENTS_DAYS), read at each run
@@ -106,9 +122,12 @@ function cleanup() {
   run('DELETE FROM requests WHERE ts < ?', now - keep.keepRequestsDays * 86400000);
   capRows('requests', MAX_REQUEST_ROWS);
   pruneRollup(db());
-  for (const t of ['waf', 'f2b_events', 'nginx_errors']) capRows(t, MAX_EVENT_ROWS);
-  for (const t of ['waf', 'f2b_events', 'nginx_errors']) run(`DELETE FROM ${t} WHERE ts < ?`, now - keep.keepEventsDays * 86400000);
+  for (const t of EVENT_TABLES) capRows(t, MAX_EVENT_ROWS);
+  for (const t of EVENT_TABLES) run(`DELETE FROM ${t} WHERE ts < ?`, now - keep.keepEventsDays * 86400000);
   run('DELETE FROM audit WHERE ts < ?', now - 365 * 86400000);
+  capRows('site_signins', MAX_EVENT_ROWS);
+  run('DELETE FROM site_signins WHERE ts < ?', now - keep.keepEventsDays * 86400000);
+  clampCursors(db()); // right after the deletes: log forwarding must not take new rows with old ids for sent ones
   run('DELETE FROM sessions WHERE expires_at < ?', now);
   run('DELETE FROM login_failures WHERE ts < ?', now - 86400000);
   run('DELETE FROM user_tokens WHERE COALESCE(used_at, expires_at) < ?', now - 7 * 86400000);
@@ -123,6 +142,7 @@ export function startIngest() {
   // notices stored by older versions (now skipped while reading, see isBenignError)
   run("DELETE FROM nginx_errors WHERE level = 'warn' AND substr(msg, 1, ?) = ?", BENIGN_ERROR_PREFIX.length, BENIGN_ERROR_PREFIX);
   void updateGeoDb().finally(() => {
+    learnSignIns();
     void tick();
     setInterval(() => void tick(), 2000).unref();
   });

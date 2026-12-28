@@ -297,7 +297,7 @@ safe_dir data/.cordon-work; chmod 700 data/.cordon-work
 for d in data/logs data/fail2ban; do
   if [ -L "$d" ] || [ ! -d "$d" ]; then echo "$d is not a plain folder – please check it"; exit 1; fi
 done
-for f in data/logs/cordon.access.log data/logs/cordon.trap.log data/logs/cordon.error.log data/logs/modsec_audit.log data/fail2ban/fail2ban.log; do
+for f in data/logs/cordon.access.log data/logs/cordon.trap.log data/logs/cordon.decoy.log data/logs/cordon.error.log data/logs/modsec_audit.log data/fail2ban/fail2ban.log; do
   if [ -f "$f" ] && [ ! -L "$f" ]; then continue; fi
   if [ -d "$f" ] && [ ! -L "$f" ]; then echo "$f is a folder – please check it"; continue; fi
   # a link is removed first (rm never follows it); should another one appear meanwhile, rename still replaces it

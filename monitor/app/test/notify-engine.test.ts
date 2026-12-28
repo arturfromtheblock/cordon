@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { SCHEMA } from '../lib/db.ts';
+import { migrate } from '../lib/schema.ts';
 import { DEFAULT_THRESHOLDS, type Channel } from '../lib/notify/config.ts';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,7 +15,7 @@ import { readCerts } from '../lib/notify/rules.ts';
 const NOW = Date.UTC(2026, 10, 12, 12, 0, 0);
 const MIN = 60000, DAY = 86400000;
 const iso = (ms: number) => new Date(ms).toISOString();
-function freshDb(): DatabaseSync { const d = new DatabaseSync(':memory:'); d.exec(SCHEMA); return d; }
+function freshDb(): DatabaseSync { const d = new DatabaseSync(':memory:'); d.exec(SCHEMA); migrate(d); return d; }
 const ch = (id: string, over: Partial<Channel> = {}): Channel => ({ id, kind: 'webhook', name: `Hook ${id}`, enabled: true, lang: 'en',
   events: ['target_down', 'service_down', 'cert_renew_failed', 'mode_changed'], quiet: null,
   webhook: { url: 'https://example.com/h', headerName: null, hasSecret: false }, ...over });

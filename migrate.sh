@@ -81,17 +81,18 @@ if [ -d data/agent ] && [ ! -L data/agent ] && [ -d data/control ]; then
   done
 fi
 
-# v0.22.0: log of the ban paths (Fail2Ban's jail "cordon-trap" reads it and does not start without it; nginx creates it
-# only once a rendered site refers to it). Created like setup.sh does: in the root-only data/.cordon-work, handed to nginx
-# (uid 101, it writes data/logs) and renamed into place – rename replaces a planted link instead of following it
-# (-T: also a link to a folder, instead of moving the file into that folder).
-if [ -d data/logs ] && [ ! -L data/logs ] && [ ! -e data/logs/cordon.trap.log ] && [ ! -L data/logs/cordon.trap.log ]; then
+# v0.22.0 and v1.2.0: logs of the ban paths and of the detection (Fail2Ban's jails "cordon-trap" and "cordon-decoy" read them
+# and do not start without them; nginx creates them only once a rendered site refers to them). Created like setup.sh does:
+# in the root-only data/.cordon-work, handed to nginx (uid 101, it writes data/logs) and renamed into place – rename
+# replaces a planted link instead of following it (-T: also a link to a folder, instead of moving the file into that folder).
+for f in data/logs/cordon.trap.log data/logs/cordon.decoy.log; do
+  [ -d data/logs ] && [ ! -L data/logs ] && [ ! -e "$f" ] && [ ! -L "$f" ] || continue
   { mkdir -p data/.cordon-work && chmod 700 data/.cordon-work; } || fail "data/.cordon-work could not be prepared"
   t=$(mktemp data/.cordon-work/new.XXXXXX) || fail "no temporary file"
-  { chmod 644 "$t" && chown 101:101 "$t"; } || fail "data/logs/cordon.trap.log could not be prepared"
-  mv -fT "$t" data/logs/cordon.trap.log || fail "data/logs/cordon.trap.log could not be written"
-  echo "migrate: data/logs/cordon.trap.log created"
-fi
+  { chmod 644 "$t" && chown 101:101 "$t"; } || fail "$f could not be prepared"
+  mv -fT "$t" "$f" || fail "$f could not be written"
+  echo "migrate: $f created"
+done
 
 # v0.3.4: folder the monitor prepares threat lists in (the control agent reads it)
 if [ -d monitor ] && [ ! -d monitor/data/threat ]; then

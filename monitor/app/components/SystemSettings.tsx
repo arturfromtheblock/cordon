@@ -405,7 +405,7 @@ function LogsSection({ v }: { v: LogsView }) {
   );
 }
 
-export function SystemSettings({ stack, stackError, acme, acmeError, monitor, logs, prompt, failover, firewall }: Props & { firewall?: React.ReactNode; prompt?: React.ReactNode; failover?: React.ReactNode }) {
+export function SystemSettings({ stack, stackError, acme, acmeError, monitor, logs, prompt, failover, firewall, forward }: Props & { forward?: React.ReactNode; firewall?: React.ReactNode; prompt?: React.ReactNode; failover?: React.ReactNode }) {
   const { t } = useT();
   const pending = stack ? (Object.keys(stack.pending) as StackKey[]) : [];
   return (
@@ -417,6 +417,7 @@ export function SystemSettings({ stack, stackError, acme, acmeError, monitor, lo
       <CertSection key={`c-${acme?.email}-${acme?.alias}`} stack={stack} acme={acme} acmeError={acmeError} />
       <MonitorSection key={`m-${JSON.stringify(monitor)}`} m={monitor} />
       {failover}
+      {forward}
       {prompt}
       <LogsSection key={`l-${JSON.stringify(logs.policy)}`} v={logs} />
     </>

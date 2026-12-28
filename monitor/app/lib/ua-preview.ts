@@ -41,7 +41,7 @@ export interface UaHits {
  * not counted.
  */
 export function uaRuleHits(d: DatabaseSync, rules: readonly { text: string; action: string }[], now: number): UaHits {
-  const rows = d.prepare('SELECT ua, uar, COUNT(*) AS n FROM requests WHERE ts >= ? AND ts <= ? AND uar > 0 GROUP BY ua, uar ORDER BY n DESC LIMIT ?')
+  const rows = d.prepare('SELECT ua, uar, COUNT(*) AS n FROM requests WHERE ts >= ? AND ts <= ? AND uar IN (1, 2) GROUP BY ua, uar ORDER BY n DESC LIMIT ?')
     .all(now - UA_WINDOW_MS, now, HITS_GROUPS_MAX) as unknown as { ua: string | null; uar: number; n: number }[];
   const byAction: Record<number, string[]> = {
     1: rules.filter((r) => r.action === 'block').map((r) => r.text.toLowerCase()),

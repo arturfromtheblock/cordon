@@ -18,7 +18,7 @@ export const enUa = {
   'evt.userAgent': 'User-agent rule',
   'evt.botRefused': 'Bot check: refused',
   'evt.botForged': 'Bot check: failed',
-  'overview.why.userAgent': 'User-agent rule (444)',
+  'overview.why.userAgent': 'Unwanted user agent (444)',
 
   // Bans › User agents
   'uar.tab': 'User agents',

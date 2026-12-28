@@ -54,7 +54,7 @@ export async function POST(req: Request) {
       return bad(t('err.passkey.unknown'), 401);
     }
     await createSession(u.id, h.get('user-agent'), ip, 'passkey');
-    audit(u.email, 'Signed in with passkey', pk.name, null, true);
+    audit(u.email, 'Signed in with passkey', pk.name, null, true, ip === '-' ? null : ip);
     return Response.json({ ok: true, mustChange: !!u.must_change });
   }
   return bad(t('err.api.unknownStep'));

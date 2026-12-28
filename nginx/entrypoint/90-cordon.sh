@@ -56,10 +56,12 @@ if [ -n "${UPSTREAM:-}" ]; then
   if valid_upstream "$_u"; then UPSTREAM_OK=$_u; else log "ERROR: UPSTREAM in .env must be name:port or IPv4:port (not this host, not the stack) – no fallback site"; fi
 fi
 
-# log of the ban paths: Fail2Ban's jail "cordon-trap" needs the file to start (setup.sh/migrate.sh create it too; this
-# catches a stack started without them). nginx runs as its own user and owns /var/log/nginx – a regular file is kept.
-TRAP_LOG=/var/log/nginx/cordon.trap.log
-if [ ! -e "$TRAP_LOG" ] && [ ! -L "$TRAP_LOG" ]; then : > "$TRAP_LOG" 2>/dev/null || log "WARNING: $TRAP_LOG could not be created"; fi
+# logs of the ban paths and the detection: Fail2Ban's jails "cordon-trap" and "cordon-decoy" need the files to start
+# (setup.sh/migrate.sh create them too; this catches a stack started without them). nginx runs as its own user and owns
+# /var/log/nginx – a regular file is kept.
+for JAIL_LOG in /var/log/nginx/cordon.trap.log /var/log/nginx/cordon.decoy.log; do
+  if [ ! -e "$JAIL_LOG" ] && [ ! -L "$JAIL_LOG" ]; then : > "$JAIL_LOG" 2>/dev/null || log "WARNING: $JAIL_LOG could not be created"; fi
+done
 # audit logs of older versions contain the headers of every flagged request (session cookies) – gone before nginx starts
 sh /opt/cordon/logs.sh strip 2>&1 | while IFS= read -r l; do log "logs: $l"; done
 

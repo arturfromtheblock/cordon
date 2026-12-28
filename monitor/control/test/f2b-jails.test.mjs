@@ -54,7 +54,7 @@ test('jail.d/cordon.local: every jail has a twin *-xs with its own filter, the s
   assert.equal(j['cordon-probe'].maxretry, '10');
 });
 
-test('cordon-recidive: own filter for the six jails (not *-xs), gate with the jail of the ban and the window', () => {
+test('cordon-recidive: own filter for the jails that count (not *-xs, not cordon-decoy-br), gate with the jail of the ban and the window', () => {
   const r = ini(path.join(F2B, 'jail.d/cordon.local'))['cordon-recidive'];
   assert.equal(r.filter, 'cordon-recidive');
   assert.equal(r.ignorecommand, 'python3 /data/action.d/cordon-recidive-gate.py <ip> <F-JAIL> %(findtime)s');
@@ -62,9 +62,22 @@ test('cordon-recidive: own filter for the six jails (not *-xs), gate with the ja
   assert.match(f, /^before = recidive\.conf$/m);
   const names = /^_jailname = <F-JAIL>cordon-\(\?:([a-z|]+)\)<\/F-JAIL>$/m.exec(f);
   assert.ok(names, 'jail name list');
-  assert.deepEqual(names[1].split('|').map((n) => `cordon-${n}`), JAILS);
+  assert.deepEqual(names[1].split('|').map((n) => `cordon-${n}`), [...JAILS, 'cordon-decoy']);
   const gate = readFileSync(path.join(F2B, 'action.d/cordon-recidive-gate.py'), 'utf8');
-  assert.deepEqual(JSON.parse(`[${/^JAILS = \(([^)]*)\)$/m.exec(gate)[1].replace(/'/g, '"')}]`), JAILS);
+  assert.deepEqual(JSON.parse(`[${/^JAILS = \(([^)]*)\)$/m.exec(gate)[1].replace(/'/g, '"')}]`), [...JAILS, 'cordon-decoy']);
+});
+
+test('detection jails: first hit bans without browser headers, the second with them; no twin *-xs, br never counts further', () => {
+  const j = ini(path.join(F2B, 'jail.d/cordon.local'));
+  const D = j['cordon-decoy'], B = j['cordon-decoy-br'];
+  assert.deepEqual([D.maxretry, D.findtime, B.maxretry, B.findtime], ['1', '10m', '2', '10m']);
+  for (const [k, x] of [['cordon-decoy', D], ['cordon-decoy-br', B]]) {
+    assert.equal(x.enabled, 'true');
+    assert.match(x.logpath, /cordon\.decoy\.log$/);
+    assert.ok(existsSync(path.join(F2B, `filter.d/${k}.conf`)), k);
+    assert.equal(j[`${k}-xs`], undefined);
+  }
+  assert.deepEqual([D['bantime.overalljails'], B['bantime.overalljails']], [undefined, 'false']);
 });
 
 /** Docker mock: every exec exits 0 */
@@ -140,6 +153,20 @@ test('ban rules: a policy saved before the ban paths existed gives cordon-trap (
   assert.equal(j['cordon-trap-xs'].maxretry, '2');
 });
 
+test('ban rules: the detection jails – defaults for a policy without them, own values otherwise; no "enabled = true" and no twin', async (t) => {
+  const { jail, call } = await start(t);
+  assert.equal((await call('POST', '/f2b/policy', { policy: policy() })).status, 200);
+  let j = ini(path.join(jail, 'zz-policy.local'));
+  // without "enabled" the section switches nothing on in a stack whose jail.d does not know the jail (update, rollback)
+  assert.deepEqual([j['cordon-decoy'], j['cordon-decoy-br']], [{ maxretry: '1', findtime: '10m' }, { maxretry: '2', findtime: '10m' }]);
+  assert.ok(!j['cordon-decoy-xs'] && !j['cordon-decoy-br-xs']);
+  const p = policy();
+  p.jails['cordon-decoy'] = { enabled: false, maxretry: 3, findtime: 60 };
+  assert.equal((await call('POST', '/f2b/policy', { policy: p })).status, 200);
+  j = ini(path.join(jail, 'zz-policy.local'));
+  assert.deepEqual(j['cordon-decoy'], { enabled: 'false', maxretry: '3', findtime: '60m' });
+});
+
 test('allowlist: an address that skips Fail2Ban is ignored by the *-xs jails as well', async (t) => {
   const { jail, call } = await start(t);
   const e = { cidr: '5.6.7.8/32', note: 'office', createdBy: 'admin@example.com', created: '2026-12-01T10:00:00.000Z', expires: null,
@@ -147,5 +174,5 @@ test('allowlist: an address that skips Fail2Ban is ignored by the *-xs jails as 
   const r = await call('POST', '/allowlist', { entries: [e] });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const j = ini(path.join(jail, 'zz-allowlist.local'));
-  for (const k of [...JAILS, ...JAILS.map((x) => `${x}-xs`), 'cordon-recidive']) assert.equal(j[k]?.ignoreip, '%(known/ignoreip)s 5.6.7.8/32', k);
+  for (const k of [...JAILS, ...JAILS.map((x) => `${x}-xs`), 'cordon-decoy', 'cordon-decoy-br', 'cordon-recidive']) assert.equal(j[k]?.ignoreip, '%(known/ignoreip)s 5.6.7.8/32', k);
 });

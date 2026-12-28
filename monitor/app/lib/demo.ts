@@ -9,6 +9,7 @@ import { db } from './db.ts';
 import { hashPassword, verifyPassword } from './password-rules.ts';
 import { DEMO_EMAIL, demoEdgeDir, demoPassword, isDemo } from './demo-flag.ts';
 import { DEMO_ALLOWED, demoAllowlist, demoHealth, demoPool, demoSites, mulberry32, perSecond, seedConfig, seedDb, Writer, type Bans } from './demo-data.ts';
+import { demoDetect } from './demo-detect.ts';
 import { demoCertificate } from './demo-cert.ts';
 import { renderGeoPolicy } from './geo-policy.ts';
 import { seedDemoVulns } from './demo-vulns.ts';
@@ -51,6 +52,8 @@ export function writeDemoFiles(dir: string, now: number, bans: Bans, freshCerts 
   writeF2bDb(path.join(dir, 'fail2ban', 'db', 'fail2ban.sqlite3'), bans.bips);
   write(path.join(dir, 'control', 'sites.json'), `${JSON.stringify({ version: 1, sites: demoSites(now) }, null, 2)}\n`);
   write(path.join(dir, 'control', 'allowlist.json'), `${JSON.stringify({ entries: demoAllowlist(now) }, null, 2)}\n`);
+  const { decoyPaths, botCounts: _, ...detect } = demoDetect(now); // the file has the paths as `paths` and no counts
+  write(path.join(dir, 'control', 'detect.json'), `${JSON.stringify({ version: 1, ...detect, paths: decoyPaths }, null, 2)}\n`);
   write(path.join(dir, 'control', 'geo.policy'), renderGeoPolicy({ mode: 'allow', countries: [...DEMO_ALLOWED] }));
   write(path.join(dir, 'control', 'state.json'), `${JSON.stringify({ mode: 'normal', since: new Date(now - 3 * DAY + 25 * 60000).toISOString(), by: DEMO_EMAIL, reason: 'Wave over' })}\n`);
   if (!fs.existsSync(path.join(dir, 'control', 'mode.conf'))) write(path.join(dir, 'control', 'mode.conf'), '# normal operation\n');
@@ -71,7 +74,7 @@ function dropStaleDemo(d: DatabaseSync, now: number) {
   if (last > now - 6 * 3600000) return;
   d.exec('BEGIN');
   try {
-    for (const t of ['requests', 'waf', 'f2b_events', 'nginx_errors', 'audit', 'sessions', 'passkeys', 'user_tokens', 'login_failures', 'users', 'threat_lists', 'settings', 'notifications']) d.exec(`DELETE FROM ${t}`);
+    for (const t of ['requests', 'waf', 'waf_watch', 'f2b_events', 'nginx_errors', 'audit', 'sessions', 'passkeys', 'user_tokens', 'login_failures', 'users', 'threat_lists', 'settings', 'notifications', 'login_countries', 'site_signins']) d.exec(`DELETE FROM ${t}`);
     d.exec('COMMIT');
   } catch (e) {
     try { d.exec('ROLLBACK'); } catch { /* keep the original error */ }

@@ -5,7 +5,7 @@
 // unless a delivery of the row is still in flight; (2) rules (each in its own try/catch: a failing rule is logged once per
 // distinct message and does not stop the others); after a successful read of the site list, the state of sites and site
 // certificates that are gone or no longer in use is forgotten without a message; (3) applyFindings, enqueue, flushQuiet;
-// (4) deliveries: due rows, urgent events first (target_down, service_down, cert_renew_failed), then oldest first; at most 5
+// (4) deliveries: due rows, urgent events first (URGENT), then oldest first; at most 5
 // run at the same time (MAX_CONCURRENT) and the next due row starts as soon as one finishes, until the tick deadline
 // (`deadlineMs`, 50 s). Rows not started by then stay as they are (no attempt counted) for the next tick; a delivery that
 // finishes after the deadline still records its result. A row is marked as in flight in memory so that it is never sent twice
@@ -23,9 +23,11 @@ import type { Channel, Finding, Thresholds } from './config.ts';
 import type { DeliverResult, NotifyMessage } from './deliver.ts';
 import {
   DASHBOARD_CERT, NGINX_CONTAINER, backupFinding, certFindings, failoverFinding, certSiteIds, loginFinding, modeFinding, renewFindings, serviceFindings, spikeFinding,
-  targetFindings, updateFinding, wafFinding, type CertJobRef, type ContainerRef, type Health, type RenewalsFile, type SiteRef,
+  targetFindings, tripwireFindings, updateFinding, wafFinding, type CertJobRef, type ContainerRef, type Health, type RenewalsFile, type SiteRef,
 } from './rules.ts';
 import { flushQuiet } from './quiet.ts';
+import { bundleNewCountries, newCountryFindings } from './login-rule.ts';
+import { forwardFinding } from './forward-rule.ts';
 import type { BackupStatus } from '../backup.ts';
 import { bundleVulnerabilities, vulnFindings } from './vuln-rule.ts';
 import { applyFindings, dueDeliveries, enqueue, forgetSubjects, recordResult, type NotificationRow } from './state.ts';
@@ -69,6 +71,10 @@ export interface TickDeps {
   failover?: () => { enabled: boolean; line: 'main' | 'failover' | null } | null;
   /** the encrypted backup (Settings › Backup) as the agent reports it (absent in older tests = no finding) */
   backup?: () => Promise<BackupStatus | null>;
+  /** the tripwires with their notes (absent in older tests = no finding) */
+  tripwires?: () => { name: string; note: string }[];
+  /** log forwarding: switched on, first failure since the last success (absent in older tests = no finding) */
+  forward?: () => { enabled: boolean; failSince: number | null; lastOk: number | null } | null;
   deliver: (channel: Channel, secret: string | null, msg: NotifyMessage) => Promise<DeliverResult>;
   keepEventsDays: () => number;
   log: (line: string) => void;
@@ -168,8 +174,11 @@ async function evaluate(deps: TickDeps, t: Thresholds, now: number, sinceTs: num
   }, true);
   await rule('spike', () => spikeFinding(deps.d, t, now));
   await rule('mode', () => modeFinding(deps.d, sinceTs), true);
+  if (deps.tripwires) await rule('tripwire', () => tripwireFindings(deps.d, deps.tripwires!(), sites, sinceTs), true);
   if (agentUp) await rule('update', async () => updateFinding(await deps.updateStatus()));
   if (agentUp) await rule('waf', async () => wafFinding(await deps.updateStatus(), now));
+  await rule('newCountry', () => newCountryFindings(deps.d, sinceTs, now, (id) => sites.find((s) => s.id === id)?.domains[0] ?? null), true);
+  if (deps.forward) await rule('forward', () => forwardFinding(deps.forward!(), now));
   await rule('login', () => loginFinding(deps.d, t, now));
   if (deps.failover) await rule('failover', () => failoverFinding(deps.failover!()));
   // works on the stored result of the last check (lib/vulns-run.ts); without the site list nobody knows which targets are in use
@@ -232,7 +241,7 @@ export async function runTick(deps: TickDeps, now: number): Promise<void> {
     if (enabled.length) {
       const { findings, sinceOk } = await evaluate(deps, thresholds, now, prev);
       advance = sinceOk;
-      enqueue(d, bundleVulnerabilities(applyFindings(d, findings, now)), enabled, now);
+      enqueue(d, bundleNewCountries(bundleVulnerabilities(applyFindings(d, findings, now))), enabled, now);
       flushQuiet(d, enabled, new Date(prev), new Date(now));
     } else deps.state.downSince.clear();
     if (advance) writeSetting(d, LAST_TICK_KEY, String(now));
@@ -280,6 +289,8 @@ export function startNotifications(): void {
       ]);
       const { deliver } = await import('./deliver');
       const failover = await import('../failover-store');
+      const { readDetectFile } = await import('../detect-file');
+      const forward = await import('../forward-store');
       const { readCerts } = await import('./rules');
       await runTick({
         d: db(), state,
@@ -308,6 +319,8 @@ export function startNotifications(): void {
           return { enabled: c.enabled, line: failover.readFailoverState(db()).line };
         },
         backup: () => control.backupStatus(),
+        tripwires: () => readDetectFile()?.set.tripwires ?? [],
+        forward: () => { const { failSince, lastOk } = forward.readForwardState(db()); return { enabled: forward.readForward(db()).enabled, failSince, lastOk }; },
         keepEventsDays: () => settings.monitorSettings().keepEventsDays,
         log: (l) => console.warn(l),
       }, Date.now());

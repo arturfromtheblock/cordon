@@ -166,7 +166,7 @@ const SITE_LINE = '203.0.113.42 - [16/Nov/2026:14:51:57 +0100] "GET /x HTTP/2.0"
 
 test('parseAccess: uar= and bot= at the line end, with and without the login mark', () => {
   for (const [tail, uar, bot] of [
-    [' uar=0 bot=-', 0, null], [' uar=1 bot=-', 1, null], [' uar=2 bot=c', 2, 'c'], [' uar=2 bot=d', 2, 'd'], [' uar=0 bot=p', 0, 'p'], [' uar=0 bot=f', 0, 'f'],
+    [' uar=0 bot=-', 0, null], [' uar=1 bot=-', 1, null], [' uar=2 bot=c', 2, 'c'], [' uar=3 bot=-', 3, null], [' uar=3 bot=- xs=1', 3, null], [' uar=2 bot=d', 2, 'd'], [' uar=0 bot=p', 0, 'p'], [' uar=0 bot=f', 0, 'f'],
     [' login=0 uar=0 bot=-', 0, null], [' login=1 uar=2 bot=c', 2, 'c'],
   ] as const) {
     const e = parseAccess(SITE_LINE + tail);
@@ -229,6 +229,12 @@ test('parseAccess: the text of the fields inside a path or a User-Agent is not r
 });
 
 test('parseAccess: the two fields only together, with known values, and nothing after them', () => {
-  for (const tail of [' uar=1', ' bot=c', ' uar=3 bot=-', ' uar=1 bot=x', ' uar=1 bot=', ' uar= bot=-', ' bot=c uar=1', ' uar=1 bot=c login=1', ' uar=1 bot=c x', ' uar=1  bot=c', ' uar=01 bot=c'])
+  for (const tail of [' uar=1', ' bot=c', ' uar=4 bot=-', ' uar=1 bot=x', ' uar=1 bot=', ' uar= bot=-', ' bot=c uar=1', ' uar=1 bot=c login=1', ' uar=1 bot=c x', ' uar=1  bot=c', ' uar=01 bot=c'])
     assert.equal(parseAccess(SITE_LINE + tail), null, tail);
+});
+
+test('access log: a decoy name (up="decoy" login=0) and an attack tool (uar=3) are read', () => {
+  const l = (tail: string, status: number) => parseAccess(`203.0.113.9 - - [20/Dec/2026:10:00:00 +0100] "POST /login HTTP/1.1" ${status} 412 rt=0.002 geo=1 ban=0 host="app.example.com" ua="x" ${tail}`);
+  assert.equal(l('up="decoy" login=0 uar=0 bot=- xs=0', 403)?.status, 403);
+  assert.equal(l('up="-" uar=3 bot=- xs=0', 444)?.uar, 3);
 });

@@ -11,7 +11,7 @@ import { pruneRollup } from './rollup.ts';
 import { immediate } from './tx.ts';
 
 /** the tables filled from the logs with text of any length; small fixed-size rows (Fail2Ban events) are left alone */
-export const CAPPED_TABLES = ['requests', 'waf', 'nginx_errors'] as const;
+export const CAPPED_TABLES = ['requests', 'waf', 'waf_watch', 'nginx_errors'] as const;
 const MB = 1024 * 1024;
 export const DEFAULT_DB_MB = 4096;
 export const MIN_DB_MB = 256;

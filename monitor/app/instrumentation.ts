@@ -15,6 +15,8 @@ export async function register() {
       startFailover();
       const { startVulnCheck } = await import('./lib/vulns-tick');
       startVulnCheck();
+      const { startForward } = await import('./lib/forward-tick');
+      startForward();
     }
   }
 }

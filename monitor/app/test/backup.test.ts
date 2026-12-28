@@ -132,7 +132,7 @@ test('step 12: channels that hear about stopped services also hear about missing
     { id: 'a', name: 'A', events: ['service_down', 'target_down'], sealed: 'keep' }, { id: 'b', events: ['attack_spike'] },
     { id: 'c', events: ['service_down', 'backup_overdue'] }, { id: 'd' }, null])));
   // later steps add their own events
-  for (const c of [out[0], out[2]]) c.events = c.events.filter((e: string) => !['app_vulnerability', 'waf_update_failed'].includes(e));
+  for (const c of [out[0], out[2]]) c.events = c.events.filter((e: string) => !['app_vulnerability', 'waf_update_failed', 'tripwire_hit', 'login_new_country', 'forward_failed'].includes(e));
   assert.deepEqual(out[0], { id: 'a', name: 'A', events: ['service_down', 'target_down', 'backup_overdue'], sealed: 'keep' });
   assert.deepEqual(out[1].events, ['attack_spike']);
   assert.deepEqual(out[2].events, ['service_down', 'backup_overdue']);

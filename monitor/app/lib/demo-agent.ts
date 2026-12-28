@@ -2,6 +2,7 @@
 // running, the invented sites, allowlist and stack values); every change is refused with status 403 and `demo: true`,
 // which lib/sites-client.ts and the routes turn into "Not available in the demo". Pure apart from the clock.
 import { demoAllowlist, demoBanPaths, demoSites, demoUaRules, DEMO_CORDON_IP, DEMO_MONITOR_IP } from './demo-data.ts';
+import { demoDetect } from './demo-detect.ts';
 import { ACME, CONTROL, F2B, MONITOR, NGINX } from './containers.ts';
 
 export const DEMO_REFUSED = 'Not available in the demo';
@@ -90,6 +91,7 @@ export function demoAgent(method: 'GET' | 'POST', p: string, now: number = Date.
     case '/update/status': return ok(updates(now));
     case '/ua-rules': return ok({ ...demoUaRules(now) });
     case '/ban-paths': return ok({ ...demoBanPaths(now) });
+    case '/detect': return ok({ ...demoDetect(now) });
     case '/routes': return ok({ apps: [{ sites: ['app'], status: 'ok', routes: ['/', '/login', '/orders/[id]', '/api/orders', '/reports'], partial: false }] });
     case '/backup': return ok(backup(now));
     case '/botcheck': return ok({ available: true, key: true });

@@ -323,7 +323,7 @@ test('notifications in the demo: the channels pass the channel rules, ten delive
   assert.deepEqual(cfg.channels.map((c) => [c.name, c.kind]), [['Ops mail', 'email'], ['Phone', 'ntfy'], ['Chat hook', 'webhook']]);
   assert.equal(cfg.channels[1].ntfy?.hasToken, true);
   const rows = recentNotifications(d);
-  assert.equal(rows.length, 10);
+  assert.equal(rows.length, 11);
   assert.ok(rows.some((r) => r.status === 'digested') && rows.some((r) => r.status === 'failed') && rows.some((r) => r.status === 'pending'));
   assert.equal(lastDeliveries(d).get('demo-hook')?.error, 'connection');
   const h = demoHealth(NOW, NOW - 7 * 60000);

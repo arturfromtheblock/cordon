@@ -300,11 +300,13 @@ test('migrated main site renders the same directives as the v0.7.1 application s
     cert: 'shared', authPaths: ['/login', '/api/auth'], hiddenPaths: ['/api/health'], special: [], ingest: null };
   // since the login mark: map + log_format stand before the server block, and the login location logs with that format
   const all = parse(renderSite(site)).filter((x) => !x.d.startsWith('map $http_sec_fetch_site ')); // cross-site mark: own test below
-  assert.deepEqual(all.map((x) => x.d.split(' ')[0]), ['map', 'map', 'map', 'map', 'map', 'log_format', 'map', 'log_format', 'server']);
+  assert.deepEqual(all.map((x) => x.d.split(' ')[0]), ['map', 'map', 'map', 'map', 'map', 'map', 'map', 'log_format', 'log_format', 'map', 'log_format', 'server']);
   const mark = { d: 'access_log /var/log/nginx/cordon.access.log cordon_login_main' };
   // since v0.22.0 ban paths: a hit is closed and logged to cordon.trap.log as well
+  // since v1.2.0 attack tools of the shipped list: closed and logged to cordon.decoy.log as well
   // since the segment guard: a path segment that starts with ";" is refused (segment-guard.test.mjs)
-  const TRAP = ['if ($cordon_trap_main)', 'access_log /var/log/nginx/cordon.trap.log cordon_site_main if=$cordon_trap_main', 'if ($uri ~ "/;")'];
+  const TRAP = ['if ($cordon_trap_main)', 'access_log /var/log/nginx/cordon.trap.log cordon_site_main if=$cordon_trap_main',
+    'if ($cordon_uar_main = 3)', 'access_log /var/log/nginx/cordon.decoy.log cordon_decoy_main if=$cordon_decoy_main', 'if ($uri ~ "/;")'];
   // since v0.11.0 the exclusions that were global stand in the server block (modsecurity_rules) – checked in their own tests
   // since v0.14.0 the site logs with its own format (user-agent rule and bot check mark at the line end) and closes
   // requests a user-agent rule blocks
@@ -462,7 +464,7 @@ test('renderSite: no login mark without login paths or without status codes', ()
   for (const patch of [{ authPaths: [] }, { authFail: [] }]) {
     const out = renderSite(build(patch));
     assert.ok(!out.includes('cordon_login'), JSON.stringify(patch));
-    assert.equal(out.split('log_format ').length - 1, 1, JSON.stringify(patch)); // the site's own format only
+    assert.equal(out.split('log_format ').length - 1, 2, JSON.stringify(patch)); // the site's own format and its copy for the decoy log only
   }
   // the rate limit of the login paths stays when only the status codes are empty
   assert.ok(has(renderSite(build({ authFail: [] })), 'limit_req zone=cordon_auth burst=10 nodelay;'));
@@ -578,7 +580,7 @@ test('global exclusion file: application rules only inside the transition block,
   // both phases are skipped (the block has phase 1 and phase 2 rules)
   assert.ok(g.includes('SecRule TX:cordon_site_waf "@eq 1" "id:10021,phase:2,pass,nolog,skipAfter:END_CORDON_LEGACY_EXCLUSIONS"'));
   assert.deepEqual(idsOf(g.slice(start, end)), [10001, 10002, 10003, 10004, 10005, 10008, 10009, 10010, 10011, 10012, 10013, 10020, 10021]);
-  assert.deepEqual(idsOf(g.slice(0, start) + g.slice(end)), [10006, 10050, 10051, 10900, 10901, 10902]);
+  assert.deepEqual(idsOf(g.slice(0, start) + g.slice(end)), [10006, 10050, 10051, 10060, 10061, 10062, 10063, 10064, 10900, 10901, 10902]);
   // the rules of a site never reuse an id of the global file (both are loaded together)
   const site = ids([SITE_WAF_MARK, ...wafRules(checkSite(build({ wafSets: ['nextjs', 'better-auth'], wafTextArgs: ['q'], wafRawBodyPaths: ['/a'] })))]);
   assert.deepEqual(site.filter((x) => idsOf(g).includes(x)), []);
@@ -730,7 +732,7 @@ test('healthPath: only the probe uses it – the rendered configuration does not
 // ── user-agent rules and bot check (v0.14.0) ──
 test('renderSite: every site logs with the format "cordon" plus the user-agent rule, the bot check mark and the cross-site mark at the line end', () => {
   const out = renderSite(build({ id: 'my-app' }));
-  const fmt = out.slice(out.indexOf('log_format cordon_site_my_app '), out.indexOf('map "$request_method'));
+  const fmt = out.slice(out.indexOf('log_format cordon_site_my_app '), out.indexOf('log_format cordon_decoy_my_app '));
   assert.equal([...fmt.matchAll(/'([^']*)'/g)].map((x) => x[1]).join(''), `${CORDON_LOG_FORMAT.join('')} uar=$cordon_uar_my_app bot=$sent_http_x_cordon_check xs=$cordon_xs_my_app`);
   // nothing but variables every nginx knows or this file defines: the file also loads in a stack one version older
   const vars = new Set([...out.matchAll(/\$(cordon_[a-z0-9_]+)/g)].map((m) => m[1]));
@@ -751,7 +753,7 @@ test('renderSite: user-agent rules – rule file as a glob, applied only where n
   assert.ok(i > g);
   assert.deepEqual(on.slice(i, i + 4), ['map "$cordon_ua_ok_a:$http_user_agent" $cordon_ua_rule_a {', 'default 0;', 'include /etc/nginx/control/ua-rules*.conf;', '}']);
   const j = on.indexOf('map $cordon_ua_rule_a $cordon_uar_a {');
-  assert.deepEqual(on.slice(j + 1, j + 4), ['default 0;', '1 1;', '}']);
+  assert.deepEqual(on.slice(j + 1, j + 6), ['default 0;', '1 1;', '3 3;', '4 1;', '}']);
   // after block lists, country filter and mode – before anything is forwarded
   const k = on.indexOf('if ($cordon_uar_a = 1) { return 444; }');
   assert.ok(k > on.indexOf('if ($cordon_lock = 503) { return 503; }') && k < on.indexOf('limit_conn cordon_conn 60;'));
@@ -803,7 +805,7 @@ test('renderSite: bot check off – no trace of it; on – settings as variables
   const out = renderSite(build({ id: 'my-app', botCheck: { mode: 'suspicious', ttlH: 12, skipPaths: ['/api/hook', '/feed/*/rss.xml'] } }));
   const l = lines(out);
   const u = l.indexOf('map $cordon_ua_rule_my_app $cordon_uar_my_app {');
-  assert.deepEqual(l.slice(u + 1, u + 5), ['default 0;', '1 1;', '2 2;', '}']);
+  assert.deepEqual(l.slice(u + 1, u + 7), ['default 0;', '1 1;', '3 3;', '4 1;', '2 2;', '}']);
   const i = l.indexOf('map $uri $cordon_bot_skip_my_app {');
   assert.ok(i >= 0 && i < l.indexOf('server {'));
   assert.deepEqual(l.slice(i + 1, i + 4), ['default 0;', '"~*^/(api(;[^/]*)?/hook|feed(;[^/]*)?/[^/]+(;[^/]*)?/rss\\.xml)(/|;|$)" 1;', '}']);

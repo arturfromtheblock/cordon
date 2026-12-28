@@ -54,7 +54,10 @@ Generated files, rebuilt by scripts and checked by tests:
 | `app/test/` | node tests with dummy data; `routes.test.ts` checks every route statically for the auth rules |
 | `app/lib/notify/` | notifications: `config.ts` (channels, thresholds, sealed secrets), `rules.ts` (one pure function per event), `state.ts` (`alert_state`, queue, retries), `quiet.ts` (quiet hours, digest), `message.ts` (texts), `deliver.ts` and `dest.ts` (sending, address checks), `engine.ts` (the tick), `api.ts`, `view.ts`, `recent.ts` |
 | `app/lib/vulns*.ts` | known vulnerabilities: `vulns.ts` (parsing, joining), `vulns-range.ts` (versions), `vulns-osv.ts` (OSV.dev, KEV list), `vulns-run.ts` (when and what), `vulns-store.ts` (tables `vuln_*`), `vulns-view.ts` (texts), `vulns-tick.ts` (timer) |
-| `app/instrumentation.ts` | starts the log reader, threat-list updates, the notification tick and (with `DEMO_MODE=1`) the demo |
+| `app/lib/detect*.ts`, `app/lib/waf-watch.ts` | Bans › Detection: `detect.ts` (rules, the same as in `control/detect.mjs`), `detect-run.ts` (changes), `detect-file.ts` (reads `control/detect.json`), `detect-stats.ts` (figures); `waf-watch.ts` sorts hits of the watch level into the table `waf_watch`, so figures and alerts built on `waf` ignore them |
+| `app/lib/login-country.ts`, `login-learn.ts`, `signins.ts` | sign-in from a new country: what a sign-in is, known countries (table `login_countries`), learning from the request log; `login-learn.ts` keeps live sign-ins waiting while that log is read; `signins.ts` connects them to the log reader and the dashboard's own sign-in |
+| `app/lib/forward*.ts` | log forwarding: `forward.ts` (checks, message format), `forward-store.ts` (settings, position per table, backlog, row → entry), `forward-send.ts` (TCP, TLS, UDP), `forward-run.ts` (batches, back-off), `forward-tick.ts` (timer), `forward-view.ts` (texts) |
+| `app/instrumentation.ts` | starts the log reader, threat-list updates, the notification tick, the log forwarding and (with `DEMO_MODE=1`) the demo |
 | `control/server.mjs` | the agent: HTTP API, Docker calls, atomic file writes, sites tick, certificate jobs |
 | `control/health.mjs`, `control/renewals.mjs` | target probe and its state machine; outcome of automatic certificate renewals |
 | `control/sites.mjs` | site, ingest and stack rules plus the nginx renderer (same rules as `app/lib/sites.ts`, shared fixtures in `app/test/fixtures/`) |
@@ -91,11 +94,26 @@ The monitor decides, the agent only observes. Data flow: agent → files → mon
   finishes, for up to 50 seconds per tick; what is left waits for the next tick. Log lines carry the
   channel name and an error category only.
 - Quiet hours (`quiet.ts`, host time zone): inside the window non-urgent messages are stored as `held` and replaced by one
-  digest when it ends. `target_down`, `service_down` and `cert_renew_failed` are urgent and always sent at once.
+  digest when it ends. `target_down`, `service_down`, `cert_renew_failed` and `tripwire_hit` are among the urgent ones and always sent at once.
+- `tripwire_hit` comes from the table `waf` (rule 12101), one key per tripwire, at most one message per tripwire and hour. Channels that
+  listen to `service_down` get it without a change of their settings.
 - `vuln-rule.ts` works on the stored result of the vulnerability check: one key per app, package and vulnerability, a second
   one once it is exploited; new ones of one app are joined into one message. Fixed ones clear without a message.
+- `login-rule.ts` reports the rows of `login_countries` marked as new (one-off), joins those of one site and pauses a site for an hour after a
+  flood (five within an hour) without losing any; `forward-rule.ts` reports a receiver that has not been reached for an hour, and its recovery after a real success.
 - Settings are in the `settings` table (`notify_channels`, `notify_thresholds`); secrets are sealed with
   `MONITOR_SECRET`. New events need texts in both languages (`lib/i18n/parts/notify.*.ts`), a rule and a test.
+
+## Log forwarding
+
+- Every 5 seconds `forward-run.ts` reads the rows after the stored position of each table (`f2b_events`, `waf`, `site_signins`, `audit`), at most
+  1000 per batch, shared equally between the tables. The position moves only after `sendLines` reports success.
+- One connection per batch. Success over TCP and TLS means: everything written, own side closed, the receiver closed its side without an
+  error. That is the closest thing to a receipt syslog offers; a break before that repeats the whole batch. After `timeout` or `unconfirmed` the
+  batch size is halved (down to 1, kept in `forward:state`) and doubles again only after a batch confirmed within 20 seconds.
+- `site_signins` is written only while sign-ins are forwarded. Rows deleted by the cleanup are gone for the receiver too;
+  `clampCursors` runs after every cleanup because SQLite can hand out the id of a deleted last row again.
+- `test/forward.test.ts` starts its own TCP, UDP and TLS receivers with a throwaway certificate authority (needs `openssl`).
 
 ## Environment variables
 
@@ -138,6 +156,7 @@ log. Errors are `{error}` in neutral English without paths; validation errors ad
 | `POST /geo/policy` | country filter |
 | `GET\|POST /allowlist` | allowlist and its generated nginx, ModSecurity and Fail2Ban files |
 | `GET\|POST /ua-rules` | user-agent rules: validate, render the nginx map entries, `nginx -t`, reload, roll back on failure |
+| `GET\|POST /detect` | detection: user-agent groups, decoy path, decoy names, tripwires, watch level (`detect.json`); GET adds the decoy path per site and the size of each group; rendered into the site files, `nginx -t`, reload, roll back on failure |
 | `GET /botcheck`, `POST /botcheck/reset` | bot check: whether nginx runs it and can read the key; replace the signing key |
 | `POST /threat/apply` | installs the threat list prepared by the monitor, after checking every line again |
 | `POST /nginx/test`, `POST /nginx/reload`, `POST /cert/renew` | maintenance |

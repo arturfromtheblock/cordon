@@ -6,6 +6,8 @@
 // (host names [a-z0-9.-], paths [A-Za-z0-9._~/-] and "*", numbers as integers, fixed enums). Nothing a user typed is
 // ever written into nginx syntax without having passed these checks – renderSite/renderIngest validate again.
 import net from 'node:net';
+import { checkDetect, DECOY_PATH_RE, FETCHERS, wordPatterns } from './detect.mjs';
+import { uaPattern } from './ua-rules.mjs';
 
 export const MAX_SITES = 50;
 export const MAX_DOMAINS = 10;
@@ -639,8 +641,12 @@ export function xsMap(sfx) {
  *  anyway – so uar= in the log names the reason of a 444. That is decided first ($cordon_ua_ok_…) and is part of the key
  *  the rules are matched against: the agent's rule file (a glob, so a missing file is no error) anchors every entry at
  *  "1:", so for a request the rules do not apply to no expression runs over the User-Agent. `check`: rules with the
- *  action "check" count (the site runs the bot check). */
-export function uaMaps(sfx, { rules = true, check = false } = {}) {
+ *  action "check" count (the site runs the bot check). The glob also reads the shipped list (ua-rules.list.conf, detect.mjs):
+ *  3 = attack tool (closed, banned at the first request), 4 = other bots, closed like by an own rule. `hooks`: expressions
+ *  of the webhook paths – there an attack tool of the list is no reason to refuse (a lost delivery is worse, and the
+ *  application checks the sender's key); own rules apply as everywhere. */
+export function uaMaps(sfx, { rules = true, check = false, hooks = [] } = {}) {
+  const hook = hooks.length > 0;
   return [
     `map "$cordon_internal:$cordon_allow:$cordon_block:$cordon_geo_ok:$cordon_lock" $cordon_ua_ok_${sfx} {`,
     '    default 0;',
@@ -650,10 +656,11 @@ export function uaMaps(sfx, { rules = true, check = false } = {}) {
     '    default 0;',
     ...(rules ? ['    include /etc/nginx/control/ua-rules*.conf;'] : []),
     '}',
-    `map $cordon_ua_rule_${sfx} $cordon_uar_${sfx} {`,
+    ...(hook ? [`map $uri $cordon_hook_${sfx} {`, '    default 0;', ...hooks.map((h) => `    "~${h}" 1;`), '}'] : []),
+    `map $cordon_ua_rule_${sfx}${hook ? `$cordon_hook_${sfx}` : ''} $cordon_uar_${sfx} {`,
     '    default 0;',
-    '    1 1;',
-    ...(check ? ['    2 2;'] : []),
+    ...(hook ? ['    10 1;', '    11 1;', '    30 3;', '    40 1;', '    41 1;'] : ['    1 1;', '    3 3;', '    4 1;']),
+    ...(check ? (hook ? ['    20 2;', '    21 2;'] : ['    2 2;']) : []),
     '}',
   ];
 }
@@ -677,6 +684,133 @@ export function trapMaps(sfx) {
 }
 /** the log of ban-path hits (Fail2Ban jail "cordon-trap"); the variable is read when the line is written */
 export const TRAP_LOG = '/var/log/nginx/cordon.trap.log';
+
+/** the log of the detection (Fail2Ban jails "cordon-decoy" and "cordon-decoy-br"), one line per hit */
+export const DECOY_LOG = '/var/log/nginx/cordon.decoy.log';
+/** internal page a decoy name ends on: the edge's usual 403 page under an address of its own, so the log can tell this
+ *  403 from any other one of the WAF */
+const DECOY_PAGE = '/__error-decoy.html';
+/** status the decoy-name rules answer with inside nginx; error_page turns it into the 403 page above. No other part of the
+ *  edge uses it (the bot check has 418 and 419). */
+const DECOY_STATUS = 460;
+
+/** the http-level lines of the detection: why=ua (user agent on the shipped attack list), path (decoy path) or name (decoy
+ *  name or tripwire on a sign-in path) for the log, 0 = no line. Lines are written only for addresses the ban paths apply to
+ *  ($cordon_trap_ok_…: not LAN/VPN, no allowlist entry, not banned already). Path and name never count for a request the
+ *  browser marked as sent for another site: a foreign page could otherwise get its visitors banned with one image. An
+ *  attack tool counts whatever that header says – no browser names itself like one, and a tool can forge the header.
+ *  br=1: the request carries a Sec-Fetch-* header, as every current browser sends them – such hits need two (jail
+ *  "cordon-decoy-br"). $cordon_decoy_hit_…: what the decoy path answers – 1 closed (444), 2 the 404 page for a browser (it
+ *  would load a closed page again by itself, and one click would count three times), 3 the same 404 without a line for
+ *  search engines, link previews and mail fetchers (FETCHERS in detect.mjs), which open what others link. Defined in the
+ *  site file, so it also loads in a stack one version older. */
+function decoyMaps(sfx, d) {
+  return [
+    ...(d.path ? [
+      `map "$cordon_trap_ok_${sfx}:$uri" $cordon_decoy_path_${sfx} {`,
+      '    default 0;',
+      `    "~*^1:${d.path.slice(0, -1)}(?:[/;]|$)" 1;`,
+      '}',
+      `map $http_user_agent $cordon_fetcher_${sfx} {`,
+      '    default 0;',
+      ...wordPatterns(FETCHERS, { end: false }).map((p) => `    "~*${p}" 1;`),
+      '}',
+      `map "$cordon_decoy_path_${sfx}:$cordon_fetcher_${sfx}:$cordon_browser_${sfx}" $cordon_decoy_hit_${sfx} {`,
+      '    default 0;',
+      '    "1:0:0" 1;',
+      '    "1:0:1" 2;',
+      '    "~^1:1:" 3;',
+      '}',
+    ] : []),
+    ...(d.names ? [
+      `map "$status:$uri" $cordon_decoy_name_${sfx} {`,
+      '    default 0;',
+      `    "403:${DECOY_PAGE}" 1;`,
+      '}',
+    ] : []),
+    `map "$cordon_xs_${sfx}:$cordon_trap_ok_${sfx}:$cordon_uar_${sfx}:${d.path ? `$cordon_decoy_hit_${sfx}` : '0'}:${d.names ? `$cordon_decoy_name_${sfx}` : '0'}" $cordon_decoy_${sfx} {`,
+    '    default 0;',
+    '    "~^.:1:3:" ua;',
+    '    "~^0:1:.:[12]:" path;',
+    '    "~^0:1:.:0:1$" name;',
+    '}',
+    `map "$http_sec_fetch_site$http_sec_fetch_mode$http_sec_fetch_dest$http_sec_fetch_user$http_sec_fetch_storage" $cordon_browser_${sfx} {`,
+    '    default 1;',
+    '    "" 0;',
+    '}',
+  ];
+}
+
+/** ids of the decoy-name rules: 12100 (decoy name) and 12101 (tripwire) refuse and are logged, the ones from 12120 and
+ *  12140 on only compare; 12102 empties the rule set for a site whose WAF is off; 12109/12110 are the watch level, 12108 takes
+ *  it off the sign-in paths */
+export const DECOY_RULE = { name: 12100, tripwire: 12101, only: 12102, watchMethod: 12105, watchBody: 12106, watchSecret: 12107, watchSkip: 12108, watchMark: 12109, watch: 12110, names: 12120, tripwires: 12140 };
+/** Fields whose name says they hold a user name: the last part of it contains one of these words ("username", "1_email",
+ *  "json.user.name", "data[user][email]"), or it is one of the short names sign-in forms use ("log" in WordPress); nothing
+ *  with "pass" or "pwd". Compared with the name ModSecurity gives the field: form and multipart fields are in ARGS_POST, the
+ *  ones of a JSON body only in ARGS, as "json.…" – a query field is in ARGS as well, but without that prefix. */
+const USER_FIELD = String.raw`(?i)^(?:ARGS_POST:|ARGS:json\.)(?!.*(?:pass|pwd))(?:.*(?:user|login|mail|name|account|ident|kennung|benutzer|konto)[^.\[]*|(?:.*\.)?(?:log|usr|uid))(?:\[[0-9]*\])?$`;
+/**
+ * ModSecurity rules of the sign-in locations: a request with a body (POST, PUT, PATCH) whose user name is a decoy name
+ * (trimmed, any case) is refused, also while the WAF only detects (ctl:ruleEngine=On for this request, like rule 10900).
+ * Compared are the form, multipart and JSON fields that are called like a user name (USER_FIELD), never the query string
+ * and never a field that holds a password: nobody may be banned for a password that happens to be one of the names.
+ * The names stand as \xHH in the expressions – nothing in them can end the rule. A site without WAF (`only`) runs nothing
+ * but these rules here: everything of the Core Rule Set and of the global files is taken out, except the allowlist
+ * (10050, 10051) and the choice of the body parser (200000, 200001, 200006), and its audit log is off but for a hit.
+ */
+export function decoyRules(names, tripwires, only = false) {
+  const R = [];
+  if (only) {
+    R.push('SecRuleEngine DetectionOnly', 'SecAuditEngine Off',
+      `SecAction "id:${DECOY_RULE.only},phase:1,pass,nolog,${['1-10049', '10052-11999', '200002-200005', '200007-999999'].map((x) => `ctl:ruleRemoveById=${x}`).join(',')}"`);
+  }
+  const part = (list, first, tx, id, msg) => {
+    if (!list.length) return;
+    altGroups(list.map((n) => uaPattern(n.toLowerCase()))).forEach((g, i) => {
+      R.push(`SecRule REQUEST_METHOD "@rx ^(?:POST|PUT|PATCH)$" "id:${first + i},phase:2,pass,nolog,t:none,chain"`,
+        `SecRule ARGS_POST|ARGS "@rx \\A(?:${g.join('|')})\\z" "t:none,t:trim,t:lowercase,setvar:'tx.${tx}=%{MATCHED_VAR}',chain"`,
+        `SecRule MATCHED_VARS_NAMES "@rx ${USER_FIELD}" "t:none,setvar:'tx.${tx}_hit=1',ctl:ruleEngine=On"`);
+    });
+    R.push(`SecRule &TX:${tx}_hit "@gt 0" "id:${id},phase:2,deny,status:${DECOY_STATUS},log,t:none,msg:'${msg}',logdata:'%{tx.${tx}}',tag:'cordon-decoy',ctl:auditEngine=On"`);
+  };
+  // tripwires first: a request with both counts as the more serious one
+  part(tripwires, DECOY_RULE.tripwires, 'cordon_tripwire', DECOY_RULE.tripwire, 'Tripwire name on a sign-in path');
+  part(names, DECOY_RULE.names, 'cordon_decoy_name', DECOY_RULE.name, 'Decoy name on a sign-in path');
+  return R;
+}
+/** names of query fields that hold something secret: a word such as "token" anywhere, a short one only on its own or at the
+ *  end of a name ("key", "api_key", "resetCode" – not "keyword", "postcode" or "author") */
+const SECRET_FIELD = String.raw`(?i)pass|pwd|token|secret|credential|session|signature|oauth|authoriz|jwt|csrf|nonce|ticket|(?:^|[^a-z])(?:key|code|auth|sig|sid|pin|otp|hash)(?:$|[^a-z])|(?:api|auth|access|reset|invite|activation|verification|private|license|login|magic|security)[-_]?(?:key|code|link|hash)`;
+/** Watch level: the mark makes the global file run the rules one paranoia level above the blocking one (rules 10060–10064:
+ *  they count but never refuse, and they see only the address line – no cookies, no headers, no body) and set the mark to
+ *  2; phase 3 writes a request that reached 5 points there to the audit log and lets it pass. The rules quote what they
+ *  matched, so nothing private may reach them: only GET and HEAD without a body, and no request with a secret in its
+ *  query string – its address would be written as well. */
+export const WATCH_RULES = [
+  `SecRule &TX:cordon_watch "@eq 0" "id:${DECOY_RULE.watchMark},phase:1,pass,nolog,t:none,setvar:tx.cordon_watch=1"`,
+  `SecRule REQUEST_METHOD "!@rx ^(?:GET|HEAD)$" "id:${DECOY_RULE.watchMethod},phase:1,pass,nolog,t:none,setvar:tx.cordon_watch=0"`,
+  `SecRule REQUEST_HEADERS:Content-Type|REQUEST_HEADERS:Content-Length|REQUEST_HEADERS:Transfer-Encoding "!@rx ^0?$" "id:${DECOY_RULE.watchBody},phase:1,pass,nolog,t:none,setvar:tx.cordon_watch=0"`,
+  `SecRule ARGS_GET_NAMES "@rx ${SECRET_FIELD}" "id:${DECOY_RULE.watchSecret},phase:1,pass,nolog,t:none,setvar:tx.cordon_watch=0"`,
+  `SecRule TX:cordon_watch "@eq 2" "id:${DECOY_RULE.watch},phase:3,pass,log,t:none,msg:'Watch level: would be refused one level higher',logdata:'%{tx.detection_inbound_anomaly_score}',tag:'cordon-watch',ctl:auditEngine=On,chain"`,
+  'SecRule TX:DETECTION_INBOUND_ANOMALY_SCORE "@ge 5" "t:none"',
+];
+
+/** not on the sign-in paths: their addresses hold one-time codes and sign-in links under any name. (Rules of a location run
+ *  before the server's.) */
+const WATCH_SKIP = `SecAction "id:${DECOY_RULE.watchSkip},phase:1,pass,nolog,setvar:tx.cordon_watch=0"`;
+
+/** what renderSite() gets as `detect` (siteDetect() in detect.mjs), checked again; nothing given = all off */
+function checkSiteDetect(v, s) {
+  if (!v) return { path: null, names: false, watch: false, rules: [] };
+  if (v.path !== null && !DECOY_PATH_RE.test(v.path)) throw siteErr('detect', 'Invalid decoy path');
+  const c = checkDetect({ bots: { attack: false, scraper: false, seo: false, ai: false }, decoyPath: false, watch: v.watch,
+    decoyNames: v.names, tripwires: v.tripwires.map((name) => ({ name })) });
+  const wires = c.tripwires.map((t) => t.name);
+  const names = s.authPaths.length > 0 && c.decoyNames.length + wires.length > 0;
+  const watch = c.watch && s.waf !== 'off';
+  return { path: v.path, names, watch, rules: [...(watch ? [WATCH_SKIP] : []), ...(names ? decoyRules(c.decoyNames, wires, s.waf === 'off') : [])] };
+}
 
 /** "HTML not cached": pages (Content-Type text/html) carry "Cache-Control: no-cache", so a browser asks the application
  *  again before it shows a stored page – after an update it no longer starts a page whose scripts are gone. Server-level
@@ -728,17 +862,19 @@ export function siteHeaders(s) {
   return { lines, hide };
 }
 
-/** one enabled site → nginx server block. `ownCert`: the site's own certificate exists (/etc/nginx/sitecerts/<id>/). */
-export function renderSite(raw, { ownCert = false } = {}) {
+/** one enabled site → nginx server block. `ownCert`: the site's own certificate exists (/etc/nginx/sitecerts/<id>/).
+ *  `detect`: decoy path, decoy names, tripwires and watch level for this site (siteDetect() in detect.mjs). */
+export function renderSite(raw, { ownCert = false, detect = null } = {}) {
   // re-check: only validated values are rendered (others = [] – uniqueness is checked by checkSites)
   const s = checkSite(raw, [], {});
   if (!s.enabled) throw siteErr('enabled', 'Disabled sites are not rendered');
   const cert = ownCert && s.cert === 'own'
     ? [`/etc/nginx/sitecerts/${s.id}/fullchain.pem`, `/etc/nginx/sitecerts/${s.id}/privkey.pem`]
     : ['/etc/nginx/certs/fullchain.pem', '/etc/nginx/certs/privkey.pem'];
+  const d = checkSiteDetect(detect, s);
   // the site's own rules stand in its server block: they exist for this site only and run before the global ones
   // 11000 marks the site as carrying its own exceptions – the global file's transition block is skipped for it
-  const own = s.waf === 'off' ? [] : [...(s.waf === 'detect' ? ['SecRuleEngine DetectionOnly'] : []), SITE_WAF_MARK, ...wafRules(s)];
+  const own = s.waf === 'off' ? [] : [...(s.waf === 'detect' ? ['SecRuleEngine DetectionOnly'] : []), SITE_WAF_MARK, ...(d.watch ? WATCH_RULES : []), ...wafRules(s)];
   const waf = s.waf === 'off' ? ['    modsecurity off;']
     : own.length ? ['    modsecurity on;', ...modsecTokens(own).map((t) => `    modsecurity_rules ${t};`)]
     : ['    modsecurity on;'];
@@ -753,10 +889,25 @@ export function renderSite(raw, { ownCert = false } = {}) {
   const bot = s.botCheck.mode !== 'off';
   const loginLog = s.authPaths.length && s.authFail.length ? `cordon_login_${sfx}` : null;
   const siteLog = `cordon_site_${sfx}`;
-  L.push(...uaMaps(sfx, { rules: s.uaRules, check: bot }));
+  L.push(...uaMaps(sfx, { rules: s.uaRules, check: bot, hooks: s.special.filter((sp) => sp.kind === 'webhook').map((sp) => pathRegex(sp.path, true)) }));
   L.push(...trapMaps(sfx));
   L.push(...xsMap(sfx));
+  L.push(...decoyMaps(sfx, d));
   L.push(...htmlCacheMap(s, sfx));
+  const robots = d.path && !s.headers.noindex;
+  if (robots) {
+    // robots.txt of the application: only an uncompressed text/plain answer can be added to (nginx's addition module also
+    // takes text/html, whatever its types say). Asked for by `expires`, which is read before the addition below is
+    // requested – the value is kept for the whole request
+    L.push(
+      `map "$upstream_http_content_encoding:$upstream_http_content_type" $cordon_robots_skip_${sfx} {`,
+      '    default 1;',
+      '    "~*^(?:identity)?:text/plain" 0;',
+      '}',
+      `map $cordon_robots_skip_${sfx} $cordon_robots_exp_${sfx} {`,
+      `    default ${s.htmlNoCache ? `$cordon_html_exp_${sfx}` : 'off'};`,
+      '}');
+  }
   const hooks = s.special.filter((sp) => sp.kind === 'webhook');
   const botSkip = bot && (s.botCheck.skipPaths.length > 0 || hooks.length > 0);
   if (botSkip) {
@@ -774,7 +925,18 @@ export function renderSite(raw, { ownCert = false } = {}) {
   L.push(
     `log_format ${siteLog} '${CORDON_LOG_FORMAT[0]}'`,
     `                '${CORDON_LOG_FORMAT[1]}'`,
-    `                '${CORDON_LOG_FORMAT[2]}${siteLogTail(sfx)}';`);
+    `                '${CORDON_LOG_FORMAT[2]}${siteLogTail(sfx)}';`,
+    `log_format cordon_decoy_${sfx} '${CORDON_LOG_FORMAT[0]}'`,
+    `                '${CORDON_LOG_FORMAT[1]}'`,
+    `                '${CORDON_LOG_FORMAT[2]}${siteLogTail(sfx)} why=$cordon_decoy_${sfx} br=$cordon_browser_${sfx}';`);
+  if (d.names) {
+    // the access-log line of a decoy name: login=0 (not a failed sign-in) and up="decoy" instead of "-" (not one more WAF
+    // block) – the hit counts once, in the jails of cordon.decoy.log, not in "cordon-auth" and "cordon-modsec" as well
+    L.push(
+      `log_format cordon_decoyname_${sfx} '${CORDON_LOG_FORMAT[0]}'`,
+      `                '${CORDON_LOG_FORMAT[1]}'`,
+      `                '${CORDON_LOG_FORMAT[2].replace('$upstream_status', 'decoy')} login=0${siteLogTail(sfx)}';`);
+  }
   if (loginLog) {
     L.push(
       // a POST the bot check refused (403 from the edge) is not a failed sign-in
@@ -793,6 +955,7 @@ export function renderSite(raw, { ownCert = false } = {}) {
   L.push('    include /etc/nginx/cordon/tls.conf;', ...hdr.lines.map((l) => `    ${l}`), '');
   if (s.htmlNoCache) L.push(`    expires $cordon_html_exp_${sfx};`, '');
   L.push(`    access_log /var/log/nginx/cordon.access.log ${siteLog};`, `    access_log ${TRAP_LOG} ${siteLog} if=$cordon_trap_${sfx};`,
+    `    access_log ${DECOY_LOG} cordon_decoy_${sfx} if=$cordon_decoy_${sfx};`,
     '    error_log  /var/log/nginx/cordon.error.log warn;', '');
   L.push(`    set $app_up http://${s.upstream};`, '');
   L.push(
@@ -819,6 +982,20 @@ export function renderSite(raw, { ownCert = false } = {}) {
     '        add_header Retry-After 15 always;',
     '        add_header Cache-Control "no-store" always;',
     '    }', '');
+  if (d.names) {
+    L.push(
+      `    error_page ${DECOY_STATUS} =403 ${DECOY_PAGE};`,
+      `    location = ${DECOY_PAGE} {`,
+      '        internal;',
+      '        modsecurity off;',
+      '        alias /etc/nginx/pages/__error-403.html;',
+      '        include /etc/nginx/cordon/headers.conf;',
+      ...FRAME_HEADERS.deny.map((l) => `        ${l}`),
+      '        add_header Cache-Control "no-store" always;',
+      `        access_log /var/log/nginx/cordon.access.log cordon_decoyname_${sfx};`,
+      `        access_log ${DECOY_LOG} cordon_decoy_${sfx} if=$cordon_decoy_${sfx};`,
+      '    }', '');
+  }
   L.push(...waf, '');
   // local network only: every address outside LAN/VPN ($cordon_internal of the global template: private networks without
   // the ones shared with applications) is closed without answer, allowlist entries included. The certificate is issued
@@ -828,11 +1005,16 @@ export function renderSite(raw, { ownCert = false } = {}) {
     '    if ($cordon_block)      { return 444; }',
     // ban path: closed without answer; the address is banned by Fail2Ban (jail "cordon-trap") on the second hit
     `    if ($cordon_trap_${sfx}) { return 444; }`,
+    // decoy path (named only in robots.txt): programs are closed without answer and banned at the first request, a browser
+    // gets the plain 404 page and is banned at the second one, search engines and link previews only get the page
+    ...(d.path ? [`    if ($cordon_decoy_hit_${sfx} = 1) { return 444; }`, `    if ($cordon_decoy_hit_${sfx} ~ "[23]") { return 404; }`] : []),
     '    if ($cordon_geo_ok = 0) { return 444; }',
     '    if ($cordon_lock = 444) { return 444; }',
     '    if ($cordon_lock = 503) { return 503; }',
     // user-agent rule "block": closed without answer, like a ban
     `    if ($cordon_uar_${sfx} = 1) { return 444; }`,
+    // attack tool of the shipped list: the same, and Fail2Ban bans the address (jail "cordon-decoy")
+    `    if ($cordon_uar_${sfx} = 3) { return 444; }`,
     '    if ($request_uri ~* "^[^?]*((/|%2f)(\\.|%2e)(\\.|%2e)(/|%2f|;|%3b|\\x5c|%5c|\\?|$)|\\x5c|%5c)") { return 400; }',
     // a path segment that starts with ";" ("/;/api/health", "/api/;x/health"): servlet containers drop it with its
     // parameters and land on the path behind it, which the hidden and sign-in locations would not see – no real page needs it
@@ -876,13 +1058,42 @@ export function renderSite(raw, { ownCert = false } = {}) {
       '        modsecurity off;',
       '        limit_req zone=cordon_general burst=20 nodelay;',
       '        default_type text/plain;',
-      '        return 200 "User-agent: *\\nDisallow: /\\n";',
+      '        return 200 "User-agent: *\\nDisallow: /\\n' + (d.path ? `Disallow: ${d.path}\\n` : '') + '";',
       '    }',
     ] : [
       '    location = /robots.txt {',
       '        limit_req zone=cordon_general burst=20 nodelay;',
       ...proxy('        '),
+      ...(robots ? [
+        // the decoy path as a group of its own: added to a 200 text/plain answer (asked for uncompressed); without a
+        // robots.txt (404) the group is the whole file. The other error pages again: a location with its own
+        // error_page inherits none.
+        '        proxy_set_header Accept-Encoding "";',
+        `        expires $cordon_robots_exp_${sfx};`,
+        '        addition_types text/plain;',
+        '        add_after_body /__robots-add.txt;',
+        '        proxy_intercept_errors on;',
+        '        error_page 404 =200 /__robots-only.txt;',
+        '        error_page 502 503 504 =503 /__maintenance.html;',
+        '        error_page 403 /__error-403.html;',
+        '        error_page 429 /__error-429.html;',
+        '        error_page 500 /__error-500.html;',
+      ] : []),
       '    }',
+      ...(robots ? [
+        '    location = /__robots-add.txt {',
+        '        internal;',
+        '        modsecurity off;',
+        `        if ($cordon_robots_skip_${sfx}) { return 200 ""; }`,
+        `        return 200 "\\n\\nUser-agent: *\\nDisallow: ${d.path}\\n";`,
+        '    }',
+        '    location = /__robots-only.txt {',
+        '        internal;',
+        '        modsecurity off;',
+        '        default_type text/plain;',
+        `        return 200 "User-agent: *\\nDisallow: ${d.path}\\n";`,
+        '    }',
+      ] : []),
     ]));
   // any case ("/API/health") and with path parameters ("/api/health;x")
   for (const p of s.hiddenPaths) L.push(`    location ~* "${pathRegex(p, false)}" { return 404; }`);
@@ -909,6 +1120,9 @@ export function renderSite(raw, { ownCert = false } = {}) {
       '        limit_req zone=cordon_auth burst=10 nodelay;',
       '        limit_req zone=cordon_general burst=200 nodelay;',
       ...(loginLog ? [`        access_log /var/log/nginx/cordon.access.log ${loginLog};`] : []),
+      // decoy names and tripwires: rules of this location, they run before the site's and the global ones
+      ...(d.names && s.waf === 'off' ? ['        modsecurity on;'] : []),
+      ...modsecTokens(d.rules).map((t) => `        modsecurity_rules ${t};`),
       ...proxy('        '),
       '    }');
   }

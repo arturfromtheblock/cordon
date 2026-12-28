@@ -68,6 +68,26 @@ logpath  = /var/log/cordon/cordon.trap.log
 maxretry = 2
 findtime = 10m
 
+# Detection (Cordon → Bans → Detection): an attack tool that names itself, the decoy path from robots.txt, a decoy name on
+# a sign-in path – banned at the first request. nginx writes only these requests to their own log (same addresses as the
+# ban paths; a decoy never counts for a request the browser sent for another site, so there is no twin *-xs).
+[cordon-decoy]
+enabled  = true
+filter   = cordon-decoy
+logpath  = /var/log/cordon/cordon.decoy.log
+maxretry = 1
+findtime = 10m
+
+# The decoy path or a decoy name hit by a request with the headers of a browser (Sec-Fetch-*): maybe a curious visitor, so
+# two hits, and like the jails *-xs such a ban never becomes permanent and grows only with the bans of this jail.
+[cordon-decoy-br]
+enabled  = true
+filter   = cordon-decoy-br
+logpath  = /var/log/cordon/cordon.decoy.log
+maxretry = 2
+findtime = 10m
+bantime.overalljails = false
+
 # The same jails for lines marked xs=1 (see the top of this file). Thresholds follow the jail without -xs (Cordon's ban
 # rules write both); bantime.overalljails = false: the length grows only with this jail's own earlier bans – the bans
 # of other jails do not lengthen it. (The other jails still count it: they sum the bans of all jails.)
@@ -119,7 +139,7 @@ maxretry = 2
 findtime = 10m
 bantime.overalljails = false
 
-# Repeat offenders: permanent (stays banned after restarts). The filter counts bans of the six jails above (not *-xs);
+# Repeat offenders: permanent (stays banned after restarts). The filter counts bans of the jails above (not *-xs and cordon-decoy-br);
 # the gate lets a ban count only when a different one of them banned the address within findtime as well
 # (exit 1 = counts, 0 = not counted, also on any error – action.d/cordon-recidive-gate.py).
 [cordon-recidive]

@@ -10,7 +10,7 @@ import { ConfirmAction } from '@/components/ConfirmAction';
 import { BanForm } from '@/components/BanForm';
 import { BanPolicyForm } from '@/components/BanPolicyForm';
 import { DEFAULT_POLICY, banLevelLabel, fMinutes, jailInfo, readPolicy } from '@/lib/policy';
-import { isCrossSiteJail } from '@/lib/jail-xs';
+import { jailHint } from '@/lib/jail-xs';
 import { getT } from '@/lib/i18n/server';
 import { pageUser } from '@/lib/auth';
 import { firstParams } from '@/lib/range';
@@ -30,9 +30,11 @@ import { BP_PRESETS, bpPresetMissing } from '@/lib/ban-path-presets';
 import { bpRuleHits } from '@/lib/ban-path-preview';
 import { readBanPaths } from '@/lib/ban-paths-run';
 import { BanPathsAdmin } from '@/components/BanPathsAdmin';
+import { DETECT_TAB } from '@/lib/detect-limits';
+import { DetectionTab } from '@/components/DetectionTab';
 
 export const dynamic = 'force-dynamic';
-const TABS = ['bans', 'logs', 'rules', UA_TAB, BP_TAB] as const;
+const TABS = ['bans', 'logs', 'rules', UA_TAB, BP_TAB, DETECT_TAB] as const;
 
 export default async function Bans({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const me = await pageUser();
@@ -78,6 +80,7 @@ export default async function Bans({ searchParams }: { searchParams: Promise<Rec
         { key: 'rules', label: t('bans.rules'), href: tabHref(sp, 'rules', 'bans'), current: tab === 'rules' },
         { key: UA_TAB, label: t('uar.tab'), href: tabHref(sp, UA_TAB, 'bans'), current: onAgents },
         { key: BP_TAB, label: t('bp.tab'), href: tabHref(sp, BP_TAB, 'bans'), current: onPaths },
+        { key: DETECT_TAB, label: t('dt.tab'), href: tabHref(sp, DETECT_TAB, 'bans'), current: tab === DETECT_TAB },
       ]} />
 
       {tab === 'bans' ? (
@@ -112,7 +115,7 @@ export default async function Bans({ searchParams }: { searchParams: Promise<Rec
                       <tr key={b.ip}>
                         <td><Ip ip={b.ip} /></td>
                         <td className="muted nowrap"><span aria-hidden="true" style={{ marginRight: 6 }}>{flagEmoji(b.cc)}</span>{countryName(b.cc, locale)}</td>
-                        <td className="muted">{b.jail ?? (b.kind === 'manual' ? t('bans.manualReason') : '–')}{isCrossSiteJail(b.jail) ? <span className="faint small" style={{ display: 'block' }}>{t('jail.xsHint')}</span> : null}</td>
+                        <td className="muted">{b.jail ?? (b.kind === 'manual' ? t('bans.manualReason') : '–')}{jailHint(b.jail) ? <span className="faint small" style={{ display: 'block' }}>{t(jailHint(b.jail)!)}</span> : null}</td>
                         <td><span className={`badge ${stageTone(b.stage)}`}>{banLevelLabel(b.bantime, b.kind, t)}</span>{b.bancount && b.bancount > 1 ? <span className="faint small"> {t('bans.banCount', { n: b.bancount })}</span> : null}</td>
                         <td className="muted nowrap m-hide">{b.since ? f.when(b.since) : '–'}</td>
                         <td className="muted nowrap m-hide">{b.kind === 'temporary' ? f.until(b.until) : '—'}</td>
@@ -147,7 +150,7 @@ export default async function Bans({ searchParams }: { searchParams: Promise<Rec
                     <td className="faint nowrap">{f.when(h.ts)}</td>
                     <td><span className={`badge ${h.action === 'unban' ? 'ok' : 'ban'}`}>{h.action === 'unban' ? t('bans.histUnban') : h.action === 'restore' ? t('bans.histRestore') : t('bans.histBan')}</span></td>
                     <td><Ip ip={h.ip} cc={h.cc} /></td>
-                    <td className="muted">{h.jail}{isCrossSiteJail(h.jail) ? <span className="faint small" style={{ display: 'block' }}>{t('jail.xsHint')}</span> : null}</td>
+                    <td className="muted">{h.jail}{jailHint(h.jail) ? <span className="faint small" style={{ display: 'block' }}>{t(jailHint(h.jail)!)}</span> : null}</td>
                   </tr>))}
                 </tbody>
               </table>
@@ -223,6 +226,8 @@ export default async function Bans({ searchParams }: { searchParams: Promise<Rec
           </section>
         </>
       ) : null}
+
+      {tab === DETECT_TAB ? <DetectionTab canEdit={canRules} /> : null}
     </>
   );
 }

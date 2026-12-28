@@ -1,10 +1,10 @@
 # Gate of the jail "cordon-recidive" (ignorecommand in jail.d/cordon.local), run by Fail2Ban for every ban the jail's
 # filter counts:  python3 /data/action.d/cordon-recidive-gate.py <ip> <jail of the ban> <findtime of cordon-recidive>
 # Exit 1: the ban counts towards a permanent ban – Fail2Ban's database holds a ban of the same address by a different
-#         one of the proxy's six jails within the window (two kinds of trigger).
+#         one of the jails below within the window (two kinds of trigger).
 # Exit 0: the ban is not counted (Fail2Ban treats the address as ignored for this one line). Also on any error, so a
-#         broken gate never makes a ban permanent. Bans of the jails *-xs are never read (requests a browser sent for
-#         another site: they must not lead to a permanent ban).
+#         broken gate never makes a ban permanent. Bans of the jails *-xs and "cordon-decoy-br" are never read (requests
+#         a browser sent: they must not lead to a permanent ban).
 # Read only, parameters bound – nothing from the log line reaches the query as SQL.
 import re
 import sqlite3
@@ -12,7 +12,7 @@ import sys
 import time
 
 DB = '/data/db/fail2ban.sqlite3'
-JAILS = ('cordon-probe', 'cordon-notfound', 'cordon-limit', 'cordon-auth', 'cordon-modsec', 'cordon-trap')
+JAILS = ('cordon-probe', 'cordon-notfound', 'cordon-limit', 'cordon-auth', 'cordon-modsec', 'cordon-trap', 'cordon-decoy')
 UNIT = {'': 1, 's': 1, 'm': 60, 'h': 3600, 'd': 86400, 'w': 604800}
 
 

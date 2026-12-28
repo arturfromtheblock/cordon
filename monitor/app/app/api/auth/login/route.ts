@@ -25,6 +25,6 @@ export async function POST(req: Request) {
     return Response.json({ error: t('err.api.loginWrong') }, { status: 401 });
   }
   await createSession(u.id, h.get('user-agent'), ip, 'password');
-  audit(u.email, 'Signed in', null, null, true);
+  audit(u.email, 'Signed in', ip === '-' ? null : ip, null, true);
   return Response.json({ ok: true, mustChange: !!u.must_change });
 }

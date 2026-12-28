@@ -19,7 +19,7 @@ export const deUa: Record<keyof typeof enUa, string> = {
   'evt.userAgent': 'User-Agent-Regel',
   'evt.botRefused': 'Bot-Prüfung: abgewiesen',
   'evt.botForged': 'Bot-Prüfung: fehlgeschlagen',
-  'overview.why.userAgent': 'User-Agent-Regel (444)',
+  'overview.why.userAgent': 'Unerwünschter User-Agent (444)',
 
   'uar.tab': 'User-Agents',
   'uar.title': 'User-Agent-Regeln',

@@ -59,10 +59,10 @@ test('demo: the seeded requests show every mark, and the rules explain them', ()
   const stat = botStatsBySite(d, NOW - 2 * 86400000, NOW + 1, demoSites(NOW)).get('shop')!;
   assert.ok(stat.checked > 0 && stat.passed > 0 && stat.notSolved > 0);
   assert.equal(stat.checked, stat.passed + stat.notSolved);
-  // every request a rule applied to in the last 24 hours is explained by one of the demo rules
+  // every request an own rule applied to in the last 24 hours is explained by one of the demo rules (3: the shipped list)
   const rules = demoUaRules(NOW).rules;
   const hits = uaRuleHits(d, rules, NOW);
-  const applied = (d.prepare('SELECT COUNT(*) AS n FROM requests WHERE uar > 0 AND ts >= ? AND ts <= ?').get(NOW - 86400000, NOW) as { n: number }).n;
+  const applied = (d.prepare('SELECT COUNT(*) AS n FROM requests WHERE uar IN (1, 2) AND ts >= ? AND ts <= ?').get(NOW - 86400000, NOW) as { n: number }).n;
   assert.ok(applied > 0);
   assert.equal([...hits.byRule.values()].reduce((a, b) => a + b, 0), applied);
   assert.equal(hits.empty, 0);
