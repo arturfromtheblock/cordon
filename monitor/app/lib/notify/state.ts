@@ -11,6 +11,9 @@
 //     within 1 hour of the last message even when it clears and recurs (a spike that lasts longer repeats hourly).
 //   - dns_failover: raised when the record moves to the failover line, `recovered` when it is back on the main line.
 //   - backup_overdue: raised when the last good backup is older than two days, `recovered` when one worked again.
+//   - waf_update_failed: raised when the nginx/WAF update was refused, `recovered` when a later one went through.
+//   - app_vulnerability: one key per app and vulnerability, a second one once it is known to be exploited (vuln-rule.ts);
+//     raised once, clears silently. New ones of one app are joined into one message (bundleVulnerabilities).
 //   - mode_changed: every change has its own key (subject = audit id), raised once and never again; the rows stay
 //     (one small row per change) so the same change is not raised twice across ticks or restarts.
 import type { DatabaseSync } from 'node:sqlite';
@@ -32,7 +35,7 @@ export const REMINDER_MS = DAY;
 export const PAUSE_MS = HOUR;
 /** wait before the 2nd, 3rd and 4th attempt (after the 1st, 2nd and 3rd failure); a 4th failure ends it as `failed` */
 export const RETRY_MS = [60000, 5 * 60000, 15 * 60000] as const;
-const WITH_RECOVERY: ReadonlySet<EventKey> = new Set(['target_down', 'service_down', 'cert_expiring', 'dns_failover', 'backup_overdue']);
+const WITH_RECOVERY: ReadonlySet<EventKey> = new Set(['target_down', 'service_down', 'cert_expiring', 'dns_failover', 'backup_overdue', 'waf_update_failed']);
 const PAUSED: ReadonlySet<EventKey> = new Set(['attack_spike', 'login_failures']);
 
 export const stateKey = (f: Pick<Finding, 'event' | 'subject'>): string => `${f.event}|${f.subject ?? ''}`;
@@ -75,6 +78,8 @@ export function applyFindings(d: DatabaseSync, findings: readonly Finding[], now
         continue;
       }
       if (!row || !row.active || f.event === 'mode_changed') continue;
+      // one row per vulnerability and version of an app: gone ones would pile up, and without a row a relapse is raised as well
+      if (f.event === 'app_vulnerability') { d.prepare('DELETE FROM alert_state WHERE key = ?').run(key); continue; }
       setActive.run(key);
       if (WITH_RECOVERY.has(f.event)) {
         let before: Finding['data'] = {};

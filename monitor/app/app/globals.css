@@ -1204,6 +1204,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 @media (max-width: 900px) { .update-hint { display: none; } }
 #updates .fig .v { font-size: 22px; line-height: 28px; }
 .upd-images { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+/* a long version (nginx and rules) wraps on a phone instead of running out of its badge */
+@media (max-width: 640px) { html .upd-images .badge { height: auto; min-height: 20px; padding-block: 3px; flex-wrap: wrap; justify-content: flex-start; white-space: normal; border-radius: 10px; } }
 /* ── v0.13.0: Settings › Notifications and target health on the site cards (same tokens, no new colours) ── */
 
 /* status text with a leading dot (channel last delivery, site health): dot in the tone, text in the matching *-text */
@@ -1952,3 +1954,34 @@ html .fo-status dd { margin: 2px 0 0; overflow-wrap: anywhere; }
 html .fo-status .fo-err { grid-column: 1 / -1; }
 html .bak-wrap { overflow-wrap: anywhere; }
 html .fo-mode { width: auto; flex: 0 1 280px; min-width: 0; }
+
+/* known vulnerabilities in an app (Sites: card and form, Control › Updates) – components/SoftwareInfo.tsx */
+html .vl { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+html .vl p { margin: 0; }
+html .vl .stat.ok, html .vl .stat.info, html .vl-card > summary .stat.ok, html .vl-card > summary .stat.info { color: var(--text); }
+html .vl .stat.info > .dot, html .vl-card > summary .stat.info > .dot { background: var(--muted); }
+html .vl-list, html .vl-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+html .vl-list { margin-top: 4px; }
+html .vl-list > li { padding: 10px 0; border-top: 1px solid var(--line); min-width: 0; }
+html .vl-pkg { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+html .vl-name { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
+html .vl-badges { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; }
+html .vl .vl-ver { margin-top: 4px; overflow-wrap: anywhere; }
+html .vl details > summary { list-style: none; display: inline-flex; align-items: center; min-height: 32px; cursor: pointer; color: var(--muted); }
+html .vl details > summary:hover { color: var(--text); }
+html .vl-items { gap: 10px; padding: 4px 0 4px 12px; border-left: 1px solid var(--line); max-height: 360px; overflow-y: auto; }
+html .vl-items > li { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+html .vl-item { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+html .vl-item a { text-decoration: underline; text-decoration-color: var(--line2); text-underline-offset: 3px; }
+html .vl-act { flex-direction: column; gap: 10px; font-size: 13px; }
+html .vl-links { display: flex; flex-wrap: wrap; gap: 8px; }
+html .vl-card { border-top: 1px solid var(--line); padding-top: 4px; }
+html .vl-card > summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; min-height: 40px; cursor: pointer; font-size: 14px; list-style: none; }
+html .vl-card > summary::-webkit-details-marker { display: none; }
+html .vl details > summary::before, html .vl-card > summary > .muted::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 9px 2px 2px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(-45deg); }
+html .vl details[open] > summary::before, html .vl-card[open] > summary > .muted::before { transform: rotate(45deg); margin-bottom: 3px; }
+html .vl-card > .vl { padding: 4px 0 8px; }
+html .vl-form { padding-top: 16px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+html .vl-form h3, html .vl-self h3 { margin: 0; }
+html .vl-self { display: flex; flex-direction: column; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+@media (max-width: 760px) { html .vl-card > summary, html .vl details > summary { min-height: 44px; } }

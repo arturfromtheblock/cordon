@@ -13,6 +13,8 @@ export async function register() {
       startNotifications();
       const { startFailover } = await import('./lib/failover-tick');
       startFailover();
+      const { startVulnCheck } = await import('./lib/vulns-tick');
+      startVulnCheck();
     }
   }
 }

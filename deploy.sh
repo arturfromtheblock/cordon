@@ -10,6 +10,8 @@
 #   sudo ./deploy.sh --status     → shows what is running and what would be new
 #   sudo ./deploy.sh --pull       → same version, newest base images: pulls acme.sh and Fail2Ban, rebuilds the own images
 #                                   with fresh bases (OWASP nginx/CRS, Node) and recreates everything
+#   sudo ./deploy.sh --waf        → same version, only the newest nginx/WAF image (OWASP): signature, trial run, switch
+#   sudo ./deploy.sh --waf-auto   → the same as started every night (Settings › System); an image that failed is not tried again
 #   sudo ./deploy.sh --tags       → fetches and lists the versions on GitHub, changes nothing ("TAG vX.Y.Z"; a newer
 #                                   version without a valid signature is listed as "UNSIGNED vX.Y.Z" instead)
 #   sudo ./deploy.sh --check      → --tags plus the base images: pulls them and says per image whether the running
@@ -19,6 +21,9 @@
 # Signatures: a version is installed only when its tag is signed with a key from release-signers. The check
 # (verify-release.sh) and the key list are those of the version running now, never of the one to be installed – whoever
 # gets hold of the GitHub account cannot bring their own key. Going back after a failed update needs no check.
+#
+# The nginx/WAF image: its base is built only when it carries the signature of the OWASP project (verify-image.sh), and with
+# the version unchanged it replaces the running one only after a trial run with test attacks (waf-trial.sh).
 #
 # Steps:
 #   1. build the images that changed – the running version stays untouched (build error → nothing happens)
@@ -84,6 +89,14 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 [ -f .env ] || { echo "No .env in the proxy folder – first:  cp .env.example .env  and  sudo ./setup.sh"; exit 1; }
+# the result of the last change of the nginx/WAF image, for the dashboard (data/agent is written by root only)
+WAF_DIGEST=""; WAF_FROM=""; WAF_TO=""
+waf_note() { # waf_note CODE (WAF_CODES in monitor/control/waf-auto.mjs)
+  [ -d data/agent ] && [ ! -L data/agent ] || return 0
+  n=$(mktemp data/agent/.waf-update.XXXXXX) || return 0
+  printf '{"at":"%s","code":"%s","digest":"%s","from":"%s","to":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$WAF_DIGEST" "$WAF_FROM" "$WAF_TO" > "$n" \
+    && mv -fT "$n" data/agent/waf-update.json || rm -f "$n"
+}
 # containers of an earlier version (named edge-*) are switched once by hand, never by this script
 if docker inspect edge-nginx >/dev/null 2>&1 || docker network inspect edge-lan >/dev/null 2>&1; then
   echo "Containers of an earlier version (edge-*) run on this server – switch them first; deploy.sh does not."; exit 1
@@ -93,7 +106,7 @@ case "${1:-}" in
   --status) ;;
   # the version check waits (a deploy takes minutes), a change never waits: it says who holds the lock
   --tags|--check) take_lock 900 || { [ "$?" = 2 ] && exit 1; echo "Another deploy.sh is still running – check skipped."; exit 1; } ;;
-  *) take_lock 0 || { [ "$?" = 2 ] && exit 1; echo "Another deploy.sh is running (pid $(lock_owner), since $(cat "$LOCK/since" 2>/dev/null || echo '?')) – wait until it has finished."; exit 1; } ;;
+  *) take_lock 0 || { [ "$?" = 2 ] && exit 1; echo "Another deploy.sh is running (pid $(lock_owner), since $(cat "$LOCK/since" 2>/dev/null || echo '?')) – wait until it has finished."; [ "$1" != --waf-auto ] || exit 75; exit 1; } ;;
 esac
 
 OWNER=$(stat -c %U .)          # Git runs as the owner of the folder
@@ -138,11 +151,13 @@ if ! grep -q '^UPSTREAM=' .env && grep -q '^[A-Z]*_UPSTREAM=' .env; then
 fi
 
 # ── Determine versions ───────────────────────────────────────
-log "Fetching from GitHub"
-asowner git fetch --no-tags --force --prune origin
-asowner git fetch --no-tags --force origin '+refs/tags/v*:refs/tags/v*'   # only names of versions
-
 TARGET="${1:-}"
+case "$TARGET" in
+  --waf|--waf-auto) ;;   # only an image: works without GitHub
+  *) log "Fetching from GitHub"
+    asowner git fetch --no-tags --force --prune origin
+    asowner git fetch --no-tags --force origin '+refs/tags/v*:refs/tags/v*' ;;   # only names of versions
+esac
 # Commits go to Git only with all 40 characters: a shorter one is also looked up as a name, and whoever holds the GitHub
 # account can publish a tag that is named like it. short() is for the screen, image tags and file names.
 CURRENT=$(asowner git rev-parse HEAD)
@@ -218,16 +233,35 @@ img_version() {
   v=$(printf '%s' "$v" | tr -cd 'A-Za-z0-9._+-' | cut -c1-40)
   echo "${v:--}"
 }
-# base_state NAME BASE BUILT… → "IMAGE NAME new|current|error RUNNING LATEST": pulls BASE; new when a built image does
-# not contain BASE's top layer (it was built on an older base). RUNNING is the version of the first built image.
+# waf_version IMAGE → "1.30.9+crs4.32.0" (nginx and rule set); the file is copied out, nothing of the image is started
+waf_version() {
+  c=$(docker create --network none "$1" 2>/dev/null) || { img_version "$1"; return 0; }
+  r=$(docker cp "$c:/etc/modsecurity.d/owasp-crs/crs-setup.conf" - 2>/dev/null | tar -xO 2>/dev/null | sed -n 's/^# OWASP CRS ver\.\([0-9.]\{1,20\}\).*/\1/p' | head -n 1 || true)
+  docker rm "$c" >/dev/null 2>&1 || true
+  echo "$(img_version "$1")${r:++crs$r}"
+}
+# nginx_image → the image nginx runs with. Not the name cordon-nginx:local: after a run that was cut off it can already mean another one
+nginx_image() { docker inspect -f '{{.Image}}' cordon-nginx 2>/dev/null | grep . || echo cordon-nginx:local; }
+# older A B → 0 when version A ("1.30.9+crs4.31.0") has an older nginx or an older rule set than B; a missing part counts as older
+older() {
+  awk -v a="$1" -v b="$2" 'function lt(x, y,  p, q, i) { split(x, p, "."); split(y, q, "."); for (i = 1; i <= 4; i++) if (p[i] + 0 != q[i] + 0) return p[i] + 0 < q[i] + 0; return 0 }
+    BEGIN { split(a, m, "[+]crs"); split(b, n, "[+]crs"); exit !(lt(m[1], n[1]) || lt(m[2], n[2])) }'
+}
+# built_on BASE IMAGE → 0 when IMAGE was built on exactly this BASE: it starts with all of its layers. One layer alone says
+# nothing – the last ones of the OWASP image (an empty folder) are the same in every release.
+built_on() {
+  b=$(image_layers "$1"); [ -n "$b" ] || return 1
+  [ "$(image_layers "$2" | head -n "$(printf '%s\n' "$b" | grep -c .)")" = "$b" ]
+}
+# base_state NAME BASE BUILT… → "IMAGE NAME new|current|error RUNNING LATEST": pulls BASE; new when a built image was built
+# on an older one. RUNNING is the version of the first built image.
 base_state() {
   name=$1; base=$2; shift 2
   if ! docker pull -q "$base" >/dev/null 2>&1; then echo "IMAGE $name error"; return 0; fi
-  top=$(image_layers "$base" | tail -n 1)
-  [ -n "$top" ] || { echo "IMAGE $name error"; return 0; }
-  vers="$(img_version "$1") $(img_version "$base")"
+  [ -n "$(image_layers "$base")" ] || { echo "IMAGE $name error"; return 0; }
+  if [ "$name" = nginx ]; then vers="$(waf_version "$1") $(waf_version "$base")"; else vers="$(img_version "$1") $(img_version "$base")"; fi
   for img in "$@"; do
-    image_layers "$img" | grep -qx "$top" || { echo "IMAGE $name new $vers"; return 0; }
+    built_on "$base" "$img" || { echo "IMAGE $name new $vers"; return 0; }
   done
   echo "IMAGE $name current $vers"
 }
@@ -239,6 +273,12 @@ pulled_state() {
   running=$(docker inspect -f '{{.Image}}' "$2" 2>/dev/null || true)
   vers="$(img_version "$running") $(img_version "$ref")"
   if [ "$running" = "$(docker image inspect -f '{{.Id}}' "$ref")" ]; then echo "IMAGE $name current $vers"; else echo "IMAGE $name new $vers"; fi
+}
+# waf_base DOCKERFILE → the base image of our nginx image (named directly up to v1.1.2)
+waf_base() {
+  b=$(sed -n 's/^ARG BASE_IMAGE=\([^ ]*\).*/\1/p' "$1" | head -n 1)
+  [ -n "$b" ] || b=$(sed -n 's/^FROM \([^ ]*\).*/\1/p' "$1" | head -n 1)
+  echo "$b"
 }
 if [ "$TARGET" = "--tags" ] || [ "$TARGET" = "--check" ]; then
   # the running code, then the version tags, newest first. TAG = can be installed: a version newer than the running one
@@ -257,7 +297,7 @@ if [ "$TARGET" = "--tags" ] || [ "$TARGET" = "--check" ]; then
   if [ "$TARGET" = "--check" ]; then
     # base images: pulled now (the running stack is untouched – "Update images" then only recreates)
     log "Checking base images"
-    base_state nginx "$(sed -n 's/^FROM \([^ ]*\).*/\1/p' nginx/Dockerfile | head -n 1)" cordon-nginx:local
+    base_state nginx "$(waf_base nginx/Dockerfile)" "$(nginx_image)"
     pulled_state fail2ban cordon-fail2ban fail2ban
     pulled_state acme cordon-acme acme
     [ "$MON" = 1 ] && base_state node "$(sed -n 's/^ARG NODE_IMAGE=//p' monitor/app/Dockerfile | head -n 1)" cordon-monitor:latest cordon-control:latest
@@ -265,9 +305,11 @@ if [ "$TARGET" = "--tags" ] || [ "$TARGET" = "--check" ]; then
   exit 0
 fi
 
-REBUILD=0; PULL=0
+REBUILD=0; PULL=0; WAF=0
 if [ "$TARGET" = "--rebuild" ]; then REBUILD=1; TARGET=HEAD; fi
 if [ "$TARGET" = "--pull" ]; then REBUILD=1; PULL=1; TARGET=HEAD; fi
+if [ "$TARGET" = "--waf" ]; then WAF=1; TARGET=HEAD; fi
+if [ "$TARGET" = "--waf-auto" ]; then WAF=2; TARGET=HEAD; fi
 
 if [ -z "$TARGET" ]; then
   # no argument: the newest signed version, never an older one than the running code
@@ -302,6 +344,7 @@ printf '%s\n' "$VERSION" | grep -Eq '^[A-Za-z0-9.-]{1,64}$' || VERSION=$(short "
 TAG=$(short "$NEW")   # of the images built here
 
 if [ -n "$(asowner git status --porcelain)" ]; then
+  [ "$WAF" = 0 ] || waf_note changes
   echo "Aborted: the folder has local changes that are not in Git:"
   asowner git status --short
   echo "Changes belong in the repository. Reset changed files with:  git checkout -- ."
@@ -315,6 +358,9 @@ changed docker-compose.yml nginx modsecurity fail2ban && STACK=1
 if [ "$MON" = 1 ]; then
   { changed monitor || [ "$(label cordon-monitor)" != "$VERSION" ]; } && MONUP=1
 fi
+
+# only the nginx/WAF image: everything else stays as it runs
+if [ "$WAF" != 0 ]; then STACK=1; NGINX_IMG=1; MONUP=0; fi
 
 if [ "$STACK" = 0 ] && [ "$MONUP" = 0 ] && [ "$CURRENT" = "$NEW" ]; then
   echo "Already up to date ($VERSION) – nothing to do.  (Rebuild everything: sudo ./deploy.sh --rebuild)"
@@ -332,14 +378,68 @@ echo "Monitor:     $( [ "$MON" = 0 ] && echo 'not set up – skipped' || { [ "$M
 BUILD=$(mktemp -d /tmp/cordon-build.XXXXXX)
 asowner git archive "$NEW" | tar -x -C "$BUILD"
 fail_build() { rm -rf "$BUILD"; echo; echo "Build failed – nothing was changed, the previous version keeps running."; exit 1; }
+waf_stop() { waf_note "$1"; docker rmi cordon-nginx:candidate >/dev/null 2>&1 || true; rm -rf "${BUILD:?}/"; echo; echo "$2 Nothing was changed, the previous version keeps running."; exit 1; }
+WAF_READY=""
+build_nginx() {
+  base=$(waf_base "$BUILD/nginx/Dockerfile"); live=$(nginx_image)
+  log "Fetching the nginx/WAF image"
+  docker pull -q "$base" || waf_stop unchecked "The image could not be fetched."
+  WAF_DIGEST=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$base" | sed -n "s|^${base%%[:@]*}@\(sha256:[0-9a-f]\{64\}\)\$|\1|p" | head -n 1)
+  WAF_FROM=$(waf_version "$live")
+  if [ "$WAF" != 0 ]; then
+    if built_on "$base" "$live"; then
+      # what was refused before has been solved another way: the message about it ends
+      if [ -f data/agent/waf-update.json ] && [ ! -L data/agent/waf-update.json ] && ! grep -q '"code":"ok"' data/agent/waf-update.json; then WAF_TO=$WAF_FROM; WAF_FROM=""; waf_note ok; WAF_FROM=$WAF_TO; fi
+      rm -rf "${BUILD:?}/"; echo "The nginx/WAF image is already the newest one ($WAF_FROM) – nothing to do."; exit 0
+    fi
+    if [ "$WAF" = 2 ] && [ -n "$WAF_DIGEST" ] && [ -f data/agent/waf-update.json ] && [ ! -L data/agent/waf-update.json ] \
+       && grep -Eq '"code":"(trial|switch|down)"' data/agent/waf-update.json && grep -qF "\"$WAF_DIGEST\"" data/agent/waf-update.json; then
+      rm -rf "${BUILD:?}/"; echo "This image was already tried and refused – waiting for the next one (by hand: sudo ./deploy.sh --waf)."; exit 0
+    fi
+    # at night nothing but the image changes: settings that were edited on the server and never applied would come along, untested
+    if [ "$WAF" = 2 ]; then
+      want=$($DC config --hash nginx 2>/dev/null | sed -n 's/^nginx  *\([0-9a-f]\{16,\}\)$/\1/p'); have=$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.config-hash" }}' cordon-nginx 2>/dev/null || true)
+      if [ -n "$want" ] && [ -n "$have" ] && [ "$want" != "$have" ]; then
+        waf_stop settings "The settings on the server (.env, docker-compose.override.yml) or Docker Compose changed since nginx was started. By hand: sudo ./deploy.sh --waf"
+      fi
+    fi
+  fi
+  if [ "$UNSIGNED" = 1 ]; then
+    echo "NOTE: the signature of the nginx/WAF image is not checked (--unsigned)."
+  else
+    log "Checking the signature of the nginx/WAF image"
+    [ -n "$WAF_DIGEST" ] || waf_stop signature "The image has no digest to check."
+    # the check of the version to be installed: its own signature was checked above, and only it knows a new build address
+    v="$BUILD/verify-image.sh"; [ -f "$v" ] || v=./verify-image.sh
+    rc=0; sh "$v" "${base%%[:@]*}@$WAF_DIGEST" || rc=$?
+    [ "$rc" != 1 ] || waf_stop signature "The nginx/WAF image is refused."
+    [ "$rc" = 0 ] || waf_stop unchecked "Without a signature check the image is not used."
+  fi
+  WAF_TO=$(waf_version "$base")
+  # correctly signed, but older: a name on Docker Hub can be pointed back. By hand it is possible with --rebuild
+  if { [ "$WAF" != 0 ] || [ "$PULL" = 1 ]; } && older "$WAF_TO" "$WAF_FROM"; then waf_stop older "The offered nginx/WAF image ($WAF_TO) is older than the running one ($WAF_FROM)."; fi
+  log "Building nginx image $VERSION"
+  docker build --build-arg BASE_IMAGE="${base%%[:@]*}@$WAF_DIGEST" --label cordon.version="$VERSION" -t cordon-nginx:candidate "$BUILD/nginx" || waf_stop build "The nginx image could not be built."
+  # same version, new image: try it beside the running one first. A new version of Cordon brings its own configuration
+  # and migrations – it is checked after the switch, with the rollback below.
+  if [ "$CURRENT" = "$NEW" ] && docker inspect cordon-nginx >/dev/null 2>&1; then
+    log "Trial run of the new image with test attacks"
+    rc=0; sh "$BUILD/waf-trial.sh" cordon-nginx:candidate > "$BUILD/trial.log" 2>&1 || rc=$?
+    grep -v '^TRIAL ' "$BUILD/trial.log" || true
+    if [ "$rc" = 0 ]; then WAF_READY=$(sed -n 's/^TRIAL ok \([0-9]\{1,4\}\)$/\1/p' "$BUILD/trial.log")
+    # --rebuild is the way out of a broken stack: a trial that is not possible does not hold it up, a failed one does
+    elif [ "$rc" = 2 ] && [ "$PULL" = 0 ] && [ "$WAF" = 0 ]; then echo "Going on without it (--rebuild)."
+    elif [ "$rc" = 1 ]; then waf_stop trial "The new nginx/WAF image is not used."
+    else waf_stop notrial "Without a trial run the image is not used."; fi
+  fi
+  docker tag cordon-nginx:candidate "cordon-nginx:$TAG" || waf_stop build "The new image could not be named."
+  docker rmi cordon-nginx:candidate >/dev/null 2>&1 || true
+}
 if [ "$PULL" = 1 ]; then
   log "Pulling acme.sh and Fail2Ban images"
   $DC pull acme fail2ban || fail_build
 fi
-if [ "$NGINX_IMG" = 1 ]; then
-  log "Building nginx image $VERSION"
-  docker build --pull --label cordon.version="$VERSION" -t "cordon-nginx:$TAG" "$BUILD/nginx" || fail_build
-fi
+if [ "$NGINX_IMG" = 1 ]; then build_nginx; fi
 if [ "$MONUP" = 1 ]; then
   if docker image inspect "cordon-monitor:$TAG" >/dev/null 2>&1 && docker image inspect "cordon-control:$TAG" >/dev/null 2>&1 && [ "$REBUILD" = 0 ]; then
     log "Monitor images $TAG are already built – reusing them"
@@ -351,7 +451,7 @@ if [ "$MONUP" = 1 ]; then
 fi
 # Fail2Ban and acme.sh come from Docker Hub in the exact version docker-compose.yml names: fetched now, so a failed
 # download stops here and not between the old and the new stack
-if [ "$STACK" = 1 ]; then
+if [ "$STACK" = 1 ] && [ "$WAF" = 0 ]; then
   for svc in fail2ban acme; do
     img=$(compose_image "$BUILD/docker-compose.yml" "$svc")
     [ -n "$img" ] || continue
@@ -392,7 +492,7 @@ if [ "$MONUP" = 1 ] && [ "$(docker inspect -f '{{.State.Running}}' cordon-monito
   done || true
 fi
 
-if [ -f data/agent/backup.env ] && [ -f backup.sh ]; then
+if [ "$WAF" = 0 ] && [ -f data/agent/backup.env ] && [ -f backup.sh ]; then
   log "Encrypted backup"
   # with a limit: a network drive that no longer answers must not hold the update
   if command -v timeout >/dev/null 2>&1; then timeout 900 sh ./backup.sh || BACKUP_NOTE=1; else sh ./backup.sh || BACKUP_NOTE=1; fi
@@ -465,6 +565,11 @@ acme_changed() {
 stack_up() {
   exec_bits
   clear_leftovers
+  if [ "$WAF" != 0 ]; then
+    # only nginx; stopped on purpose = the new image is used at its next start
+    if [ "$NGINX_OFF" = 1 ]; then $DC up --no-start --no-build --force-recreate nginx; else $DC up -d --no-build --force-recreate nginx; fi
+    return
+  fi
   if [ "$NGINX_OFF" = 1 ]; then
     echo "Operating mode \"off\" – nginx stays stopped, only Fail2Ban is recreated."
     $DC up -d --no-build --force-recreate fail2ban
@@ -476,17 +581,23 @@ stack_up() {
 }
 stack_ok() {
   [ "$NGINX_OFF" = 1 ] && return 0
-  i=0
-  while [ "$i" -lt 150 ]; do
-    if [ "$(docker inspect -f '{{.State.Health.Status}}' cordon-nginx 2>/dev/null)" = "healthy" ] \
+  # asked directly (Docker's own health check looks only every 30 seconds). How long a start takes is known after a trial
+  # run; without one 150 seconds. A container that keeps ending is given up at once.
+  limit=150; [ -z "$WAF_READY" ] || limit=$((30 + WAF_READY * 5)); [ "$limit" -le 150 ] || limit=150
+  end=$(($(date +%s) + limit))
+  while [ "$(date +%s)" -lt "$end" ]; do
+    if docker exec cordon-nginx wget -qO- http://127.0.0.1/nginx-health >/dev/null 2>&1 \
        && docker exec cordon-nginx nginx -t -q >/dev/null 2>&1; then return 0; fi
-    i=$((i + 5)); sleep 5
+    [ "$(docker inspect -f '{{.RestartCount}}' cordon-nginx 2>/dev/null || echo 0)" -lt 3 ] || return 1
+    sleep 2
   done
   return 1
 }
 rollback() {
   trap - EXIT
   set +e   # a rollback step that fails must not end the rollback halfway
+  WAF_READY=""   # the previous version gets the full time to start
+  [ "$NGINX_STEP" = 1 ] && [ "$CURRENT" = "$NEW" ] && waf_note switch
   log "Automatic rollback to $(short "$CURRENT")"
   [ "$CURRENT" != "$NEW" ] && asowner git checkout -q "$CURRENT" 2>/dev/null || true
   if [ "$STACK" = 1 ]; then
@@ -502,6 +613,7 @@ rollback() {
   echo "$(date '+%Y-%m-%d %H:%M:%S')  FAILED $VERSION – back to $(short "$CURRENT")" >> data/deploy.log
   # say what really runs now instead of assuming it
   if [ "$STACK" = 1 ] && ! stack_ok; then
+    [ "$NGINX_IMG" = 1 ] && waf_note down
     echo "WARNING: nginx is not healthy after the rollback either – check with ./cordon.sh status"
   elif [ "$MONUP" = 1 ] && [ "$(docker inspect -f '{{.State.Running}}' cordon-monitor 2>/dev/null)" != "true" ]; then
     echo "WARNING: the monitor is not running after the rollback – check with: cd monitor && docker compose ps"
@@ -512,6 +624,7 @@ rollback() {
   exit 1
 }
 
+NGINX_STEP=0   # 1 while a new nginx image is being put to use
 log "Switching code to $VERSION"
 # from here on any failing command (set -e) rolls back instead of leaving the new code half deployed
 trap 'rc=$?; [ "$rc" -ne 0 ] && rollback; finish' EXIT
@@ -522,10 +635,12 @@ if [ -f ./migrate.sh ]; then sh ./migrate.sh; fi
 # ── 4. Proxy stack ───────────────────────────────────────────
 if [ "$STACK" = 1 ]; then
   log "Updating proxy stack (nginx, Fail2Ban)"
-  [ "$NGINX_IMG" = 1 ] && docker tag "cordon-nginx:$TAG" cordon-nginx:local
+  [ "$NGINX_IMG" = 1 ] && NGINX_STEP=1 && docker tag "cordon-nginx:$TAG" cordon-nginx:local
   stack_up
   if stack_ok; then
     echo "nginx is running, configuration OK."
+    NGINX_STEP=0
+    if [ "$NGINX_IMG" = 1 ]; then echo "nginx/WAF image: $WAF_TO (before: $WAF_FROM)"; fi
   else
     echo "nginx does not start or the configuration is invalid:"
     docker exec cordon-nginx nginx -t 2>&1 | tail -5 || true
@@ -556,6 +671,7 @@ if [ "$MONUP" = 1 ]; then
   fi
 fi
 
+[ "$NGINX_IMG" = 1 ] && waf_note ok
 echo "$(date '+%Y-%m-%d %H:%M:%S')  $(short "$CURRENT") -> $VERSION  ($TARGET$( [ "$UNSIGNED" = 1 ] && echo ', unsigned'))  Stack: $STACK  Monitor: $MONUP  backup: $BACKUP" >> data/deploy.log
 
 # which version this code is, for the next run (data/ itself is in no container)

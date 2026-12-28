@@ -7,7 +7,7 @@ ARG APP_VERSION=dev
 # age encrypts the backup (backup.sh, restore.sh)
 RUN apk add --no-cache openssh-keygen age
 WORKDIR /app
-COPY server.mjs sites.mjs updates.mjs restart.mjs renewals.mjs health.mjs read-capped.mjs ua-rules.mjs ban-paths.mjs backup.mjs ./
+COPY server.mjs sites.mjs updates.mjs restart.mjs renewals.mjs health.mjs read-capped.mjs ua-rules.mjs ban-paths.mjs backup.mjs waf-auto.mjs software.mjs ./
 ENV NODE_ENV=production APP_VERSION=${APP_VERSION}
 LABEL cordon.version=${APP_VERSION}
 # needs the Docker socket (root) – the network is internal, see docker-compose.yml

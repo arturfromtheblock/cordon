@@ -5,6 +5,7 @@ import type { T, TKey } from '../i18n/index.ts';
 import { EVENTS, type EventKey } from './config.ts';
 import type { LastDelivery, RecentRow } from './recent.ts';
 import { DASHBOARD_CERT, MAIN_CERT } from './rules.ts';
+import { SELF_APP } from '../vulns.ts';
 
 export type Tone = 'ok' | 'bad' | 'warn' | 'neutral' | 'info';
 export interface RecentView { id: number; time: string; event: string; detail: string; channel: string; tone: Tone; result: string }
@@ -66,6 +67,8 @@ export function detailText(r: Pick<RecentRow, 'event' | 'subject'>, t: T['t'], c
     case 'login_failures': return t('nset.detail.dashboard');
     case 'dns_failover': return t('nset.detail.dnsRecord');
     case 'backup_overdue': return t('nset.detail.backup');
+    case 'waf_update_failed': return t('nset.detail.waf');
+    case 'app_vulnerability': return s === SELF_APP ? t('vuln.self') : s ? ctx.site(s) ?? s : '–';
     default: return '–';
   }
 }

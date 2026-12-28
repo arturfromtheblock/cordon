@@ -76,7 +76,7 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
 - The proxy reports by itself when something needs attention: target not reachable (and reachable again), certificate
   expiring (14 days or less, one reminder per day), failed certificate renewal, container stopped or unhealthy, attack
   spike (WAF blocks or new bans), operating mode changed, failed dashboard sign-ins, DNS failover switched (and back),
-  and, off by default, a new version.
+  known vulnerabilities in an app (critical, high or actively exploited), and, off by default, a new version.
 - Channels: e-mail (through the SMTP settings), webhook (JSON `POST`, optional secret header) and ntfy; up to 10, each
   with its own events, language and quiet hours. Telegram, Slack and similar services connect through the webhook.
 - Every site's target is probed once a minute from inside the nginx container; the site card shows state, response time
@@ -90,6 +90,9 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
 - Several apps behind one proxy, each with its own domains, target, body limit, WAF mode, login paths, hidden paths and
   special upload, download or webhook paths.
 - Per site: the main certificate, or its own Let's Encrypt certificate requested and renewed from the dashboard.
+
+- Known vulnerabilities in the Node.js apps behind the proxy: which package is affected, which version fixes it, and whether
+  attackers already use it, see [Known vulnerabilities in the apps](#known-vulnerabilities-in-the-apps).
 
 **API ingest with client certificates**
 - An optional extra host name per site for machine clients (agents, connectors) that only accepts clients with a
@@ -220,7 +223,7 @@ Add one CNAME per domain that gets a certificate. `dig NS acme.example.com +shor
 
 | Where | What | Takes effect |
 |---|---|---|
-| Dashboard | sites (with the health path), site certificates, API ingest, notification channels, events, thresholds and quiet hours, bans, ban rules, country filter, allowlist, threat lists, operating mode, users and roles, e-mail, Let's Encrypt e-mail and ACME alias, retention, encrypted backup, VPN prefixes, location on the map, own public addresses, DNS failover, log rotation (size, old copies, rotate or delete now), appearance, language | at once |
+| Dashboard | sites (with the health path), site certificates, API ingest, notification channels, events, thresholds and quiet hours, bans, ban rules, country filter, allowlist, threat lists, operating mode, users and roles, e-mail, Let's Encrypt e-mail and ACME alias, retention, encrypted backup, VPN prefixes, location on the map, own public addresses, nightly firewall update, DNS failover, log rotation (size, old copies, rotate or delete now), appearance, language | at once |
 | Dashboard, then `sudo ./setup.sh --apply` | proxy and dashboard addresses, interface, subnet, gateway, DNS, time zone, WAF engine and paranoia level, anomaly thresholds, Fail2Ban exceptions, extra local networks, deSEC token, dashboard host name | on the host, after `--apply` shows old → new and you confirm |
 | Only on the host | `CONTROL_TOKEN`, `MONITOR_SECRET`, the initial admin password, own error pages (`PAGES_DIR`), container names | edit `.env` / `monitor/.env`, then `sudo ./deploy.sh --rebuild` |
 
@@ -263,6 +266,33 @@ Sites are stored in `data/control/sites.json`. The control agent renders one ngi
 A site with an own certificate gets a job in the dashboard: acme.sh issues it through deSEC and installs it to
 `data/sitecerts/<site>/`; the agent renews it every 12 hours when due, and nginx reloads by itself when the file
 changes.
+
+## Known vulnerabilities in the apps
+
+Cordon compares the software of the apps behind it with public vulnerability data and shows the result on the Sites page (line
+"Software" on each card, badge next to the site name) and, for Cordon itself, under Control › Updates.
+
+- **What is read:** the app's `package.json`, the `package.json` of each package named there, and the Node.js version of the
+  container. The control agent reads these files through Docker's archive interface. Nothing is started in the app's container.
+- **What is sent:** package names and versions, and `node` with its version, to [OSV.dev](https://osv.dev) (run by Google). No site names, domains
+  or addresses. Left out are packages from a file, a Git address, a workspace
+  or another registry, and packages marked private or restricted. Cordon sees that from `package.json` and from npm's own list in
+  `node_modules`. That list is missing with pnpm, Yarn and slimmed-down builds: there, a package of your own that is written like one from npm and
+  not marked `"private": true` is asked for by its name. The entries
+  are matched with the [list of exploited vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) of the US agency CISA (its copy on GitHub, once a day).
+- **When:** every 6 hours, and within about an hour after an app was updated. The dashboard needs internet access to `api.osv.dev` and
+  `raw.githubusercontent.com`.
+- **When a check fails**, the last result stays with its date and the page says so. "No known vulnerabilities" appears
+  only after a check that worked, is at most 12 hours old and saw packages of the app.
+- **Notification:** "Known vulnerability in an app" is sent once per app and vulnerability when it is critical, high or actively
+  exploited, and again when a known one becomes actively exploited. New ones of the same app come in one message.
+
+If a vulnerability is already being exploited and the app cannot be updated at once, limit the site to the local network or switch it off in its
+settings, or use maintenance mode. Cordon does not update the apps.
+
+Limits: only Node.js apps in a container on the same host, found by the site's target (container name, alias or address in Cordon's Docker networks).
+Only direct dependencies are checked, not the packages below them, and not the packages of the operating system in the image. If a build
+bundles its packages and leaves no `node_modules`, a version counts only when `package.json` names it exactly.
 
 ## User-agent rules and bot check
 
@@ -482,8 +512,14 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
 - Notifications are delivered at least once: a message in flight while the dashboard restarts may be sent again. A
   channel that fails is not replaced by another one.
 - Fail2Ban and acme.sh run at a fixed image version (digest in `docker-compose.yml`) that changes with a Cordon version.
-  The OWASP nginx image is not fixed: "Update images" always takes the newest one, so rule updates arrive without waiting for a
-  Cordon version.
+  The OWASP nginx image is not fixed: the nightly firewall update and "Update images" take the newest signed one, so rule updates
+  arrive without waiting for a Cordon version.
+- The Node image of the dashboard and the agent carries no signature Cordon could check. It is therefore never updated by itself,
+  only with "Update images" or a new version.
+- The trial run of a new firewall image uses copies of your configuration and a small stand-in application. It proves that attacks
+  are refused and plain requests pass, not that every page of your application still works with changed rules.
+- The vulnerability check covers direct dependencies of Node.js apps in containers on this host, nothing else. "No known
+  vulnerabilities" is no proof that an app is safe.
 - An encrypted backup in the default folder (`data/backups`) lies on the same disk as Cordon. It protects against mistakes, not
   against the loss of the server; have the folder copied elsewhere.
 - Every certificate request runs with `--force`. Repeated requests for the same domains can hit Let's Encrypt's limit
@@ -504,6 +540,7 @@ sudo ./deploy.sh --unsigned v1.1.1   # a version, commit or branch without a val
 sudo ./deploy.sh --status     # what is running, what would be new
 sudo ./deploy.sh --rebuild    # rebuild and restart everything
 sudo ./deploy.sh --pull       # same version, newest base images (OWASP nginx, Node)
+sudo ./deploy.sh --waf        # same version, only the newest firewall image (nginx and OWASP rules)
 sudo ./deploy.sh --tags       # list the versions on GitHub
 sudo ./deploy.sh --check      # versions plus base images: which ones are newer than the running stack
 ```
@@ -530,6 +567,33 @@ Admins can do the same from the dashboard (Control › Updates): the control age
 starts a short-lived helper container (`cordon-updater`, privileged, host PID namespace) that runs this `deploy.sh` on the
 host, so signature check, backup, checks and rollback are the same. Only versions newer than the running one can be installed there; a
 rollback to an older version stays a step on the server (`sudo ./deploy.sh <tag>`).
+
+### Nightly firewall update
+
+Most successful attacks use holes for which a fix already exists. From v1.1.3 on Cordon therefore installs new versions of the firewall
+image (nginx and the OWASP Core Rule Set) by itself, every night at 04:00; hour and switch are under Settings › System. A
+new image passes four steps, each of which can stop it:
+
+1. **Signature.** `verify-image.sh` checks with [cosign](https://github.com/sigstore/cosign) that the image was built by the OWASP
+   project's own GitHub build. The image is then used by its digest, so what is checked is what runs.
+2. **Trial run.** `waf-trial.sh` starts a second container without any network, with copies of your configuration, and sends seven
+   test attacks and four plain requests to a page with the full rules, where every attack has to be refused, and to each site, where the
+   answers have to be the same as with the running image.
+3. **Switch.** Only nginx is recreated; that takes a few seconds, open connections are cut.
+4. **Check.** If nginx does not answer properly, the previous image comes back by itself.
+
+An image that is older than the running one is refused, too, even when it is correctly signed. When settings on the server (`.env`,
+`docker-compose.override.yml`) were edited and not applied yet, the nightly run waits and says so: at night nothing but the image changes.
+
+Nothing happens without a new image. One that failed the trial run or the start is not tried again; the next one is. After a failure that may
+pass (no connection, signature not published yet, full disk) the server tries again an hour later. Lockdown and maintenance mode
+can be switched on at any time, also while an update runs. The result is shown under Control › Updates, and
+the event "Firewall update refused" goes to the notification channels that listen to it. `--pull` runs the same four steps; a new version of Cordon that rebuilds the image checks the signature and, instead of the trial run, the
+whole stack after the switch. `sudo ./deploy.sh --waf` starts the update by hand. The first installation with `setup.sh`
+builds the image without these checks.
+
+The signature check needs outgoing HTTPS from the server to Docker Hub, `gcr.io` (the checker, once) and `tuf-repo-cdn.sigstore.dev`.
+Without it nothing is installed and the running firewall stays.
 
 A rollback does not restore the database; the backups taken before each update are in `monitor/data/backups/`.
 
@@ -613,6 +677,7 @@ checks that both dictionaries have the same keys and placeholders. Extend it to 
 | `setup.sh` | wizard on a first install, folders and networks, `--apply` for dashboard system settings |
 | `deploy.sh`, `migrate.sh` | update and rollback, migration steps per version |
 | `verify-release.sh`, `release-signers` | signature check of a version, keys of the maintainer |
+| `verify-image.sh`, `waf-trial.sh` | signature check and trial run of a new firewall image |
 | `backup.sh`, `restore.sh` | encrypted backup, test and restore |
 | `cert.sh`, `cordon.sh` | main and dashboard certificates; status, bans, mode and logs from the shell |
 | `monitor/` | the dashboard (`app/`) and the control agent (`control/`), see [monitor/README.md](monitor/README.md) |
@@ -663,6 +728,9 @@ Was Cordon tut:
   Ersatzleitung um und danach wieder zurück. Die eigenen Domains zeigen per CNAME auf diesen Eintrag; einrichten unter
   Einstellungen › System › DNS-Failover, mit einem Token, der nur diesen Eintrag ändern darf (Befehle oben unter
   „DNS failover“).
+- Bekannte Schwachstellen in den Node.js-Apps hinter Cordon: Alle 6 Stunden werden Paketnamen und Versionen mit OSV.dev verglichen;
+  die Seite Sites zeigt betroffene Pakete, die Version mit der Behebung und ob Angreifer die Lücke bereits ausnutzen, auf Wunsch mit
+  Benachrichtigung. Geprüft werden nur direkte Abhängigkeiten von Apps in Containern auf demselben Host.
 - Je Rolle „Anmeldung nur mit Passkey“ (Einstellungen › Rollen): Ein gestohlenes Passwort allein öffnet nichts mehr.
 - Verschlüsseltes Backup jede Nacht in einen Ordner nach Wahl (Einstellungen › Backup). Den Ordner sollte ein
   Backup-Programm oder Cloud-Sync an einen anderen Ort übertragen. Der private Schlüssel erscheint nur einmal; ohne ihn
@@ -704,6 +772,10 @@ sudo ./deploy.sh --status     # was läuft, was wäre neu
 `deploy.sh` sichert vorher die Datenbank, prüft nach dem Start alle Container und springt bei einem Fehler auf die
 vorige Version zurück. Admins können Updates auch im Dashboard unter Steuerung › Updates einspielen. Ab v1.1.2 wird
 nur installiert, was mit dem Schlüssel des Herausgebers signiert ist; ältere Versionen brauchen `--unsigned`.
+
+Ab v1.1.3 aktualisiert Cordon die Firewall (nginx und OWASP-Regeln) nachts um 4 Uhr selbst: Signatur prüfen, Probelauf mit
+Testangriffen in einem Container ohne Netzwerk, umschalten, bei einem Fehler zurück. Uhrzeit und Schalter stehen unter
+Einstellungen › System, von Hand geht es mit `sudo ./deploy.sh --waf`.
 
 ### Wiederherstellen
 

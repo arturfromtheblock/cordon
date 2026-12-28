@@ -13,13 +13,16 @@ import { WARN_DAYS } from '@/lib/ingest-pem';
 import { db } from '@/lib/db';
 import { botStatsBySite } from '@/lib/site-stats';
 import { readBotState } from '@/lib/ua-rules-run';
+import { readApps, readKev, readState } from '@/lib/vulns-store';
+import { softwareView } from '@/lib/vulns-view';
 
 export const dynamic = 'force-dynamic';
 
 export default async function SitesPage() {
   const me = await pageUser();
   if (!me) return null; // every page checks the session itself – client navigation skips the layout
-  const { t, f } = await getT();
+  const T = await getT();
+  const { t, f } = T;
   const canEdit = me.perms.has('sites');
   const [rep, jobsRep, acmeRep, engine, botState] = await Promise.all([
     call<SitesReport>(agent, 'GET', AGENT.sites, undefined, t),
@@ -45,6 +48,9 @@ export default async function SitesPage() {
   // bot check per site over the last 24 hours (one query for all sites)
   const checked = sites.filter((s) => s.botCheck && s.botCheck.mode !== 'off');
   const botBy = checked.length ? botStatsBySite(db(), now - 86400000, now, checked) : new Map();
+  // known vulnerabilities per target, from the last check (lib/vulns-run.ts)
+  const vulnApps = new Map(readApps(db()).map((a) => [a.app, a]));
+  const vulnState = readState(db()), kevAt = readKev(db())?.at ?? null;
   const cards: SiteCardView[] = sites.map((s) => {
     const bs = botBy.get(s.id) ?? null;
     const own = s.cert === 'own' ? siteCert(s.id) : null;
@@ -75,6 +81,7 @@ export default async function SitesPage() {
         ? { tone: 'bad', text: t('sites.ingestCertExpired', { date: f.day(ingEnd) }) }
         : { tone: 'warn', text: t('sites.ingestCertExpiring', { date: f.day(ingEnd), n: ingDays }) },
       legacyIngest: lh && legacyFor === s.id ? lh.hostname : null,
+      software: softwareView(vulnApps.get(s.upstream), vulnState, kevAt, T, now),
       updated: s.updated ? t('sites.updated', { when: f.ago(Date.parse(s.updated)), by: s.updatedBy ?? '–' }) : null,
     };
   });

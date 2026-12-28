@@ -14,6 +14,8 @@ import { useT } from '@/lib/i18n/client';
 import { StepUpButton, send } from './StepUp';
 import { IngestFields, IngestFiles } from './IngestForm';
 import type { FieldError } from './FormBits';
+import { SoftwareInfo } from './SoftwareInfo';
+import type { SoftwareView } from '@/lib/vulns-view';
 import {
   AuthFailField, AuthPathsField, BotIntro, BotModeField, BotSkipField, BotTtlField, CertField, DomainsField, EnabledSwitch, FrameField, HeaderToggles,
   HeadersIntro, HealthPathField, HiddenPathsField, IdField, LanOnlyField, MaxBodyField, ProfileField, SpecialTable, UaRulesField, UpstreamField,
@@ -23,7 +25,7 @@ import {
 /** fields whose error text is shown next to them – any other field's message goes into the line above "Save" */
 const SHOWN = [...SITE_FIELDS, 'ingest.hostname', 'ingest.bodyMB', 'ingest.rate', 'ingest.paths', 'ingest.allow'];
 
-export function SiteForm({ initial, state, legacyIngest, wafTrial = false, botState = 'unknown', onDone }: { initial: Site; state: SiteState | null; legacyIngest: boolean; wafTrial?: boolean; botState?: BotState; onDone: () => void }) {
+export function SiteForm({ initial, state, legacyIngest, wafTrial = false, botState = 'unknown', software, onDone }: { initial: Site; state: SiteState | null; legacyIngest: boolean; wafTrial?: boolean; botState?: BotState; software?: SoftwareView; onDone: () => void }) {
   const router = useRouter();
   const { t } = useT();
   const uid = useId();
@@ -118,6 +120,14 @@ export function SiteForm({ initial, state, legacyIngest, wafTrial = false, botSt
 
       <IngestFields value={d.ingest} onChange={(v) => set({ ingest: v })} err={err} afterSave={!(initial.ingest && state?.ingest)} />
       {initial.ingest && state?.ingest ? <IngestFiles id={initial.id} state={state.ingest} legacyIngest={legacyIngest} /> : null}
+
+      {software ? (
+        <div className="vl-form">
+          <h3>{t('vuln.title')}</h3>
+          <p className="hint">{t('vuln.lead')} {t('vuln.limits')}</p>
+          <SoftwareInfo v={software} inForm />
+        </div>
+      ) : null}
 
       {otherErr ? <p className="error" role="alert">{otherErr.message}</p> : null}
       {err && !otherErr ? <p className="error small" role="status">{SHOWN.includes(err.field) ? t('sites.fixFields') : t('sites.fixField', { message: err.message })}</p> : null}

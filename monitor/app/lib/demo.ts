@@ -11,6 +11,7 @@ import { DEMO_EMAIL, demoEdgeDir, demoPassword, isDemo } from './demo-flag.ts';
 import { DEMO_ALLOWED, demoAllowlist, demoHealth, demoPool, demoSites, mulberry32, perSecond, seedConfig, seedDb, Writer, type Bans } from './demo-data.ts';
 import { demoCertificate } from './demo-cert.ts';
 import { renderGeoPolicy } from './geo-policy.ts';
+import { seedDemoVulns } from './demo-vulns.ts';
 import { checkDemoConflict, DEMO_MARKER, demoConflict, hasDemoMarker, isEmptyDb } from './demo-guard.ts';
 
 const DAY = 86400000;
@@ -195,6 +196,8 @@ export function startDemo() {
   const bans = s.bans;
   const dir = demoEdgeDir();
   writeDemoFiles(dir, now, bans, s.status === 'seeded');
+  seedDemoVulns(d, now);
+  setInterval(() => { try { seedDemoVulns(d, Date.now()); } catch (e) { console.error('[demo] vulnerabilities:', (e as Error).message); } }, 3600000).unref();
   demoPool();
   live(dir, bans);
   console.log(`[demo] demo mode – sign in as ${DEMO_EMAIL}; the control agent is not contacted, changes are refused`);

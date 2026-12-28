@@ -23,10 +23,11 @@ import type { Channel, Finding, Thresholds } from './config.ts';
 import type { DeliverResult, NotifyMessage } from './deliver.ts';
 import {
   DASHBOARD_CERT, NGINX_CONTAINER, backupFinding, certFindings, failoverFinding, certSiteIds, loginFinding, modeFinding, renewFindings, serviceFindings, spikeFinding,
-  targetFindings, updateFinding, type CertJobRef, type ContainerRef, type Health, type RenewalsFile, type SiteRef,
+  targetFindings, updateFinding, wafFinding, type CertJobRef, type ContainerRef, type Health, type RenewalsFile, type SiteRef,
 } from './rules.ts';
 import { flushQuiet } from './quiet.ts';
 import type { BackupStatus } from '../backup.ts';
+import { bundleVulnerabilities, vulnFindings } from './vuln-rule.ts';
 import { applyFindings, dueDeliveries, enqueue, forgetSubjects, recordResult, type NotificationRow } from './state.ts';
 
 export const TICK_MS = 60_000;
@@ -168,8 +169,11 @@ async function evaluate(deps: TickDeps, t: Thresholds, now: number, sinceTs: num
   await rule('spike', () => spikeFinding(deps.d, t, now));
   await rule('mode', () => modeFinding(deps.d, sinceTs), true);
   if (agentUp) await rule('update', async () => updateFinding(await deps.updateStatus()));
+  if (agentUp) await rule('waf', async () => wafFinding(await deps.updateStatus(), now));
   await rule('login', () => loginFinding(deps.d, t, now));
   if (deps.failover) await rule('failover', () => failoverFinding(deps.failover!()));
+  // works on the stored result of the last check (lib/vulns-run.ts); without the site list nobody knows which targets are in use
+  if (sitesOk) await rule('vulnerabilities', () => vulnFindings(deps.d, sites));
   if (agentUp && deps.backup) await rule('backup', async () => backupFinding(await deps.backup!(), now));
   return { findings, sinceOk };
 }
@@ -228,7 +232,7 @@ export async function runTick(deps: TickDeps, now: number): Promise<void> {
     if (enabled.length) {
       const { findings, sinceOk } = await evaluate(deps, thresholds, now, prev);
       advance = sinceOk;
-      enqueue(d, applyFindings(d, findings, now), enabled, now);
+      enqueue(d, bundleVulnerabilities(applyFindings(d, findings, now)), enabled, now);
       flushQuiet(d, enabled, new Date(prev), new Date(now));
     } else deps.state.downSince.clear();
     if (advance) writeSetting(d, LAST_TICK_KEY, String(now));

@@ -16,9 +16,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { UPDATER, TAG_RE, JOBS, REPLACES, hostPaths, helperSpec, newerThan, parseRef, parseTags, cleanLog as cleanUpdateLog } from './updates.mjs';
 import { backupDue, checkTarget, formatConf, parseConf, parseFailed, parseKeygen, parseOk } from './backup.mjs';
+import { EXIT_BUSY, checkWafConf, parseWafNote, wafConf, wafDue } from './waf-auto.mjs';
 import { recordRenewal, pruneRenewals, writeRenewals } from './renewals.mjs';
 import { probeArgs, parseProbe, probeFromError, PROBE_EXEC_MS, PROBE_MAX_BYTES, nextHealth, unknownHealth, writeHealth } from './health.mjs';
 import { readCapped } from './read-capped.mjs';
+import { cached, softwareReport } from './software.mjs';
 import { checkUaRules, renderUaRules } from './ua-rules.mjs';
 import { checkBanPaths, defaultBanPaths, renderBanPaths, storedBanPaths } from './ban-paths.mjs';
 import { checkSite, checkStack, checkStackMerged, checkStackValue, checkIngestToken, emailOk as emailRule, normHost, renderEnvAllow, renderIngest, renderSite, siteErr, STACK_KEYS } from './sites.mjs';
@@ -1057,6 +1059,10 @@ const BACKUP_NEW = path.join(AGENT_DIR, 'backup-new.env');
 const BACKUP_OK = path.join(AGENT_DIR, 'backup-ok.json');
 const BACKUP_FAILED = path.join(AGENT_DIR, 'backup-failed.json');
 const BACKUP_LOG = path.join(AGENT_DIR, 'backup.log');
+const WAF_CONF = path.join(AGENT_DIR, 'waf-auto.json');
+const WAF_NOTE = path.join(AGENT_DIR, 'waf-update.json'); // written by deploy.sh (waf_note)
+const WAF_RUN_LOG = path.join(AGENT_DIR, 'waf-run.log');
+const WAF_LOG = path.join(AGENT_DIR, 'waf-update.log');
 // automatic check for new versions: every 3 hours (tests may shorten it, never below 1 s). Each check pulls the base
 // images from Docker Hub – far below its limit for anonymous pulls.
 const UPDATE_CHECK_MS = Math.min(10800000, Math.max(1000, Number(process.env.UPDATE_CHECK_MS) || 10800000));
@@ -1064,6 +1070,8 @@ const UPDATE_CHECK_MS = Math.min(10800000, Math.max(1000, Number(process.env.UPD
 const UPDATE_WATCH_MS = Math.min(60000, Math.max(200, Number(process.env.UPDATE_WATCH_MS) || 5000));
 // how often the agent looks whether tonight's backup is due (tests may shorten it)
 const BACKUP_TICK_MS = Math.min(600000, Math.max(200, Number(process.env.BACKUP_TICK_MS) || 600000));
+// how often the agent looks whether the nightly nginx/WAF update is due (tests may shorten it)
+const WAF_TICK_MS = Math.min(600000, Math.max(200, Number(process.env.WAF_TICK_MS) || 600000));
 const readJson = async (f) => { try { const t = await readRegular(f); return t ? JSON.parse(t) : null; } catch { return null; } };
 let updateBusy = Promise.resolve();
 /** update jobs never overlap each other (separate from the queue of block lists and modes, a job runs for minutes) */
@@ -1103,12 +1111,20 @@ async function reconcileUpdate() {
       if (!ok && !(failed && Date.parse(failed.at) >= Date.parse(job.startedAt) - 1000)) {
         await writeAtomic(BACKUP_FAILED, JSON.stringify({ at: new Date().toISOString(), code: 'other' }), 0o600);
       }
+    } else if (job.kind === 'waf-auto') {
+      // deploy.sh notes its own result. None and ok = there was nothing to do (that log must not replace the one that explains
+      // the last result); none and failed = cut off
+      const noted = async () => { const n = parseWafNote(await readJson(WAF_NOTE)); return n && Date.parse(n.at) >= Date.parse(job.startedAt) - 1000 ? n : null; };
+      if (exitCode === EXIT_BUSY) wafTried = 0;   // a deploy.sh started by hand was running: the next look tries again
+      else if (!ok && !(await noted())) {
+        await startNginx();
+        await writeAtomic(WAF_NOTE, JSON.stringify({ at: new Date().toISOString(), code: 'other' }), 0o600);
+      }
+      const n = await noted();
+      if (n) await writeAtomic(WAF_LOG, cleanUpdateLog(await readRegular(WAF_RUN_LOG).catch(() => '')), 0o600);
+      if (n?.code === 'ok') await recheckVersions();
     } else {
-      // the running code changed (or may have): the checked "current" is no longer true until the next check
-      // and the image states are stale too: forget both, the next tick checks again
-      const old = await readJson(UPDATE_VERSIONS);
-      if (old) await writeAtomic(UPDATE_VERSIONS, JSON.stringify({ ...old, current: null, images: null, imageVersions: null, checkedAt: null, failedAt: null }, null, 2), 0o600);
-      setTimeout(() => { updateTick().catch((e) => log('update check failed:', e.message)); }, 5000).unref();
+      await recheckVersions();
       await writeAtomic(UPDATE_LAST, JSON.stringify({ ...job, finishedAt: c?.State?.FinishedAt ?? new Date().toISOString(), exitCode, ok }, null, 2), 0o600);
     }
     if (job.kind !== 'check') log(`update ${job.kind}${job.target ? ` ${job.target}` : ''} finished – ${ok ? 'ok' : `failed (exit ${exitCode ?? '?'})`}`);
@@ -1118,6 +1134,26 @@ async function reconcileUpdate() {
   // install/pull: deploy.sh untagged the old builds, but the helper still used the old agent image – now it can go
   if (c && job && REPLACES.has(job.kind)) await pruneImages();
   return { running: false, job: null };
+}
+
+/** a run that was cut off (Docker restarted, power loss) may have ended between stopping the old nginx and starting the new one,
+ *  and Docker does not start a container again that was stopped on purpose: nobody is there at night, so the agent does it */
+async function startNginx() {
+  try {
+    if ((await readState())?.mode === 'off') return;
+    const c = await inspectContainer(NGINX);
+    if (!c || c.State?.Running) return;
+    await docker('POST', `/containers/${NGINX}/start`).catch((e) => { if (e.status !== 304) throw e; });
+    log(`${NGINX} was not running after the firewall update – started`);
+  } catch (e) { log(`${NGINX} could not be checked after the firewall update – ${e.message}`); }
+}
+
+/** the running code or an image changed (or may have): the checked "current" and the image states are no longer true – forget
+ *  both and check again */
+async function recheckVersions() {
+  const old = await readJson(UPDATE_VERSIONS);
+  if (old) await writeAtomic(UPDATE_VERSIONS, JSON.stringify({ ...old, current: null, images: null, imageVersions: null, checkedAt: null, failedAt: null }, null, 2), 0o600);
+  setTimeout(() => { updateTick().catch((e) => log('update check failed:', e.message)); }, 5000).unref();
 }
 
 /** images without a tag that no container uses (Docker never removes images in use) */
@@ -1149,16 +1185,20 @@ async function updateStatus() {
   const [last, versions, raw] = await Promise.all([readJson(UPDATE_LAST), readJson(UPDATE_VERSIONS), readRegular(UPDATE_LOG).catch(() => '')]);
   // a running backup is not an update: the update card does not show it (GET /backup does)
   const own = st.job?.kind !== 'backup';
-  return { running: st.running && own, job: own ? st.job ?? null : null, last, versions, log: cleanUpdateLog(raw) };
+  const waf = { ...(await readWafConf()), result: parseWafNote(await readJson(WAF_NOTE)), log: cleanUpdateLog(await readRegular(WAF_LOG).catch(() => '')) };
+  return { waf, running: st.running && own, job: own ? st.job ?? null : null, last, versions, log: cleanUpdateLog(raw) };
 }
 /** containers are being recreated right now (an unknown job counts as well) – not during a version check or a backup, so an
  *  emergency switch to lockdown never has to wait for those */
-async function replacing() {
+async function replacing(keepsRunning = false) {
   const st = await updateSerial(reconcileUpdate);
+  // the nightly firewall update takes minutes and touches nginx only for seconds, and nobody started it knowingly: lockdown,
+  // maintenance and normal go through (they write a file that the new container reads as well)
+  if (keepsRunning && st.job?.kind === 'waf-auto') return false;
   return st.running && !(st.job && Object.hasOwn(JOBS, st.job.kind) && !REPLACES.has(st.job.kind));
 }
 
-/** kind check | install | pull | backup; tag only for install (checked against the fetched list) */
+/** kind = a key of JOBS; tag only for install (checked against the fetched list) */
 async function startUpdate(kind, tag, meta) {
   return updateSerial(async () => {
     if (!Object.hasOwn(JOBS, kind)) throw Object.assign(new Error('unknown update job'), { status: 400 });
@@ -1212,6 +1252,28 @@ async function updateTick() {
   const st = await updateSerial(reconcileUpdate);
   if (st.running || (Number.isFinite(at) && Date.now() - at < UPDATE_CHECK_MS)) return;
   await startUpdate('check', null, { by: 'automatic check' });
+}
+
+// ── Nightly update of the nginx/WAF image (Settings › System): deploy.sh --waf-auto (waf-auto.mjs) ─────────────
+let wafTried = 0;
+async function readWafConf() {
+  const raw = await readRegular(WAF_CONF).catch(() => '');
+  let j = null;
+  try { j = raw === null ? null : JSON.parse(raw); } catch { /* damaged = off */ }
+  return wafConf(j, raw !== null);
+}
+async function saveWafConf(body, meta) {
+  const c = checkWafConf(body);
+  if (!c) throw Object.assign(new Error('invalid setting'), { status: 400 });
+  await writeAtomic(WAF_CONF, JSON.stringify(c), 0o600);
+  log(`nightly firewall update ${c.enabled ? `on, ${c.hour}:00` : 'off'}`, by(meta));
+}
+/** when something else is running, the next look (a few minutes later) tries again */
+async function wafTick() {
+  const [conf, versions, note] = await Promise.all([readWafConf(), readJson(UPDATE_VERSIONS), readJson(WAF_NOTE)]);
+  if (!wafDue({ conf, image: versions?.images?.nginx, note: parseWafNote(note), tried: wafTried }, Date.now())) return;
+  try { await startUpdate('waf-auto', null, { by: 'nightly firewall update' }); wafTried = Date.now(); }
+  catch (e) { if (e.status !== 409) throw e; }
 }
 
 // ── Encrypted backup (Settings › Backup): backup.sh on the host, started like an update (backup.mjs) ──────────
@@ -2193,7 +2255,14 @@ function send(res, status, obj) {
   res.end(b);
 }
 
+// installed software of the apps behind the sites and of the dashboard itself (software.mjs), read only, cached
+const software = cached(async () => {
+  await readSitesRaw(); // unreadable: an error, not "no sites" (sitesLenient would swallow it)
+  return softwareReport({ docker, sites: await sitesLenient(await siteCtx()), nginx: NGINX, self: MONITOR_CONTAINER });
+});
+
 const SITE_ROUTES = {
+  'GET /software': () => software(),
   'GET /sites': () => sitesReport(),
   'POST /sites/save': (b, m) => serial(() => saveSite(b.site, b.isNew, m)),
   'POST /sites/delete': (b, m) => serial(() => deleteSite(b.id, m)),
@@ -2236,6 +2305,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/update/check') return send(res, 202, { ok: true, job: await startUpdate('check', null, meta) });
     if (req.method === 'POST' && url.pathname === '/update/pull') return send(res, 202, { ok: true, job: await startUpdate('pull', null, meta) });
     if (req.method === 'POST' && url.pathname === '/update/install') return send(res, 202, { ok: true, job: await startUpdate('install', body.tag, meta) });
+    if (req.method === 'POST' && url.pathname === '/update/waf-auto') { await serial(() => saveWafConf(body, meta)); return send(res, 200, { ok: true }); }
     if (req.method === 'GET' && url.pathname === '/backup') return send(res, 200, await backupStatus());
     if (req.method === 'POST' && url.pathname === '/backup/setup') return send(res, 200, { ok: true, ...(await serial(() => setupBackup(body, meta))) });
     if (req.method === 'POST' && url.pathname === '/backup/discard') { await serial(() => discardBackup(meta)); return send(res, 200, { ok: true }); }
@@ -2256,7 +2326,7 @@ const server = http.createServer(async (req, res) => {
     }
     // while deploy.sh runs it recreates and health-checks the stack itself: no container actions or mode changes in between
     if (req.method === 'POST' && (/^\/containers\/[a-z0-9_.-]+\/(start|stop|restart)$/.test(url.pathname) || url.pathname === '/mode')
-      && await replacing()) return send(res, 409, { error: 'an update is running – try again after it has finished' });
+      && await replacing(url.pathname === '/mode' && body.mode !== 'off')) return send(res, 409, { error: 'an update is running – try again after it has finished' });
     const m = url.pathname.match(/^\/containers\/([a-z0-9_.-]+)\/(start|stop|restart)$/);
     if (req.method === 'POST' && m) {
       const [, name, action] = m;
@@ -2394,6 +2464,9 @@ setInterval(updateTickSafe, Math.min(1800000, UPDATE_CHECK_MS)).unref();
 const backupTickSafe = () => backupTick().catch((e) => log('backup not started:', e.message));
 setTimeout(backupTickSafe, Math.min(240000, BACKUP_TICK_MS)).unref();
 setInterval(backupTickSafe, BACKUP_TICK_MS).unref();
+const wafTickSafe = () => wafTick().catch((e) => log('nightly firewall update not started:', e.message));
+setTimeout(wafTickSafe, Math.min(300000, WAF_TICK_MS)).unref();
+setInterval(wafTickSafe, WAF_TICK_MS).unref();
 // a job that was running when this agent (re)started – e.g. deploy.sh replaced the agent itself – is watched again
 readJson(UPDATE_JOB).then((j) => { if (j) watchUpdate(); }).catch(() => {});
 // allowlist expiry: once right after start (entries may have expired while the agent was down), then every minute

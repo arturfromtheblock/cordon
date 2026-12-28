@@ -20,6 +20,7 @@ import path from 'node:path';
 import { readRegularFileSync } from '../safe-file.ts';
 import { newerVersion, newImages, parseVersion, type UpdateStatus } from '../updates.ts';
 import { backupOverdue, type BackupStatus } from '../backup.ts';
+import { parseWafAuto, wafFailed } from '../waf-auto.ts';
 import type { Finding, Thresholds } from './config.ts';
 
 const MIN = 60000, DAY = 86400000;
@@ -191,6 +192,14 @@ export function failoverFinding(f: { enabled: boolean; line: 'main' | 'failover'
 export function backupFinding(s: BackupStatus | null, now: number): Finding[] {
   const late = backupOverdue(s, now);
   return late === null ? [] : [{ event: 'backup_overdue', subject: null, active: late, data: {} }];
+}
+
+/** waf_update_failed: the last update of the nginx/WAF image was refused or failed = active, went through = inactive. No result
+ *  yet, or no internet and the next try is still to come: nothing. */
+export function wafFinding(status: UpdateStatus | null, now: number): Finding[] {
+  const w = parseWafAuto(status?.waf);
+  const failed = wafFailed(w, now);
+  return failed === null ? [] : [{ event: 'waf_update_failed', subject: null, active: failed, data: failed ? { code: w!.result!.code } : {} }];
 }
 
 /** login_failures: failed dashboard sign-ins in the last 15 minutes; active at loginFails or more */

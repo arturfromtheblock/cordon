@@ -11,6 +11,8 @@ import { useT } from '@/lib/i18n/client';
 import { StepUpButton, send } from './StepUp';
 import { SiteForm } from './SiteForm';
 import { SiteWizard } from './SiteWizard';
+import { SoftwareHead, SoftwareInfo } from './SoftwareInfo';
+import type { SoftwareView } from '@/lib/vulns-view';
 
 export interface SiteCardView {
   site: Site;
@@ -29,6 +31,8 @@ export interface SiteCardView {
   certDaysLeft: number | null;
   /** bot check of the last 24 hours, numbers formatted on the server; null = the site has no bot check */
   bot: { checked: string; passed: string; notSolved: string } | null;
+  /** known vulnerabilities in the app behind the site (texts formatted on the server) */
+  software: SoftwareView;
 }
 export type { JobView };
 interface Props {
@@ -126,6 +130,7 @@ function SiteCard({ v, canEdit, agentOk, acmeReady, wafTrial, certWarnDays, onEd
       <div className="card-head">
         <h2 id={`site-${s.id}`} className="ellipsis" style={{ maxWidth: '100%' }}>{s.domains[0]}</h2>
         <span className="site-badges">
+          {v.software.badge ? <span className={`badge ${v.software.badge.tone}`} title={v.software.badge.title}>{v.software.badge.text}</span> : null}
           {!s.enabled ? <span className="badge neutral">{t('sites.disabled')}</span> : null}
           {s.enabled && s.lanOnly ? <span className="badge info">{t('sites.lanOnlyBadge')}</span> : null}
           {applied === null ? null : applied ? <span className="badge ok">{t('sites.applied')}</span> : <span className="badge warn">{t('sites.pending')}</span>}
@@ -167,6 +172,10 @@ function SiteCard({ v, canEdit, agentOk, acmeReady, wafTrial, certWarnDays, onEd
             </>}
           </span></div>
       </div>
+      <details className="vl-card">
+        <summary><span className="muted">{t('vuln.title')}</span><SoftwareHead v={v.software} short /></summary>
+        <SoftwareInfo v={v.software} inCard onEdit={canEdit && agentOk ? onEdit : undefined} />
+      </details>
       {canEdit && agentOk ? (
         <div className="site-acts">
           <button type="button" className="btn sm" onClick={onEdit}>{t('sites.edit')}</button>
@@ -249,7 +258,7 @@ export function SitesAdmin({ sites, jobs, jobsRunning, canEdit, agentOk, managed
           {/* new sites: the wizard; existing ones: the form with every setting at once */}
           {current ? (
             <SiteForm key={editing} initial={current.site} state={current.state ?? null}
-              legacyIngest={legacyIngest} wafTrial={wafTrial} botState={botState} onDone={() => setEditing(null)} />
+              legacyIngest={legacyIngest} wafTrial={wafTrial} botState={botState} software={current.software} onDone={() => setEditing(null)} />
           ) : (
             <SiteWizard key={editing} ids={sites.map((x) => x.site.id)} wafTrial={wafTrial} botState={botState} acmeReady={acmeReady} onDone={() => setEditing(null)} />
           )}

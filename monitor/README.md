@@ -53,6 +53,7 @@ Generated files, rebuilt by scripts and checked by tests:
 | `app/lib/` | pure logic and data access: `ingest.ts` (log reader), `queries.ts`, `auth*.ts`, `permissions.ts`, `roles.ts`, `sites*.ts`, `allowlist*.ts`, `threat.ts`, `geo*.ts`, `i18n/`, `demo*.ts` |
 | `app/test/` | node tests with dummy data; `routes.test.ts` checks every route statically for the auth rules |
 | `app/lib/notify/` | notifications: `config.ts` (channels, thresholds, sealed secrets), `rules.ts` (one pure function per event), `state.ts` (`alert_state`, queue, retries), `quiet.ts` (quiet hours, digest), `message.ts` (texts), `deliver.ts` and `dest.ts` (sending, address checks), `engine.ts` (the tick), `api.ts`, `view.ts`, `recent.ts` |
+| `app/lib/vulns*.ts` | known vulnerabilities: `vulns.ts` (parsing, joining), `vulns-range.ts` (versions), `vulns-osv.ts` (OSV.dev, KEV list), `vulns-run.ts` (when and what), `vulns-store.ts` (tables `vuln_*`), `vulns-view.ts` (texts), `vulns-tick.ts` (timer) |
 | `app/instrumentation.ts` | starts the log reader, threat-list updates, the notification tick and (with `DEMO_MODE=1`) the demo |
 | `control/server.mjs` | the agent: HTTP API, Docker calls, atomic file writes, sites tick, certificate jobs |
 | `control/health.mjs`, `control/renewals.mjs` | target probe and its state machine; outcome of automatic certificate renewals |
@@ -91,6 +92,8 @@ The monitor decides, the agent only observes. Data flow: agent → files → mon
   channel name and an error category only.
 - Quiet hours (`quiet.ts`, host time zone): inside the window non-urgent messages are stored as `held` and replaced by one
   digest when it ends. `target_down`, `service_down` and `cert_renew_failed` are urgent and always sent at once.
+- `vuln-rule.ts` works on the stored result of the vulnerability check: one key per app, package and vulnerability, a second
+  one once it is exploited; new ones of one app are joined into one message. Fixed ones clear without a message.
 - Settings are in the `settings` table (`notify_channels`, `notify_thresholds`); secrets are sealed with
   `MONITOR_SECRET`. New events need texts in both languages (`lib/i18n/parts/notify.*.ts`), a rule and a test.
 
@@ -139,6 +142,7 @@ log. Errors are `{error}` in neutral English without paths; validation errors ad
 | `POST /threat/apply` | installs the threat list prepared by the monitor, after checking every line again |
 | `POST /nginx/test`, `POST /nginx/reload`, `POST /cert/renew` | maintenance |
 | `GET /sites`, `POST /sites/save`, `POST /sites/delete` | sites: validate, render, `nginx -t`, reload, roll back on failure |
+| `GET /software` | installed packages and Node.js version of the app behind each site and of the dashboard, read through Docker's archive API (`control/software.mjs`); kept for 5 minutes |
 | `POST /sites/cert`, `GET /sites/cert-jobs` | certificate job per site (one at a time, 10 min timeout) |
 | `POST /sites/ingest-files`, `/sites/ingest-token`, `/sites/ingest-adopt` | API ingest files and token per site |
 | `GET\|POST /acme` | Let's Encrypt e-mail and ACME alias |

@@ -2,6 +2,7 @@ import { paginate, parsePaging } from '@/lib/paging';
 import { Pager } from '@/components/Pager';
 import { readMode, serviceStatus, updateStatus, type Mode } from '@/lib/control';
 import { IMAGE_NAMES, imageVersionView, newerVersion, sortTags } from '@/lib/updates';
+import { parseWafAuto, wafAutoView } from '@/lib/waf-auto';
 import { UpdatesCard, type UpdatesView } from '@/components/UpdatesCard';
 import { auditCount, auditList } from '@/lib/queries';
 import { ConfirmAction } from '@/components/ConfirmAction';
@@ -11,6 +12,11 @@ import type { TKey } from '@/lib/i18n';
 import { NGINX, F2B, MONITOR, ROLE_KEY } from '@/lib/containers';
 import { pageUser } from '@/lib/auth';
 import { firstParams } from '@/lib/range';
+import { db } from '@/lib/db';
+import { SELF_APP } from '@/lib/vulns';
+import { readApps, readKev, readState } from '@/lib/vulns-store';
+import { softwareView, type SoftwareView } from '@/lib/vulns-view';
+import { SoftwareInfo } from '@/components/SoftwareInfo';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,19 +35,23 @@ const BANNER: Record<Exclude<Mode, 'normal'>, TKey> = {
 export default async function Control({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const me = await pageUser();
   if (!me) return null; // every page checks the session itself – client navigation skips the layout
-  const { t, f } = await getT();
+  const T = await getT();
+  const { t, f } = T;
   // buttons follow the role (the server checks again on every action)
   const canModes = me.perms.has('modes');
   const canServices = me.perms.has('services');
   const status = await serviceStatus(true);
   // updates: admins only (deploy.sh on the host); times are formatted here, the card only shows them
   let updates: UpdatesView | null = null;
+  let software: SoftwareView | null = null; // known vulnerabilities in the dashboard's own packages
   if (me.perms.has('admin')) {
+    software = softwareView(readApps(db()).find((a) => a.app === SELF_APP), readState(db()), readKev(db())?.at ?? null, T, Date.now());
     const up = await updateStatus(true);
     const version = process.env.APP_VERSION || 'dev';
     const tags = sortTags(up?.versions?.tags ?? []);
-    const what = (k: string, target: string | null) => (k === 'install' ? t('updates.kind.install', { v: target ?? '' }) : k === 'pull' ? t('updates.kind.pull') : t('updates.kind.check'));
+    const what = (k: string, target: string | null) => (k === 'install' ? t('updates.kind.install', { v: target ?? '' }) : k === 'pull' ? t('updates.kind.pull') : k === 'waf-auto' ? t('updates.kind.waf') : t('updates.kind.check'));
     const last = up?.last ?? null;
+    const waf = parseWafAuto(up?.waf);
     updates = {
       version, tags, available: newerVersion(version, tags), agentDown: !up,
       checkedText: up?.versions?.checkedAt ? t('updates.checked', { when: f.when(Date.parse(up.versions.checkedAt)) }) : t('updates.never'),
@@ -53,6 +63,7 @@ export default async function Control({ searchParams }: { searchParams: Promise<
       running: !!up?.running,
       runningText: up?.job ? t('updates.jobRunning', { what: what(up.job.kind, up.job.target), when: f.when(Date.parse(up.job.startedAt)) }) : null,
       log: up?.log ?? '',
+      waf: waf ? wafAutoView(waf, T) : null,
       images: IMAGE_NAMES.flatMap((k) => {
         const st = up?.versions?.images?.[k];
         if (!st) return [];
@@ -185,7 +196,7 @@ export default async function Control({ searchParams }: { searchParams: Promise<
         </div> : null}
       </section>
 
-      {updates ? <UpdatesCard v={updates} /> : null}
+      {updates ? <UpdatesCard v={updates}>{software ? <div className="vl-self"><h3>{t('vuln.selfTitle')}</h3><SoftwareInfo v={software} self /></div> : null}</UpdatesCard> : null}
 
       {auditPage ? <section className="card">
         <h2>{t('pg.control.logTitle')}</h2>

@@ -1,0 +1,92 @@
+// One run of the vulnerability check, everything it needs injected (test/vulns.test.ts); the timer is vulns-tick.ts.
+//  - what is installed is asked once an hour, so an updated app is compared again soon;
+//  - it is compared with OSV.dev every 6 hours, and at once when something installed has changed;
+//  - CISA's list of exploited vulnerabilities is loaded once a day;
+//  - agent or source not reachable: the last result stays with its time, next try after 10 or 30 minutes.
+// Apps are compared one by one, so an app whose list the source refuses cannot stop the check of the others.
+import crypto from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { findingsFor, queriesOf, queryKey, type AppSoftware, type Entry } from './vulns.ts';
+import { loadEntries, loadKev, queryAll, type Fetch } from './vulns-osv.ts';
+import { cachedEntry, pruneEntries, readKev, readState, saveFindings, saveInventory, storeEntry, writeKev, writeState, type CheckState } from './vulns-store.ts';
+
+const MIN = 60000, HOUR = 60 * MIN;
+export const INVENTORY_MS = HOUR;
+export const COMPARE_MS = 6 * HOUR;
+export const KEV_MS = 24 * HOUR;
+const AGENT_RETRY_MS = 10 * MIN;
+const SOURCE_RETRY_MS = 30 * MIN;
+
+/** at least `ms` since `at` (a time in the future – the clock was set back – counts as long ago) */
+const since = (at: number | null, ms: number, now: number): boolean => at === null || at > now || now - at >= ms;
+
+export function inventoryDue(s: CheckState, now: number): boolean {
+  if (s.error === 'source' && since(s.triedAt, SOURCE_RETRY_MS, now)) return true;
+  return since(s.inventoryAt, s.error === 'agent' ? AGENT_RETRY_MS : INVENTORY_MS, now);
+}
+export function compareDue(s: CheckState, hash: string, now: number): boolean {
+  if (s.error === 'source' && !since(s.triedAt, SOURCE_RETRY_MS, now)) return false;
+  return s.error === 'source' || s.hash !== hash || since(s.okAt, COMPARE_MS, now);
+}
+
+/** what is installed, as one value: apps that could not be read do not count */
+export function fingerprint(apps: readonly AppSoftware[]): string {
+  const lines = apps.filter((a) => a.status === 'ok').map((a) => `${a.app}\t${a.skipped}\t${a.excluded}\t${a.partial}\t${queriesOf(a).map(queryKey).sort().join('\t')}`).sort();
+  return crypto.createHash('sha256').update(lines.join('\n')).digest('hex');
+}
+
+export interface RunDeps {
+  d: DatabaseSync;
+  /** GET /software of the agent, parsed; null = no usable answer */
+  software: () => Promise<AppSoftware[] | null>;
+  fetch: Fetch;
+  log: (line: string) => void;
+}
+
+export async function runCheck(deps: RunDeps, now: number): Promise<'idle' | 'agent' | 'source' | 'unchanged' | 'ok'> {
+  const { d } = deps;
+  const s = readState(d);
+  if (!inventoryDue(s, now)) return 'idle';
+  const apps = await deps.software();
+  if (!apps) {
+    // a pending "source" error stays pending: it is what must be repeated
+    writeState(d, { ...s, inventoryAt: now, error: 'agent' });
+    return 'agent';
+  }
+  saveInventory(d, apps, now);
+  const seen: CheckState = { ...s, inventoryAt: now, error: s.error === 'agent' ? null : s.error };
+  const hash = fingerprint(apps);
+  if (!compareDue(seen, hash, now)) { writeState(d, seen); return 'unchanged'; }
+
+  let failed = 0;
+  const kev = readKev(d);
+  let ids = kev?.ids ?? [];
+  if (since(kev?.at ?? null, KEV_MS, now)) {
+    try { ids = await loadKev(deps.fetch); writeKev(d, now, ids); } catch (e) { failed++; deps.log(`[vulns] list of exploited vulnerabilities not loaded: ${kind(e)}`); }
+  }
+  const exploited = new Set(ids);
+  const used = new Set<string>();
+  for (const a of apps) {
+    if (a.status !== 'ok') continue;
+    try {
+      const queries = queriesOf(a);
+      const refs = await queryAll(deps.fetch, queries);
+      const entries = await loadEntries(deps.fetch, refs.flat(), (r) => cachedEntry(d, r.id, r.modified), (r, e) => storeEntry(d, e, r.modified, now));
+      for (const id of entries.keys()) used.add(id);
+      saveFindings(d, a.app, queries.flatMap((q, i) => findingsFor(q, refs[i].map((r) => entries.get(r.id)).filter((e): e is Entry => !!e), exploited)), now, a);
+    } catch (e) {
+      failed++;
+      deps.log(`[vulns] check failed: ${kind(e)}`);
+    }
+  }
+  pruneEntries(d, used, now);
+  writeState(d, failed ? { ...seen, triedAt: now, error: 'source' } : { inventoryAt: now, okAt: now, triedAt: now, error: null, hash });
+  return failed ? 'source' : 'ok';
+}
+
+/** a short text without addresses or content of the answer */
+function kind(e: unknown): string {
+  if (!(e instanceof Error)) return 'error';
+  if (e instanceof SyntaxError) return 'answer is not JSON';
+  return e.message.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ').slice(0, 120);
+}

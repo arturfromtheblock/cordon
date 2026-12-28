@@ -31,13 +31,15 @@ import type { TKey } from '@/lib/i18n';
 import { LanguageSetting } from '@/components/LanguageSetting';
 import { ownSessionView } from '@/lib/session-view';
 import { monitorSettings, monitorSettingsView } from '@/lib/settings-store';
-import { agent, backupStatus } from '@/lib/control';
+import { agent, backupStatus, updateStatus } from '@/lib/control';
 import { backupView } from '@/lib/backup';
 import { BackupSettings } from '@/components/BackupSettings';
 import { AGENT, call, type AcmeReport, type StackReport } from '@/lib/sites-client';
 import { SystemSettings } from '@/components/SystemSettings';
 import { PasswordPromptSettings } from '@/components/PasswordPromptSettings';
 import { stepUpSkip } from '@/lib/stepup-store';
+import { WafAutoSettings } from '@/components/WafAutoSettings';
+import { parseWafAuto, wafAutoView } from '@/lib/waf-auto';
 import { FailoverSettings } from '@/components/FailoverSettings';
 import { failoverView } from '@/lib/failover-view';
 import { hasFailoverToken, readFailoverConfig, readFailoverState } from '@/lib/failover-store';
@@ -223,13 +225,14 @@ async function SystemTab(me: Me, T: T) {
   const m = monitorSettingsView();
   const d = db();
   const fo = readFailoverConfig(d);
+  const waf = parseWafAuto((await updateStatus(true))?.waf);
   const foView = failoverView(fo, readFailoverState(d), hasFailoverToken(d), secretKeyOk(), T);
   return (
     <SystemSettings stack={stack.ok ? stack.data : null} stackError={stack.ok ? null : stack.json.error}
       acme={acme.ok ? acme.data : null} acmeError={acme.ok ? null : acme.json.error}
       monitor={{ vpnPrefixes: m.vpnPrefixes, keepRequestsDays: m.keepRequestsDays, keepEventsDays: m.keepEventsDays, homeCountry: m.homeCountry, ownAddresses: m.ownAddresses, defaults: m.defaults, stored: m.stored,
         homeAuto: homeCountry(mapTraffic(getRange('7d')), m.defaults.homeCountry, readGeoPolicy()) }}
-      logs={readLogsView()} failover={<FailoverSettings key={JSON.stringify(fo)} v={foView} />} prompt={<PasswordPromptSettings key={stepUpSkip().join(' ')} skip={stepUpSkip()} />} />
+      logs={readLogsView()} firewall={<WafAutoSettings key={waf ? 'on' : 'off'} v={waf ? wafAutoView(waf, T) : null} />} failover={<FailoverSettings key={JSON.stringify(fo)} v={foView} />} prompt={<PasswordPromptSettings key={stepUpSkip().join(' ')} skip={stepUpSkip()} />} />
   );
 }
 

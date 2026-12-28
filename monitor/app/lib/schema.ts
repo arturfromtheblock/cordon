@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { PRESETS } from './threat-presets.ts';
 import { ROLLUP_SCHEMA } from './rollup.ts';
 import { hideSecretValues } from './waf-redact.ts';
+import { VULN_SCHEMA } from './vulns-store.ts';
 
 export const ROLE_ADMIN = 1;
 export const ROLE_OPERATOR = 2;
@@ -167,6 +168,22 @@ CREATE INDEX user_tokens_user ON user_tokens(user_id);`);
     if (!Array.isArray(list)) return;
     for (const c of list) {
       if (Array.isArray(c?.events) && c.events.includes('service_down') && !c.events.includes('backup_overdue')) c.events.push('backup_overdue');
+    }
+    d.prepare("UPDATE settings SET value = ? WHERE key = 'notify_channels'").run(JSON.stringify(list));
+  },
+  // 13: known vulnerabilities in the apps behind Cordon (lib/vulns-store.ts): empty tables, filled by the first check. A
+  //     channel that hears about stopped services or new versions also hears about them, one that hears about stopped services
+  //     also about a refused firewall update (new events, v1.1.3). v1.1.2 ignores all of it.
+  (d) => {
+    d.exec(VULN_SCHEMA);
+    if (!d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get()) return;
+    const row = d.prepare("SELECT value FROM settings WHERE key = 'notify_channels'").get() as { value: string } | undefined;
+    let list: unknown;
+    try { list = JSON.parse(row?.value ?? ''); } catch { return; }
+    if (!Array.isArray(list)) return;
+    for (const c of list) {
+      if (Array.isArray(c?.events) && c.events.includes('service_down') && !c.events.includes('waf_update_failed')) c.events.push('waf_update_failed');
+      if (Array.isArray(c?.events) && (c.events.includes('service_down') || c.events.includes('update_available')) && !c.events.includes('app_vulnerability')) c.events.push('app_vulnerability');
     }
     d.prepare("UPDATE settings SET value = ? WHERE key = 'notify_channels'").run(JSON.stringify(list));
   },

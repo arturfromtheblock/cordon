@@ -1,0 +1,162 @@
+// Stored results of the vulnerability check: vuln_apps (one row per target and one for the dashboard itself),
+// vuln_findings (what is known now, with the time it was first seen), vuln_entries (details of OSV.dev, reused while their change
+// date stays the same) and the state of the check in `settings`. Takes a DatabaseSync – test/vulns.test.ts.
+import type { DatabaseSync } from 'node:sqlite';
+import { immediate } from './tx.ts';
+import { bySeverity, REASONS, SEVERITIES, type AppSoftware, type Entry, type Finding, type Reason, type Severity } from './vulns.ts';
+
+/** created by schema step 13; safe to run twice, unknown to older versions */
+export const VULN_SCHEMA = `
+CREATE TABLE IF NOT EXISTS vuln_apps (
+  app TEXT PRIMARY KEY,              -- target host:port, '_cordon' = the dashboard itself
+  sites TEXT NOT NULL,               -- JSON array of site ids
+  container TEXT,
+  status TEXT NOT NULL,              -- ok | unknown
+  reason TEXT,                       -- why unknown (lib/vulns.ts REASONS)
+  node TEXT,
+  packages INTEGER NOT NULL,         -- of the last complete comparison, like node: how many were read,
+  skipped INTEGER NOT NULL,          -- could not be read,
+  excluded INTEGER NOT NULL,         -- were left out (not from npm)
+  partial INTEGER NOT NULL,          -- 1 = not one package of the app was read
+  checked_at INTEGER                 -- last complete comparison (ms); NULL = none yet
+);
+CREATE TABLE IF NOT EXISTS vuln_findings (
+  app TEXT NOT NULL,
+  package TEXT NOT NULL,
+  vuln TEXT NOT NULL,                -- id at osv.dev
+  version TEXT NOT NULL,
+  fixed TEXT,
+  safe TEXT,                         -- version that fixes everything fixable in this package
+  severity TEXT NOT NULL,
+  exploited INTEGER NOT NULL,
+  cve TEXT,
+  summary TEXT NOT NULL,
+  first_seen INTEGER NOT NULL,
+  PRIMARY KEY (app, package, vuln)
+);
+CREATE TABLE IF NOT EXISTS vuln_entries (
+  id TEXT PRIMARY KEY,
+  modified TEXT NOT NULL,
+  data TEXT NOT NULL,
+  used_at INTEGER NOT NULL
+);
+`;
+
+const DAY = 86400000;
+export const STATE_KEY = 'vulns:state';
+export const KEV_KEY = 'vulns:kev';
+
+export interface CheckState {
+  /** last answer of the agent, last comparison without an error, last attempt of one (ms) */
+  inventoryAt: number | null; okAt: number | null; triedAt: number | null;
+  error: 'agent' | 'source' | null;
+  /** fingerprint of what was installed at the last comparison without an error */
+  hash: string | null;
+}
+const EMPTY: CheckState = { inventoryAt: null, okAt: null, triedAt: null, error: null, hash: null };
+
+const get = (d: DatabaseSync, key: string): string | null => (d.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? null;
+const put = (d: DatabaseSync, key: string, value: string): void => {
+  d.prepare('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+};
+const time = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+export function readState(d: DatabaseSync): CheckState {
+  try {
+    const j = JSON.parse(get(d, STATE_KEY) ?? 'null') as Record<string, unknown> | null;
+    if (!j || typeof j !== 'object') return { ...EMPTY };
+    return { inventoryAt: time(j.inventoryAt), okAt: time(j.okAt), triedAt: time(j.triedAt), error: j.error === 'agent' || j.error === 'source' ? j.error : null, hash: typeof j.hash === 'string' ? j.hash : null };
+  } catch { return { ...EMPTY }; }
+}
+export const writeState = (d: DatabaseSync, s: CheckState): void => put(d, STATE_KEY, JSON.stringify(s));
+
+/** the stored list of exploited CVE numbers; null = never loaded */
+export function readKev(d: DatabaseSync): { at: number; ids: string[] } | null {
+  try {
+    const j = JSON.parse(get(d, KEV_KEY) ?? 'null') as { at?: unknown; ids?: unknown } | null;
+    const at = time(j?.at);
+    return at !== null && Array.isArray(j?.ids) ? { at, ids: j.ids.filter((x): x is string => typeof x === 'string') } : null;
+  } catch { return null; }
+}
+export const writeKev = (d: DatabaseSync, at: number, ids: readonly string[]): void => put(d, KEV_KEY, JSON.stringify({ at, ids }));
+
+export function cachedEntry(d: DatabaseSync, id: string, modified: string): Entry | null {
+  const r = d.prepare('SELECT data FROM vuln_entries WHERE id = ? AND modified = ?').get(id, modified) as { data: string } | undefined;
+  if (!r) return null;
+  try { return JSON.parse(r.data) as Entry; } catch { return null; }
+}
+export function storeEntry(d: DatabaseSync, e: Entry, modified: string, now: number): void {
+  d.prepare('INSERT INTO vuln_entries(id, modified, data, used_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET modified = excluded.modified, data = excluded.data, used_at = excluded.used_at')
+    .run(e.id, modified, JSON.stringify(e), now);
+}
+/** marks entries as still in use and drops those nobody needed for 30 days */
+export function pruneEntries(d: DatabaseSync, used: Iterable<string>, now: number): void {
+  immediate(d, () => {
+    const touch = d.prepare('UPDATE vuln_entries SET used_at = ? WHERE id = ?');
+    for (const id of used) touch.run(now, id);
+    d.prepare('DELETE FROM vuln_entries WHERE used_at < ?').run(now - 30 * DAY);
+  });
+}
+
+/**
+ * What the agent reported, before anything is compared (what is installed is only stored with the outcome of its comparison, so the
+ * page never says "checked" about a version nobody compared): apps that are gone lose their rows; an app that cannot be read now
+ * keeps its last findings for 7 days (a container being replaced is missing for a moment), one that is no Node app has none.
+ */
+export function saveInventory(d: DatabaseSync, apps: readonly AppSoftware[], now: number): void {
+  immediate(d, () => {
+    const keep = new Set(apps.map((a) => a.app));
+    const drop = d.prepare('DELETE FROM vuln_findings WHERE app = ?');
+    const old = new Map((d.prepare('SELECT app, checked_at FROM vuln_apps').all() as { app: string; checked_at: number | null }[]).map((r) => [r.app, r.checked_at]));
+    for (const app of old.keys()) if (!keep.has(app)) { drop.run(app); d.prepare('DELETE FROM vuln_apps WHERE app = ?').run(app); }
+    const save = d.prepare(`INSERT INTO vuln_apps(app, sites, container, status, reason, node, packages, skipped, excluded, partial, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+      ON CONFLICT(app) DO UPDATE SET sites = excluded.sites, container = COALESCE(excluded.container, container), status = excluded.status, reason = excluded.reason`);
+    for (const a of apps) {
+      save.run(a.app, JSON.stringify(a.sites), a.container, a.status, a.reason, a.node, a.packages.length, a.skipped, a.excluded, a.partial ? 1 : 0);
+      if (a.status === 'unknown' && (a.reason === 'not_node' || (old.get(a.app) ?? now) < now - 7 * DAY)) {
+        drop.run(a.app);
+        d.prepare('UPDATE vuln_apps SET checked_at = NULL WHERE app = ?').run(a.app);
+      }
+    }
+  });
+}
+
+/** the outcome of a complete comparison of one app; findings already known keep the time they were first seen */
+export function saveFindings(d: DatabaseSync, app: string, findings: readonly Finding[], now: number, compared?: AppSoftware): void {
+  immediate(d, () => {
+    const key = (p: string, v: string) => `${p}\n${v}`;
+    const seen = new Map((d.prepare('SELECT package, vuln, first_seen FROM vuln_findings WHERE app = ?').all(app) as { package: string; vuln: string; first_seen: number }[])
+      .map((r) => [key(r.package, r.vuln), r.first_seen]));
+    d.prepare('DELETE FROM vuln_findings WHERE app = ?').run(app);
+    const add = d.prepare('INSERT OR IGNORE INTO vuln_findings(app, package, vuln, version, fixed, safe, severity, exploited, cve, summary, first_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    // the same package can be installed twice under different names: the worse finding stays
+    for (const f of [...findings].sort(bySeverity)) add.run(app, f.package, f.id, f.version, f.fixed, f.safe, f.severity, f.exploited ? 1 : 0, f.cve, f.summary, seen.get(key(f.package, f.id)) ?? now);
+    d.prepare('UPDATE vuln_apps SET checked_at = ? WHERE app = ?').run(now, app);
+    if (compared) d.prepare('UPDATE vuln_apps SET node = ?, packages = ?, skipped = ?, excluded = ?, partial = ? WHERE app = ?').run(compared.node, compared.packages.length, compared.skipped, compared.excluded, compared.partial ? 1 : 0, app);
+  });
+}
+
+export interface AppRow { app: string; sites: string[]; container: string | null; status: 'ok' | 'unknown'; reason: Reason | null; node: string | null; packages: number; skipped: number; excluded: number; partial: boolean; checkedAt: number | null;
+  findings: (Finding & { firstSeen: number })[] }
+
+/** every app with its findings, worst first */
+export function readApps(d: DatabaseSync): AppRow[] {
+  const byApp = new Map<string, AppRow['findings']>();
+  for (const r of d.prepare('SELECT * FROM vuln_findings').all() as Record<string, string | number | null>[]) {
+    const f = {
+      id: String(r.vuln), cve: r.cve as string | null, package: String(r.package), version: String(r.version), fixed: r.fixed as string | null, safe: r.safe as string | null,
+      severity: SEVERITIES.find((s) => s === r.severity) ?? ('unknown' as Severity), exploited: r.exploited === 1, summary: String(r.summary), firstSeen: Number(r.first_seen),
+    };
+    const l = byApp.get(String(r.app));
+    if (l) l.push(f); else byApp.set(String(r.app), [f]);
+  }
+  return (d.prepare('SELECT * FROM vuln_apps ORDER BY app').all() as Record<string, string | number | null>[]).map((r) => {
+    let sites: unknown = [];
+    try { sites = JSON.parse(String(r.sites)); } catch { /* none */ }
+    return {
+      app: String(r.app), sites: Array.isArray(sites) ? sites.filter((s): s is string => typeof s === 'string') : [], container: r.container as string | null,
+      status: r.status === 'ok' ? 'ok' : 'unknown', reason: r.status === 'ok' ? null : REASONS.find((x) => x === r.reason) ?? 'unreadable', node: r.node as string | null,
+      packages: Number(r.packages), skipped: Number(r.skipped), excluded: Number(r.excluded), partial: r.partial === 1, checkedAt: r.checked_at as number | null, findings: (byApp.get(String(r.app)) ?? []).sort(bySeverity),
+    };
+  });
+}

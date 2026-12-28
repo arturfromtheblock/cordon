@@ -22,8 +22,10 @@ const SAMPLE: Record<EventKey, { subject: string | null; data: Finding['data'] }
   login_failures: { subject: null, data: { count: 12, minutes: 15 } },
   dns_failover: { subject: null, data: {} },
   backup_overdue: { subject: null, data: {} },
+  waf_update_failed: { subject: null, data: { code: 'trial' } },
+  app_vulnerability: { subject: 'app', data: { name: 'app.example.com', count: 2, exploited: 0, packages: '[{"p":"next","v":"15.2.2","f":"15.2.6","n":2,"c":2,"x":0}]' } },
 };
-const RECOVERY: EventKey[] = ['target_down', 'service_down', 'cert_expiring', 'dns_failover', 'backup_overdue'];
+const RECOVERY: EventKey[] = ['target_down', 'service_down', 'cert_expiring', 'dns_failover', 'backup_overdue', 'waf_update_failed'];
 const tr = (event: EventKey, kind: Transition['kind'], extra: Finding['data'] = {}, over: Partial<Finding> = {}): Transition =>
   ({ kind, finding: { event, subject: SAMPLE[event].subject, active: kind !== 'recovered', data: { ...SAMPLE[event].data, ...extra }, ...over } });
 

@@ -33,7 +33,8 @@ before(() => {
   for (const k of ['release', 'other']) sh('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', k, '-f', path.join(base, k)], { cwd: base });
   sh('git', ['init', '-q', '--bare', origin], { cwd: base });
   git('init', '-q', '-b', 'main'); git('remote', 'add', 'origin', origin);
-  for (const f of ['deploy.sh', 'verify-release.sh', 'docker-compose.yml']) fs.copyFileSync(path.join(ROOT, f), path.join(repo, f));
+  fs.mkdirSync(path.join(repo, 'nginx'));
+  for (const f of ['deploy.sh', 'verify-release.sh', 'verify-image.sh', 'docker-compose.yml', 'nginx/Dockerfile']) fs.copyFileSync(path.join(ROOT, f), path.join(repo, f));
   fs.writeFileSync(path.join(repo, '.gitignore'), '.env\ndata/\n'); fs.writeFileSync(path.join(repo, '.env'), '');
   const pub = fs.readFileSync(path.join(base, 'release.pub'), 'utf8').split(' ').slice(0, 2).join(' ');
   fs.writeFileSync(path.join(repo, 'release-signers'), `# keys\ncordon-release namespaces="git" ${pub}\n`);
@@ -100,7 +101,7 @@ test('deploy.sh without argument: the newest signed version; --unsigned takes wh
   const r = deploy();
   assert.match(r.out, /Skipped: v1\.0\.6: the signature belongs to another version/);
   assert.match(r.out, /Switching from \w+ to \w+ \(v1\.0\.2\)/);
-  assert.match(r.out, /nothing was changed, the previous version keeps running/);
+  assert.match(r.out, /The image could not be fetched\. Nothing was changed, the previous version keeps running/);
   const u = deploy('--unsigned', 'v1.0.3');
   assert.match(u.out, /installed without checking its signature/);
   assert.match(u.out, /Switching from \w+ to \w+ \(v1\.0\.3\)/);
@@ -125,12 +126,19 @@ test('a tag named like a commit hash does not swap the code that is built', () =
   eg('push', '-q', 'origin', '--tags');
   // what is unpacked for the build
   const seen = path.join(base, 'seen'); const stub = path.join(bin, 'docker'), keep = fs.readFileSync(stub);
-  fs.writeFileSync(stub, `#!/bin/sh\n[ "$1" = build ] && for d in "$@"; do :; done && ls "\${d%/*}" >> "${seen}"\nexit 1\n`);
+  fs.writeFileSync(stub, `#!/bin/sh
+case "$1 $2" in
+  "pull "*|"run "*) exit 0 ;;
+  "image inspect") case "$*" in *RepoDigests*) echo "owasp/modsecurity-crs@sha256:${'a'.repeat(64)}"; exit 0 ;; *cosign*) exit 0 ;; esac ;;
+esac
+[ "$1" = build ] && for d in "$@"; do :; done && ls "\${d%/*}" >> "${seen}"
+exit 1
+`);
   try {
-    assert.match(deploy('v1.0.2').out, /Build failed/); assert.match(deploy('--rebuild').out, /Build failed/);
+    assert.match(deploy('v1.0.2').out, /The nginx image could not be built/); assert.match(deploy('--rebuild').out, /The nginx image could not be built/);
     // a server that already has such tags is just as safe
     sh('git', ['fetch', '-q', '--tags', '--force', 'origin']);
-    assert.match(deploy('v1.0.2').out, /Build failed/); assert.match(deploy('--rebuild').out, /Build failed/);
+    assert.match(deploy('v1.0.2').out, /The nginx image could not be built/); assert.match(deploy('--rebuild').out, /The nginx image could not be built/);
   } finally { fs.writeFileSync(stub, keep); }
   const list = fs.readFileSync(seen, 'utf8');
   assert.match(list, /state\.txt/); assert.doesNotMatch(list, /evil\.txt/);

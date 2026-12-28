@@ -1,7 +1,9 @@
 # OWASP image (nginx + ModSecurity + CRS) – nginx may open ports 80/443 as a regular user.
 # Some systems (e.g. older NAS kernels) lack "ip_unprivileged_port_start", hence a file capability
 # (only this one capability, nginx still does NOT run as root).
-FROM owasp/modsecurity-crs:nginx-alpine
+# deploy.sh passes the exact image (…@sha256:…) whose signature it has checked (verify-image.sh)
+ARG BASE_IMAGE=owasp/modsecurity-crs:nginx-alpine
+FROM ${BASE_IMAGE}
 USER root
 # Refuse a base image whose nginx predates the security fixes of 9 Dec 2026 (fixed in 1.30.9 stable, 1.31.11 mainline;
 # they include the HTTP/2 fixes of 1.30.7 / 1.31.9) – the build stops, deploy.sh keeps the running version

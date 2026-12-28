@@ -26,7 +26,8 @@ test('the helper runs one of the fixed scripts with the argument as a value, nev
   assert.deepEqual(s.Cmd.slice(0, 11), ['nsenter', '-t', '1', '-m', '-u', '-n', '-i', '--', '/bin/sh', '-c', 'cd "$1" && exec sh "$2" ${3:+"$3"} > "$4" 2>&1']);
   assert.deepEqual(s.Cmd.slice(11), ['cordon-update', '/e', './deploy.sh', 'v1.2.3', '/e/data/agent/update.log']);
   assert.deepEqual(helperSpec({ ...base, kind: 'backup' }).Cmd.slice(11), ['cordon-update', '/e', './backup.sh', '', '/e/data/agent/backup.log']);
-  assert.deepEqual(Object.keys(JOBS), ['check', 'install', 'pull', 'backup']);
+  assert.deepEqual(Object.keys(JOBS), ['check', 'install', 'pull', 'backup', 'waf-auto']);
+  assert.deepEqual(helperSpec({ ...base, kind: 'waf-auto' }).Cmd.slice(11), ['cordon-update', '/e', './deploy.sh', '--waf-auto', '/e/data/agent/waf-run.log']);
   // the fixed line really hands over values: no argument for an empty one, nothing is evaluated
   const dir = mkdtempSync(path.join(tmpdir(), 'cordon-cmd-'));
   writeFileSync(path.join(dir, 'x.sh'), 'echo "$#|$1"');
@@ -88,6 +89,8 @@ function mockDocker(sock, st) {
       if (req.method === 'POST' && req.url === '/containers/cordon-updater/start') { st.updater.State.Running = true; return send(204); }
       if (req.method === 'DELETE' && req.url.startsWith('/containers/cordon-updater')) { st.updater = null; return send(204); }
       if (req.method === 'POST' && req.url.startsWith('/images/prune')) { st.pruned = (st.pruned || 0) + 1; return send(200, { ImagesDeleted: [{ Deleted: 'sha256:a' }], SpaceReclaimed: 3145728 }); }
+      if (req.method === 'POST' && req.url === '/containers/cordon-nginx/start') { st.nginxDown = false; return send(204); }
+      if (req.url.startsWith('/containers/cordon-nginx/json') && st.nginxDown) return send(200, { State: { Status: 'exited', Running: false }, Config: { Image: 'x' } });
       if (/^\/containers\/[^/]+\/json/.test(req.url)) return send(200, { State: { Status: 'running', Running: true }, Config: { Image: 'x' } });
       if (/\/stats/.test(req.url)) return send(200, {});
       send(404, { message: 'unknown' });
@@ -234,4 +237,82 @@ test('a finished job is picked up without anyone asking: helper removed, unused 
   assert.equal(last.kind, 'pull');
   assert.equal(last.ok, true);
   assert.ok(!existsSync(path.join(agentDir, 'update-job.json')));
+});
+
+test('nightly firewall update: setting, start only with a newer image, result and log, nothing to do keeps the last result', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'cordon-wafa-'));
+  for (const d of ['ctl', 'agent', 'bl']) mkdirSync(path.join(dir, d));
+  const agentDir = path.join(dir, 'agent');
+  const file = (n) => path.join(agentDir, n);
+  const sock = path.join(dir, 'docker.sock');
+  const st = { calls: [], updater: null, created: null, agentDir };
+  const srv = await mockDocker(sock, st);
+  const port = 25000 + Math.floor(Math.random() * 2000);
+  const versions = (nginx) => writeFileSync(file('update-versions.json'), JSON.stringify({ current: 'v1.1.3', tags: ['v1.1.3'], images: { nginx }, checkedAt: new Date().toISOString() }));
+  versions('current');
+  const start = () => spawn(process.execPath, [new URL('../server.mjs', import.meta.url).pathname], { stdio: 'ignore',
+    env: { ...process.env, DOCKER_SOCKET: sock, CONTROL_TOKEN: TOKEN, PORT: String(port), CONTROL_DIR: path.join(dir, 'ctl'), AGENT_DIR: agentDir, BLOCKLIST_DIR: path.join(dir, 'bl'),
+      F2B_JAIL_DIR: '/cordon/f2b-jail', UPDATE_WATCH_MS: '200', WAF_TICK_MS: '300', APP_VERSION: 'v1.1.3' } });
+  let agent = start();
+  t.after(() => { agent.kill(); srv.close(); });
+  const call = (method, p, body) => fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const up = async () => { for (let i = 0; i < 50; i++) { try { await call('GET', '/health'); return; } catch { await sleep(100); } } };
+  const until = async (fn, ms = 4000) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(50); } return false; };
+  const status = async () => (await call('GET', '/update/status')).json();
+  const again = async () => { agent.kill(); await sleep(150); st.created = null; st.updater = null; versions('new'); agent = start(); await up(); };
+  await up();
+
+  let s = await status();
+  assert.deepEqual(s.waf, { enabled: true, hour: 4, result: null, log: '' });
+  for (const bad of [{ enabled: true, hour: 24 }, { enabled: 'on', hour: 3 }, {}]) assert.equal((await call('POST', '/update/waf-auto', bad)).status, 400);
+  assert.equal((await call('POST', '/update/waf-auto', { enabled: true, hour: new Date().getHours(), by: 'a@example.com' })).status, 200);
+  await sleep(700);
+  assert.equal(st.created, null, 'no newer image: nothing starts');
+
+  versions('new');
+  assert.ok(await until(() => st.created), 'started by itself');
+  assert.equal(st.created.Cmd[14], '--waf-auto');
+  assert.equal((await call('POST', '/mode', { mode: 'off' })).status, 409, 'nginx is being replaced');
+  assert.equal((await call('POST', '/containers/cordon-nginx/restart', {})).status, 409);
+  assert.notEqual((await call('POST', '/mode', { mode: 'lockdown' })).status, 409, 'an emergency switch does not wait for it');
+  writeFileSync(file('waf-run.log'), '\x1b[1m== Trial\x1b[0m\nrefused\n');
+  writeFileSync(file('waf-update.json'), JSON.stringify({ at: new Date().toISOString(), code: 'trial', digest: 'sha256:a', from: '1.30.9+crs4.31.0', to: '1.30.9+crs4.32.0' }));
+  st.updater.State = { Status: 'exited', Running: false, ExitCode: 1, StartedAt: '2026-11-06T14:00:00Z' };
+  assert.ok(await until(() => existsSync(file('waf-update.log'))));
+  s = await status();
+  assert.equal(s.waf.result.code, 'trial'); assert.equal(s.waf.result.to, '1.30.9+crs4.32.0');
+  assert.equal(s.waf.log, '== Trial\nrefused\n');
+  assert.equal(s.last, null, 'not shown as the last update');
+  st.created = null; await sleep(700);
+  assert.equal(st.created, null, 'once per night');
+
+  // the next night the same image is skipped (exit 0, no new result): the reason and its log stay
+  writeFileSync(file('waf-update.json'), JSON.stringify({ at: '2026-01-01T04:00:00Z', code: 'trial', from: '-', to: '-' }));
+  await again();
+  assert.ok(await until(() => st.created));
+  writeFileSync(file('waf-run.log'), 'already tried\n');
+  st.updater.State = { Status: 'exited', Running: false, ExitCode: 0, StartedAt: '2026-11-06T14:00:00Z' };
+  assert.ok(await until(() => st.updater === null));
+  s = await status();
+  assert.equal(s.waf.result.at, '2026-01-01T04:00:00.000Z'); assert.equal(s.waf.log, '== Trial\nrefused\n');
+
+  // cut off without a result
+  await again();
+  assert.ok(await until(() => st.created));
+  writeFileSync(file('waf-run.log'), 'half\n');
+  st.nginxDown = true;
+  st.updater.State = { Status: 'exited', Running: false, ExitCode: 137, StartedAt: '2026-11-06T14:00:00Z' };
+  assert.ok(await until(() => st.updater === null));
+  s = await status();
+  assert.equal(s.waf.result.code, 'other'); assert.equal(s.waf.log, 'half\n');
+  assert.equal(st.nginxDown, false, 'nginx was left stopped: started again');
+
+  // another deploy.sh was running: nothing noted, tried again soon
+  writeFileSync(file('waf-update.json'), JSON.stringify({ at: '2026-01-01T04:00:00Z', code: 'trial', from: '-', to: '-' }));
+  await again();
+  assert.ok(await until(() => st.created));
+  st.created = null;
+  st.updater.State = { Status: 'exited', Running: false, ExitCode: 75, StartedAt: '2026-11-06T14:00:00Z' };
+  assert.ok(await until(() => st.created), 'started again');
+  assert.equal((await status()).waf.result.code, 'trial');
 });

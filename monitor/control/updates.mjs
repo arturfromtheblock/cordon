@@ -15,9 +15,10 @@ export const JOBS = {
   install: { script: './deploy.sh', arg: null, log: 'update.log' }, // arg: the version
   pull: { script: './deploy.sh', arg: '--pull', log: 'update.log' },
   backup: { script: './backup.sh', arg: '', log: 'backup.log' },
+  'waf-auto': { script: './deploy.sh', arg: '--waf-auto', log: 'waf-run.log' }, // nightly, only the nginx/WAF image (waf-auto.mjs)
 };
 /** jobs that recreate containers: meanwhile no restart and no mode change from the dashboard */
-export const REPLACES = new Set(['install', 'pull']);
+export const REPLACES = new Set(['install', 'pull', 'waf-auto']);
 /** base images the check reports on (deploy.sh --check) */
 export const IMAGE_NAMES = ['nginx', 'fail2ban', 'acme', 'node'];
 const SAFE_PATH = /^\/(?:[A-Za-z0-9._@+-]+\/)*[A-Za-z0-9._@+-]+$/;

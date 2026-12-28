@@ -1,14 +1,17 @@
 // Notification texts: turns a transition into { subject, text, json, priority } in the channel's language.
 // Content rules: only whitelisted data fields per event get in (site name or id, counts, days left, version, image names,
-// mode, actor, reason, status code, container name, times as ISO UTC). No addresses, tokens, request content or query
+// mode, actor, reason, status code, container name, package names with versions, times as ISO UTC). No addresses, tokens, request content or query
 // strings: anything not listed in `facts()` is dropped. The only free text is the reason of a mode change (a person typed
 // it): control characters are removed and it is cut to 200 characters.
 // Pure: the time comes from the caller, the version from APP_VERSION (the same variable /api/health reports).
+import { wafFailKey, wafKeepsKey } from '../waf-auto.ts';
 import type { T } from '../i18n/index.ts';
 import type { TKey } from '../i18n/en.ts';
 import { URGENT, type EventKey, type Finding } from './config.ts';
 import type { Transition } from './state.ts';
 import { DASHBOARD_CERT, MAIN_CERT } from './rules.ts';
+import { SELF_APP } from '../vulns.ts';
+import { packageLines } from './vuln-rule.ts';
 
 export type Translate = T['t'];
 export interface Message { subject: string; text: string; json: MessageJson; priority: 'default' | 'high' }
@@ -55,6 +58,12 @@ function facts(t: Translate, f: Finding): Facts {
       return { site: null, vars: { version: line(d.version, 40), images: line(d.images, 200).split(',').map((s) => s.trim()).filter(Boolean).join(', ') } };
     case 'login_failures':
       return { site: null, vars: { count: num(d.count), minutes: num(d.minutes) } };
+    case 'waf_update_failed':
+      return { site: null, vars: { reason: t(wafFailKey(d.code)), then: t(wafKeepsKey(d.code)) } };
+    case 'app_vulnerability': {
+      const self = f.subject === SELF_APP;
+      return { site: self ? null : subject || null, vars: { site: self ? t(key('vuln.self')) : line(d.name, NAME_MAX) || subject, sites: line(d.names, 400) || line(d.name, NAME_MAX) || subject, n: num(d.count), list: packageLines(t, d.packages) } };
+    }
     case 'dns_failover':
     case 'backup_overdue':
       return { site: null, vars: {} };
@@ -78,6 +87,8 @@ function keysFor(event: EventKey, kind: Transition['kind'], f: Finding): { subje
       return { subject: `${p}.raised.subject`, text: `${p}.${f.subject === 'new_bans' ? 'newBans' : 'wafBlocks'}.text` };
     case 'update_available':
       return { subject: `${p}.raised.subject`, text: f.subject?.startsWith('images:') ? `${p}.images.text` : `${p}.raised.text` };
+    case 'app_vulnerability':
+      return { subject: d.exploited === 1 ? `${p}.exploited.subject` : `${p}.raised.subject`, text: `${p}.${f.subject === SELF_APP ? 'self' : 'raised'}.text` };
     default:
       return { subject: `${p}.${kind === 'recovered' ? 'recovered' : 'raised'}.subject`, text: `${p}.${kind === 'recovered' ? 'recovered' : 'raised'}.text` };
   }
@@ -92,7 +103,7 @@ export function buildMessage(t: Translate, tr: Transition, now: number): Message
   if (f.event === 'target_down' && tr.kind === 'raised' && vars.status) text += ' ' + t(key('notify.detail.status'), { status: vars.status });
   if (f.event === 'mode_changed' && vars.reason) text += ' ' + t(key('notify.detail.reason'), { reason: vars.reason });
   const json: MessageJson = { event: f.event, state: tr.kind, site, title: subject, text, time: iso(now), version: version() };
-  return { subject, text, json, priority: tr.kind === 'raised' && URGENT.has(f.event) ? 'high' : 'default' };
+  return { subject, text, json, priority: tr.kind === 'raised' && (URGENT.has(f.event) || f.event === 'app_vulnerability' && f.data.exploited === 1) ? 'high' : 'default' };
 }
 
 export function testMessage(t: Translate, now: number): Message {

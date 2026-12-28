@@ -3,11 +3,13 @@
 // A rollback to an older version is done on the server (sudo ./deploy.sh <tag>) – the agent installs only newer ones.
 // deploy.sh runs on the host (agent → helper container); while a job runs this card polls /api/updates – also while the
 // dashboard itself is being replaced – and reloads the page when the job has ended. Times come formatted from the server.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ConfirmAction } from './ConfirmAction';
 import { useT } from '@/lib/i18n/client';
 import { currentStep } from '@/lib/updates';
+import type { WafAutoView } from '@/lib/waf-auto';
 
 export interface UpdatesView {
   version: string;
@@ -23,11 +25,13 @@ export interface UpdatesView {
   runningText: string | null;
   log: string;
   agentDown: boolean;
+  /** nightly update of the nginx/WAF image (Settings › System); null with an agent before 1.1.3 */
+  waf: WafAutoView | null;
   /** per base image: label + state (new | current | error), empty before the first check */
   images: { key: string; label: string; state: 'new' | 'current' | 'error'; version: string | null; rebuild: boolean }[];
 }
 
-export function UpdatesCard({ v }: { v: UpdatesView }) {
+export function UpdatesCard({ v, children }: { v: UpdatesView; /** shown above the last result: known vulnerabilities in Cordon itself */ children?: ReactNode }) {
   const { t } = useT();
   const router = useRouter();
   const [running, setRunning] = useState(v.running);
@@ -128,7 +132,14 @@ export function UpdatesCard({ v }: { v: UpdatesView }) {
               </span>
             </p>
           ) : null}
+          {children}
           {!running && v.lastText ? <p className={`card-foot${v.lastOk === false ? ' c-bad' : ''}`}>{v.lastText}</p> : null}
+          {!running && v.waf ? (
+            <p className={v.waf.failed ? 'note bad' : 'card-foot'}>
+              <span>{v.waf.last ? <>{v.waf.last} </> : null}<Link href="/settings?tab=system#firewall-update">{t('waf.title')}: {v.waf.state}</Link></span>
+            </p>
+          ) : null}
+          {!running && v.waf?.log ? <details><summary className="small muted">{t('updates.wafLog')}</summary><pre className="upd-log">{v.waf.log}</pre></details> : null}
           {error ? <p className="error" role="alert">{error}</p> : null}
           {log ? (
             <details open={running}>

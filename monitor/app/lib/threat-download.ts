@@ -48,7 +48,9 @@ export interface ListResponse {
   /** drop the body without reading it */
   discard(): void;
 }
-export type GetRequest = (req: { url: URL; address: string; headers: Record<string, string>; signal: AbortSignal }) => Promise<ListResponse>;
+export type GetRequest = (req: { url: URL; address: string; headers: Record<string, string>; signal: AbortSignal;
+  /** sent as POST when set (lib/vulns-osv.ts) */
+  body?: string; /** instead of MAX_BYTES */ maxBytes?: number }) => Promise<ListResponse>;
 
 export interface DownloadDeps {
   lookup?: Lookup;
@@ -56,7 +58,7 @@ export interface DownloadDeps {
   get?: GetRequest;
 }
 
-const tooLarge = () => new Error(`List larger than ${MAX_BYTES / 1048576} MB`);
+const tooLarge = (max: number) => new Error(`List larger than ${max / 1048576} MB`);
 
 /** `lookup` option for https.request that only ever answers with the already checked address */
 function pinned(address: string) {
@@ -67,15 +69,15 @@ function pinned(address: string) {
   };
 }
 
-function readCapped(res: IncomingMessage, signal: AbortSignal): Promise<string> {
+function readCapped(res: IncomingMessage, signal: AbortSignal, max = MAX_BYTES): Promise<string> {
   return new Promise((resolve, reject) => {
     const len = Number(res.headers['content-length'] || 0);
-    if (len > MAX_BYTES) { res.destroy(); reject(tooLarge()); return; }
+    if (len > max) { res.destroy(); reject(tooLarge(max)); return; }
     const chunks: Buffer[] = [];
     let size = 0;
     res.on('data', (c: Buffer) => {
       size += c.length;
-      if (size > MAX_BYTES) { res.destroy(); reject(tooLarge()); return; }
+      if (size > max) { res.destroy(); reject(tooLarge(max)); return; }
       chunks.push(c);
     });
     res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
@@ -89,13 +91,13 @@ export const pinnedGet: GetRequest & ((req: Parameters<GetRequest>[0], ca?: stri
   new Promise((resolve, reject) => {
     const { url, signal } = req;
     const r = https.request({
-      hostname: hostOf(url), port: url.port || 443, path: url.pathname + url.search, method: 'GET', agent: false,
-      headers: req.headers, lookup: pinned(req.address) as never, signal, ...(ca ? { ca } : {}),
+      hostname: hostOf(url), port: url.port || 443, path: url.pathname + url.search, method: req.body === undefined ? 'GET' : 'POST', agent: false,
+      headers: req.body === undefined ? req.headers : { ...req.headers, 'Content-Length': String(Buffer.byteLength(req.body)) }, lookup: pinned(req.address) as never, signal, ...(ca ? { ca } : {}),
     }, (res) => {
       resolve({
         status: res.statusCode ?? 0,
         header: (name) => { const v = res.headers[name.toLowerCase()]; return v === undefined ? null : Array.isArray(v) ? v.join(', ') : v; },
-        text: () => readCapped(res, signal),
+        text: () => readCapped(res, signal, req.maxBytes),
         discard: () => { res.destroy(); },
       });
     });
@@ -105,11 +107,11 @@ export const pinnedGet: GetRequest & ((req: Parameters<GetRequest>[0], ca?: stri
       const code = typeof e.code === 'string' && /^[A-Z0-9_]{1,40}$/.test(e.code) ? e.code : '';
       reject(Object.assign(new Error(`Connection failed${code ? ` (${code})` : ''}`), { code }));
     });
-    r.end();
+    r.end(req.body);
   });
 
 /** The addresses of the URL's host, every one checked; the ones to connect to, IPv4 first, at most MAX_ADDRESSES. */
-async function checkedAddresses(u: URL, lookup: Lookup, internal: string[]): Promise<string[]> {
+export async function checkedAddresses(u: URL, lookup: Lookup, internal: string[]): Promise<string[]> {
   const host = hostOf(u);
   let addrs: string[];
   if (net.isIP(host)) addrs = [host];
@@ -125,7 +127,7 @@ async function checkedAddresses(u: URL, lookup: Lookup, internal: string[]): Pro
 }
 
 /** GET pinned to the first checked address that accepts the connection; only connect errors move on to the next one */
-async function getFirstReachable(get: GetRequest, addresses: string[], req: Omit<Parameters<GetRequest>[0], 'address'>): Promise<ListResponse> {
+export async function getFirstReachable(get: GetRequest, addresses: string[], req: Omit<Parameters<GetRequest>[0], 'address'>): Promise<ListResponse> {
   let last: unknown;
   for (const address of addresses) {
     if (req.signal.aborted) throw req.signal.reason;

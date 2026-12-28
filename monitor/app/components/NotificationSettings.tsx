@@ -332,6 +332,8 @@ function ThresholdsCard({ admin }: { admin: NotifyAdmin }) {
     login_failures: <Tpl text={t('nset.thr.login', { window: admin.loginWindow })} slots={{ n: box('loginFails') }} />,
     dns_failover: t('nset.thr.atOnce'),
     backup_overdue: t('nset.thr.backup'),
+    waf_update_failed: t('nset.thr.atOnce'),
+    app_vulnerability: t('nset.thr.vuln'),
   };
   return (
     <section className="card" aria-labelledby="nev-h">

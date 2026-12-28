@@ -1,6 +1,8 @@
 // Updates from the dashboard (Control › Updates): what the agent reports and which version is newer. The agent runs
 // deploy.sh on the host (monitor/control/updates.mjs); here only the checks and the view. Pure – test/updates.test.ts.
 
+import { wafVersion, wafVersionStep } from './waf-auto.ts';
+
 export const TAG_RE = /^v\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 /** base images the daily check looks at (deploy.sh --check); "Update images" brings them in */
 export const IMAGE_NAMES = ['nginx', 'fail2ban', 'acme', 'node'] as const;
@@ -20,12 +22,12 @@ const okVersion = (v: unknown): string | null => (typeof v === 'string' && VERSI
  *  state new = a rebuild of that version (e.g. Alpine fixes). null when nothing is known. */
 export function imageVersionView(state: 'new' | 'current' | 'error', v: Partial<ImageVersions> | null | undefined): { text: string; rebuild: boolean } | null {
   const running = okVersion(v?.running), latest = okVersion(v?.latest);
-  if (state === 'new' && latest && latest !== running) return { text: running ? `${running} → ${latest}` : `→ ${latest}`, rebuild: false };
+  if (state === 'new' && latest && latest !== running) return { text: running ? wafVersionStep(running, latest) : `→ ${wafVersion(latest)}`, rebuild: false };
   const shown = running ?? (state === 'current' ? latest : null);
-  return shown ? { text: shown, rebuild: state === 'new' } : null;
+  return shown ? { text: wafVersion(shown), rebuild: state === 'new' } : null;
 }
 
-export interface UpdateJob { kind: 'check' | 'install' | 'pull'; target: string | null; by: string | null; startedAt: string }
+export interface UpdateJob { kind: 'check' | 'install' | 'pull' | 'waf-auto'; target: string | null; by: string | null; startedAt: string }
 export interface UpdateStatus {
   running: boolean;
   job: UpdateJob | null;
@@ -37,6 +39,8 @@ export interface UpdateStatus {
     /** per image: version in use and in the registry (null = unknown); missing before 1.0.1 */
     imageVersions?: Partial<Record<ImageName, ImageVersions>> | null; checkedAt: string | null; failedAt?: string | null } | null;
   log: string;
+  /** nightly update of the nginx/WAF image, unchecked (parseWafAuto); missing before 1.1.3 */
+  waf?: unknown;
 }
 
 /** "v0.8.0", "v0.8.0-3-gabc", "0.8.0-demo" → [0, 8, 0]; anything else → null */
