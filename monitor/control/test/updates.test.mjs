@@ -2,6 +2,7 @@
 // Run: node --test 'monitor/control/test/*.test.mjs'
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import http from 'node:http';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
@@ -257,9 +258,10 @@ test('nightly firewall update: setting, start only with a newer image, result an
   t.after(() => { agent.kill(); srv.close(); });
   const call = (method, p, body) => fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   const up = async () => { for (let i = 0; i < 50; i++) { try { await call('GET', '/health'); return; } catch { await sleep(100); } } };
-  const until = async (fn, ms = 4000) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(50); } return false; };
+  const until = async (fn, ms = 15000) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(50); } return false; };
+  const started = () => st.created && st.updater?.State.Running; // created comes first: a State set in between would be lost
   const status = async () => (await call('GET', '/update/status')).json();
-  const again = async () => { agent.kill(); await sleep(150); st.created = null; st.updater = null; versions('new'); agent = start(); await up(); };
+  const again = async () => { const gone = once(agent, 'exit'); agent.kill(); await gone; st.created = null; st.updater = null; versions('new'); agent = start(); await up(); };
   await up();
 
   let s = await status();
@@ -270,7 +272,7 @@ test('nightly firewall update: setting, start only with a newer image, result an
   assert.equal(st.created, null, 'no newer image: nothing starts');
 
   versions('new');
-  assert.ok(await until(() => st.created), 'started by itself');
+  assert.ok(await until(started), 'started by itself');
   assert.equal(st.created.Cmd[14], '--waf-auto');
   assert.equal((await call('POST', '/mode', { mode: 'off' })).status, 409, 'nginx is being replaced');
   assert.equal((await call('POST', '/containers/cordon-nginx/restart', {})).status, 409);
@@ -289,7 +291,7 @@ test('nightly firewall update: setting, start only with a newer image, result an
   // the next night the same image is skipped (exit 0, no new result): the reason and its log stay
   writeFileSync(file('waf-update.json'), JSON.stringify({ at: '2026-01-01T04:00:00Z', code: 'trial', from: '-', to: '-' }));
   await again();
-  assert.ok(await until(() => st.created));
+  assert.ok(await until(started));
   writeFileSync(file('waf-run.log'), 'already tried\n');
   st.updater.State = { Status: 'exited', Running: false, ExitCode: 0, StartedAt: '2026-11-06T14:00:00Z' };
   assert.ok(await until(() => st.updater === null));
@@ -298,7 +300,7 @@ test('nightly firewall update: setting, start only with a newer image, result an
 
   // cut off without a result
   await again();
-  assert.ok(await until(() => st.created));
+  assert.ok(await until(started));
   writeFileSync(file('waf-run.log'), 'half\n');
   st.nginxDown = true;
   st.updater.State = { Status: 'exited', Running: false, ExitCode: 137, StartedAt: '2026-11-06T14:00:00Z' };
@@ -320,7 +322,7 @@ test('nightly firewall update: setting, start only with a newer image, result an
   // another deploy.sh was running: nothing noted, tried again soon
   writeFileSync(file('waf-update.json'), JSON.stringify({ at: '2026-01-01T04:00:00Z', code: 'trial', from: '-', to: '-' }));
   await again();
-  assert.ok(await until(() => st.created));
+  assert.ok(await until(started));
   st.created = null;
   st.updater.State = { Status: 'exited', Running: false, ExitCode: 75, StartedAt: '2026-11-06T14:00:00Z' };
   assert.ok(await until(() => st.created), 'started again');
