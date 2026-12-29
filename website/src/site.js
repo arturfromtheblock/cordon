@@ -86,7 +86,7 @@ const L_DIM = '#dedede', INK = '#121212', pin = $('#pin'), pr = rings(pin, L_DIM
 el('circle', { cx: 500, cy: 500, r: 52, fill: INK }, pin); pr.forEach((k) => k.put());
 $$('.mini').forEach((m) => { rings(m, '#cfcfcf').forEach((k, i) => { k.put(); k.c.setAttribute('stroke-width', 34); if (i === +m.dataset.on) k.c.setAttribute('stroke', INK); }); el('circle', { cx: 500, cy: 500, r: 52, fill: INK }, m); });
 const items = $$('.layers li');
-const light = (n) => { items.forEach((x, i) => x.classList.toggle('on', i === n)); pr.forEach((k, i) => { k.c.setAttribute('stroke', i === n ? INK : L_DIM); k.c.style.transition = 'stroke .4s, transform 1s cubic-bezier(.2,.9,.25,1)'; k.c.style.transformOrigin = '500px 500px'; k.c.style.transform = calm ? '' : `rotate(${(k.rot * 57.3) + (i === n ? 40 : 0) * (i % 2 ? -1 : 1)}deg)`; }); };
+const light = (n) => { items.forEach((x, i) => x.classList.toggle('on', i === n)); pr.forEach((k, i) => { k.c.setAttribute('stroke', i === n ? INK : L_DIM); k.c.style.transition = 'stroke .4s, transform 1s cubic-bezier(.2,.9,.25,1)'; k.c.style.transformOrigin = '500px 500px'; k.c.style.transform = `rotate(${(k.rot * 57.3) + (i === n && !calm ? 40 : 0) * (i % 2 ? -1 : 1)}deg)`; }); };
 light(0);
 const io2 = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) light(+e.target.dataset.i); }), { rootMargin: '-49% 0px -49% 0px' });
 items.forEach((x) => io2.observe(x));

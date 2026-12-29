@@ -67,6 +67,16 @@ function page(t) {
   </div>
 </section>
 
+<section class="grey detect" id="detection">
+  <div class="wrap">
+    <div class="dash-head"><h2 class="rv">${t.detH}</h2><p class="big rv">${t.detP}</p></div>
+    <div class="det-in">
+      <dl>${t.det.map(([n, d]) => `<div class="rv"><dt>${n}</dt><dd>${d}</dd></div>`).join('')}</dl>
+      <figure class="rv">${img('detect', 1300, l === 'en' ? 1772 : 1809, t.detAlt, ['detect-m', 780, l === 'en' ? 1172 : 1257])}</figure>
+    </div>
+  </div>
+</section>
+
 <section class="dash" id="dashboard">
   <div class="wrap">
     <div class="dash-head"><h2 class="rv">${t.dashH}</h2><p class="big rv">${t.dashP}</p></div>

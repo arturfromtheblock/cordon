@@ -59,6 +59,11 @@ section{padding-block:var(--gap)}
 .js .layers li:not(.on){opacity:.26}
 .mini{display:none}
 
+/* detection */
+.det-in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(32px,6vw,110px);align-items:start;margin-top:clamp(36px,5vw,80px)}
+.det-in dl{display:grid;gap:clamp(24px,2.4vw,36px)}.det-in dt{font-size:var(--h3);font-weight:600;letter-spacing:-.022em;line-height:1.2}.det-in dd{margin-top:8px;max-width:36em}
+.det-in figure{position:sticky;top:48px}
+
 /* dashboard */
 .dash-head{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:24px clamp(32px,6vw,110px);align-items:end}
 .globe{margin-top:clamp(36px,5vw,80px)}
@@ -155,7 +160,7 @@ footer{overflow:clip;padding-bottom:36px}
  .hero-text,.stage,.try{grid-area:auto}
  .stage{height:88vw;max-height:520px;margin:20px 0 34px}.stage svg{width:min(98vw,540px);right:auto;left:50%;top:0;transform:translate(-50%,-2%)}
  .try{max-width:none}
- .rings{padding-bottom:var(--gap)}.rings-in,.dash-head,.pair,.duo,.modes-in,.phone-in,.more-in,.foot{grid-template-columns:minmax(0,1fr)}
+ .rings{padding-bottom:var(--gap)}.rings-in,.dash-head,.det-in,.pair,.duo,.modes-in,.phone-in,.more-in,.foot{grid-template-columns:minmax(0,1fr)}
  .inst-in{grid-template-columns:minmax(0,1fr)}
  .use-l li{grid-template-columns:minmax(0,1fr)}.pin{display:none}.layers{display:grid;gap:52px}
  .layers li,.layers li:first-child,.layers li:last-child{min-height:0;display:grid;grid-template-columns:92px 1fr;column-gap:18px;align-items:center}
@@ -164,7 +169,7 @@ footer{overflow:clip;padding-bottom:36px}
  .modes-r{grid-column:1;grid-row:auto;order:-1;height:auto}.seal{width:min(80vw,460px);margin:-24px 0}
  .phones{grid-template-columns:1fr 1fr;height:94vw}.phones div:nth-child(1){margin-top:0}.phones div:nth-child(2){margin-top:14vw}.phones div:nth-child(3){display:none}
  .boxes div{grid-template-columns:1fr}.boxes{gap:32px}.safe{margin-left:0}
- .more-in h2{position:static}
+ .more-in h2,.det-in figure{position:static}
 }
 @media (max-width:560px){
  .picks button{padding:8px 12px;min-height:58px}
