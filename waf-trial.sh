@@ -84,6 +84,9 @@ fresh_copy() {
   done < "$T/mounts"
   # the applications: answered inside the container (only regular files, links are left alone)
   find "$1" -type f \( -name '*.conf' -o -name '*.template' \) -exec sed -i 's#^\([[:space:]]*set \$app_up \)http://[^;]*;#\1http://127.0.0.1:8099;#' {} +
+  # A NAS grants the rights with access lists of its own (Synology ACLs). A copy in /tmp has only the plain mode, which can lock
+  # nginx out ("Permission denied"). The copies are for the trial alone and lie in a folder only root can open.
+  chmod -R a+rwX "$1" || cant "the rights of the copies could not be set"
 }
 
 # name of each site: the first one of its file; without rendered sites the first name of DOMAIN

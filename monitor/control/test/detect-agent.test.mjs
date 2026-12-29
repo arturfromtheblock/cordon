@@ -146,7 +146,9 @@ test('detection: refused by nginx at the start – tried again until it is in fo
     assert.ok(!existsSync(path.join(a.ctl, 'ua-rules.list.conf')));
     await sleep(1200);
     bad = false;
-    for (let i = 0; i < 40 && !existsSync(path.join(a.ctl, 'ua-rules.list.conf')); i++) await sleep(100);
+    // written one after the other: wait for all of them
+    const files = ['ua-rules.list.conf', 'detect.json', ...(sites ? ['sites/app.conf'] : [])];
+    for (let i = 0; i < 40 && !files.every((f) => existsSync(path.join(a.ctl, f))); i++) await sleep(100);
     assert.match(a.read('ua-rules.list.conf'), / 3;\n/);
     assert.ok(existsSync(path.join(a.ctl, 'detect.json')));
     if (sites) assert.ok(a.read('sites/app.conf').includes('cordon_decoy_hit_app'));

@@ -27,3 +27,24 @@ exit 0
   assert.equal(fs.readFileSync(path.join(base, 'resolv'), 'utf8'), 'nameserver 127.0.0.11\n');
   assert.equal(fs.readFileSync(path.join(base, 'mode'), 'utf8').trim(), '644', 'nginx reads it as its own user');
 });
+
+test('the copies are readable for nginx whatever the rights of the originals say: a NAS grants them with its own lists, which a copy loses', () => {
+  const src = path.join(base, 'blocklist'), out = path.join(base, 'acl');
+  fs.mkdirSync(src, { mode: 0o700 }); fs.mkdirSync(out);
+  fs.writeFileSync(path.join(src, 'threat.conf'), '# none\n', { mode: 0o600 });
+  fs.symlinkSync(path.join(base, 'outside'), path.join(src, 'link'));
+  fs.writeFileSync(path.join(base, 'outside'), 'x', { mode: 0o600 });
+  fs.writeFileSync(path.join(base, 'docker'), `#!/bin/sh
+case "$*" in
+  "inspect -f {{.Image}}"*) echo old ;;
+  *"range .Mounts"*) echo "/etc/nginx/blocklist|${src}" ;;
+  "run "*) for a in "$@"; do case "$a" in *:/etc/nginx/blocklist) d="\${a%%:*}"; stat -c %a "$d" "$d/threat.conf" > "$OUT/modes" ; stat -c %a "$(dirname "$(dirname "$d")")" > "$OUT/top" ;; esac; done; exit 1 ;;
+esac
+exit 0
+`, { mode: 0o755 });
+  const r = spawnSync('sh', [path.join(ROOT, 'waf-trial.sh'), 'new'], { env: { PATH: `${base}:${process.env.PATH}`, OUT: out }, encoding: 'utf8' });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.deepEqual(fs.readFileSync(path.join(out, 'modes'), 'utf8').trim().split('\n'), ['777', '666']);
+  assert.equal(fs.readFileSync(path.join(out, 'top'), 'utf8').trim(), '700', 'on the host only root gets to the copies');
+  assert.equal(fs.statSync(path.join(base, 'outside')).mode & 0o777, 0o600, 'a link is not followed');
+});

@@ -637,7 +637,7 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ```sh
 sudo ./deploy.sh              # newest signed version
-sudo ./deploy.sh v1.2.1       # a certain version, newer or older
+sudo ./deploy.sh v1.2.2       # a certain version, newer or older
 sudo ./deploy.sh --unsigned v1.1.1   # a version, commit or branch without a valid signature
 sudo ./deploy.sh --status     # what is running, what would be new
 sudo ./deploy.sh --rebuild    # rebuild and restart everything
@@ -878,7 +878,7 @@ ausnehmen, dann unter Einstellungen › System auf „An“ stellen und `sudo ./
 
 ```sh
 sudo ./deploy.sh              # neueste signierte Version
-sudo ./deploy.sh v1.2.1       # eine bestimmte Version
+sudo ./deploy.sh v1.2.2       # eine bestimmte Version
 sudo ./deploy.sh --status     # was läuft, was wäre neu
 ```
 
