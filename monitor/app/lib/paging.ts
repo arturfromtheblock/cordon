@@ -1,5 +1,5 @@
 // Paging of the tables (requests, WAF hits, bans, ban history, server errors, error log, countries, actions, allowlist,
-// threat lists): 10 rows per page unless the person picks 25, 50, 100 or 200; numbered pages. Kept in the address
+// threat lists, ban paths): 10 rows per page unless the person picks 25, 50, 100 or 200; numbered pages. Kept in the address
 // (?page=…&per=…, a prefix per table when a page has more than one), so a link or reload shows the same page.
 // Pure – tested in test/paging.test.ts; the bar itself is components/Pager.tsx.
 

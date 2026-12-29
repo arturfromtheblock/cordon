@@ -3,7 +3,7 @@
 // would have hit in the last 24 hours) and OK or STOP: does a site need the path (lib/ban-path-check.ts). A template
 // leaves stopped paths out, and rules in force that an app needs by now are marked in the table. Every change asks for the password; the server checks the permission "ban_rules", the pattern and the
 // sites' own paths again (lib/ban-paths-run.ts). Dates and hit figures come formatted from the server.
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useT } from '@/lib/i18n/client';
 import { BP_NOTE_MAX, BP_PATH_MAX, BP_PATH_MIN } from '@/lib/ban-path-limits';
@@ -119,7 +119,8 @@ async function loadCheck(query: string): Promise<Check | null> {
   } catch { return null; }
 }
 
-export function BanPathsAdmin({ rows, presets, canEdit, max }: { rows: BpRow[]; presets: BpPresetView[]; canEdit: boolean; max: number }) {
+/** `rows`: the rules of the page shown; `paths`: all rules in force; `pager`: the bar under the table (components/Pager.tsx) */
+export function BanPathsAdmin({ rows, paths, presets, canEdit, max, pager }: { rows: BpRow[]; paths: string[]; presets: BpPresetView[]; canEdit: boolean; max: number; pager?: ReactNode }) {
   const router = useRouter();
   const { t } = useT();
   const [adding, setAdding] = useState(false);
@@ -127,10 +128,10 @@ export function BanPathsAdmin({ rows, presets, canEdit, max }: { rows: BpRow[]; 
   const [msg, setMsg] = useState<string | null>(null);
   const [groupCheck, setGroupCheck] = useState<Check | 'failed' | null>(null);
   const [needed, setNeeded] = useState<ReadonlyMap<string, string>>(new Map());
-  const full = rows.length >= max;
+  const full = paths.length >= max;
 
   // the rules in force, checked after the page is there (reading the apps can take a few seconds)
-  const inForce = rows.map((r) => r.path).join(' ');
+  const inForce = paths.join(' ');
   useEffect(() => {
     let live = true;
     void loadCheck('check=rules').then((c) => { if (live && c) setNeeded(new Map(c.stops.map((s) => [s.path, s.text]))); });
@@ -144,6 +145,9 @@ export function BanPathsAdmin({ rows, presets, canEdit, max }: { rows: BpRow[]; 
     void loadCheck(`group=${encodeURIComponent(groupId)}`).then((c) => { if (live) setGroupCheck(c ?? 'failed'); });
     return () => { live = false; };
   }, [groupId]);
+  // a rule an app needs by now must not hide on another page of the table
+  const shown = new Set(rows.map((r) => r.path));
+  const elsewhere = [...needed.keys()].filter((p) => !shown.has(p));
   const stopped = new Set(groupCheck && groupCheck !== 'failed' ? groupCheck.stops.map((s) => s.path) : []);
 
   const change = async (payload: Record<string, unknown>, done: string | ((d: Record<string, unknown>) => string)) => {
@@ -189,6 +193,12 @@ export function BanPathsAdmin({ rows, presets, canEdit, max }: { rows: BpRow[]; 
         ) : undefined}
         onConfirm={(password) => change({ op: 'preset', group: group?.id, password }, (d) => t('bp.presetAdded', { n: Number(d.added) || 0 }) + (Number(d.skipped) > 0 ? ` ${t('bp.presetSkipped', { n: Number(d.skipped) })}` : ''))} />
 
+      {elsewhere.length ? (
+        <div className="uar-preview" role="status">
+          <span>{t('bp.check.elsewhere')}</span>
+          {elsewhere.map((p) => <span key={p}><span className="badge bad">{t('bp.check.stop')}</span> <span className="mono">{p}</span> – {needed.get(p)}</span>)}
+        </div>
+      ) : null}
       {rows.length === 0 ? <p className="empty">{t('bp.empty')}</p> : (
         <table className="t stack uar-t">
           <thead><tr><th>{t('bp.colPath')}</th><th className="right">{t('bp.colHits')}</th><th>{t('bp.colNote')}</th><th>{t('bp.colAdded')}</th>{canEdit ? <th /> : null}</tr></thead>
@@ -213,6 +223,7 @@ export function BanPathsAdmin({ rows, presets, canEdit, max }: { rows: BpRow[]; 
           </tbody>
         </table>
       )}
+      {pager}
 
       {canEdit ? (
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 14px' }}>

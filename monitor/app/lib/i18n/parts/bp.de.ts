@@ -44,6 +44,7 @@ export const deBp: Record<keyof typeof enBp, string> = {
   'bp.check.groupOk': '{n} Pfade braucht keine Site – sie werden übernommen.',
   'bp.check.force': 'Trotzdem hinzufügen – ich bin sicher, dass kein Besucher diesen Pfad braucht',
   'bp.check.gaps': 'Ohne Liste der eigenen Seiten: {sites}. Dort entscheiden die Einstellungen der Site und das Anfragen-Protokoll.',
+  'bp.check.elsewhere': 'Diese Regeln auf anderen Seiten der Tabelle braucht inzwischen eine App:',
   'bp.check.unsure': 'Im Anfragen-Protokoll stehen zu viele verschiedene Pfade – nicht alle konnten geprüft werden.',
   'bp.stop.route': '{path} ist eine Seite oder ein API-Pfad der App ({site}).',
   'bp.stop.log': 'Die App hat {path} auf {site} mit Inhalt beantwortet ({n}-mal im Anfragen-Protokoll).',

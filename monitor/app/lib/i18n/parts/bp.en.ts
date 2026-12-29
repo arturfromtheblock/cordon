@@ -42,6 +42,7 @@ export const enBp = {
   'bp.check.groupOk': '{n} paths no site needs – they are added.',
   'bp.check.force': 'Add it anyway – I am sure no visitor needs this path',
   'bp.check.gaps': 'Without a list of the app\'s own pages: {sites}. There the settings of the site and the request log decide.',
+  'bp.check.elsewhere': 'An app needs these rules on other pages of the table by now:',
   'bp.check.unsure': 'The request log holds too many different paths – not all could be checked.',
   'bp.stop.route': '{path} is a page or an API path of the app ({site}).',
   'bp.stop.log': 'The app answered {path} on {site} with content ({n} times in the request log).',

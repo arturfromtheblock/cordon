@@ -65,6 +65,8 @@ export default async function Bans({ searchParams }: { searchParams: Promise<Rec
   // ban paths: also only on their own tab
   const onPaths = tab === BP_TAB;
   const bpSet = onPaths ? await readBanPaths(agent) : 'unavailable';
+  // newest first: what was just added is on the first page
+  const bpPage = pageSlice(bpSet === 'unavailable' ? [] : [...bpSet.rules].reverse(), parsePaging(sp, 'b'));
   const bpHits = bpSet === 'unavailable' ? null : bpRuleHits(db(), bpSet.rules, Date.now());
   const stagesLine = `${t('bans.stages', { a: fMinutes(st[0], t), b: fMinutes(st[1], t), c: fMinutes(st[2], t) })}${pol.policy.recidive.enabled ? ` ${t('bans.recidive', { count: pol.policy.recidive.count, days: pol.policy.recidive.days })}` : ''}`;
   return (
@@ -211,9 +213,10 @@ export default async function Bans({ searchParams }: { searchParams: Promise<Rec
           <section className="card" aria-label={t('bp.title')}>
             {bpSet === 'unavailable' || bpHits === null ? <p className="note">{t('bp.unavailable')}</p> : (
               <>
-                <BanPathsAdmin canEdit={canRules} max={MAX_BAN_PATHS}
+                <BanPathsAdmin canEdit={canRules} max={MAX_BAN_PATHS} paths={bpSet.rules.map((r) => r.path)}
+                  pager={<Pager page={bpPage.page} sp={sp} k="b" label={t('bp.title')} />}
                   presets={BP_PRESETS.map((p) => ({ id: p.id, label: t(p.labelKey), missing: bpPresetMissing(p, bpSet.rules) }))}
-                  rows={bpSet.rules.map((r) => {
+                  rows={bpPage.rows.map((r) => {
                     const at = r.at ? Date.parse(r.at) : NaN;
                     return { path: r.path, note: r.note, hits: n(bpHits.byRule.get(r.path.toLowerCase()) ?? 0),
                       added: [r.by, Number.isNaN(at) ? '' : f.day(at)].filter(Boolean).join(' · ') || '–' };

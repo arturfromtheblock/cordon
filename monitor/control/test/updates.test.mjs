@@ -307,6 +307,16 @@ test('nightly firewall update: setting, start only with a newer image, result an
   assert.equal(s.waf.result.code, 'other'); assert.equal(s.waf.log, 'half\n');
   assert.equal(st.nginxDown, false, 'nginx was left stopped: started again');
 
+  // "Update images" by hand was refused as well: message and log belong to the same run
+  st.updater = null; st.created = null;
+  assert.equal((await call('POST', '/update/pull', {})).status, 202);
+  writeFileSync(file('update.log'), 'by hand\n');
+  writeFileSync(file('waf-update.json'), JSON.stringify({ at: new Date().toISOString(), code: 'trial', from: '-', to: '-' }));
+  st.updater.State = { Status: 'exited', Running: false, ExitCode: 1, StartedAt: '2026-11-06T14:00:00Z' };
+  assert.ok(await until(() => st.updater === null));
+  s = await status();
+  assert.equal(s.waf.result.code, 'trial'); assert.equal(s.waf.log, 'by hand\n');
+
   // another deploy.sh was running: nothing noted, tried again soon
   writeFileSync(file('waf-update.json'), JSON.stringify({ at: '2026-01-01T04:00:00Z', code: 'trial', from: '-', to: '-' }));
   await again();

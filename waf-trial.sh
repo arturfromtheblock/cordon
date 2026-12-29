@@ -60,7 +60,11 @@ server {
     location / { proxy_pass http://127.0.0.1:8099; }
 }
 CONF
-chmod 644 "$T/trial.conf"
+# Without a network Docker hands the container the resolv.conf of the host. The image reads it with "cut" at the first space
+# and takes a line with a tab for a server called "nameserver" – nginx then refuses to start (Synology writes tabs). So it gets
+# the line the running nginx has: Docker's own resolver. Nothing asks it here.
+echo 'nameserver 127.0.0.11' > "$T/resolv.conf"
+chmod 644 "$T/trial.conf" "$T/resolv.conf"
 
 # fresh_copy DIR → a copy of everything the container may write to or that names an application; DIR.args = its mounts
 fresh_copy() {
@@ -120,7 +124,7 @@ run() {
   fresh_copy "$dir"
   hosts "$dir"
   set -- docker run -d --name "$NAME" --network none --cap-drop ALL --cap-add NET_BIND_SERVICE --pids-limit 512 --env-file "$T/env" \
-    -v "$T/trial.conf:/etc/nginx/conf.d/zzz-trial.conf:ro"
+    -v "$T/trial.conf:/etc/nginx/conf.d/zzz-trial.conf:ro" -v "$T/resolv.conf:/etc/resolv.conf:ro"
   while IFS= read -r m; do set -- "$@" -v "$m"; done < "$dir.args"
   "$@" "$img" >/dev/null || return 1
   t0=$(date +%s)

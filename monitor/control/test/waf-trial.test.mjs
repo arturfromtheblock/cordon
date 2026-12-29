@@ -1,0 +1,29 @@
+// waf-trial.sh: what the trial container is started with. The trial itself needs a real Docker; here a small stand-in
+// notes the call and lets the start fail.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const ROOT = new URL('../../../', import.meta.url).pathname;
+let base;
+before(() => { base = fs.mkdtempSync(path.join(os.tmpdir(), 'cordon-trial-test-')); });
+after(() => fs.rmSync(base, { recursive: true, force: true }));
+
+test('the trial brings its own resolv.conf: without a network Docker hands in the one of the host, and the image stumbles over a tab in it', () => {
+  fs.writeFileSync(path.join(base, 'docker'), `#!/bin/sh
+case "$*" in
+  "inspect -f {{.Image}}"*) echo old ;;
+  *"range .Mounts"*) echo "/etc/nginx/nginx-extra|/nowhere" ;;
+  "run "*) echo "$*" > "$OUT/run"; for a in "$@"; do case "$a" in *:/etc/resolv.conf:ro) cp "\${a%%:*}" "$OUT/resolv"; stat -c %a "\${a%%:*}" > "$OUT/mode" ;; esac; done; exit 1 ;;
+esac
+exit 0
+`, { mode: 0o755 });
+  const r = spawnSync('sh', [path.join(ROOT, 'waf-trial.sh'), 'new'], { env: { PATH: `${base}:${process.env.PATH}`, OUT: base }, encoding: 'utf8' });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(fs.readFileSync(path.join(base, 'run'), 'utf8'), /--network none/);
+  assert.equal(fs.readFileSync(path.join(base, 'resolv'), 'utf8'), 'nameserver 127.0.0.11\n');
+  assert.equal(fs.readFileSync(path.join(base, 'mode'), 'utf8').trim(), '644', 'nginx reads it as its own user');
+});

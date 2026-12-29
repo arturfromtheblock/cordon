@@ -1207,6 +1207,7 @@ async function reconcileUpdate() {
   const exitCode = ran && Number.isInteger(c.State.ExitCode) ? c.State.ExitCode : null;
   if (job) {
     const ok = exitCode === 0;
+    const noted = async () => { const n = parseWafNote(await readJson(WAF_NOTE)); return n && Date.parse(n.at) >= Date.parse(job.startedAt) - 1000 ? n : null; };
     if (job.kind === 'check') {
       // a version check only updates the list (a failed one keeps the old list and says when it failed)
       const v = parseTags(await readRegular(CHECK_LOG).catch(() => ''));
@@ -1223,7 +1224,6 @@ async function reconcileUpdate() {
     } else if (job.kind === 'waf-auto') {
       // deploy.sh notes its own result. None and ok = there was nothing to do (that log must not replace the one that explains
       // the last result); none and failed = cut off
-      const noted = async () => { const n = parseWafNote(await readJson(WAF_NOTE)); return n && Date.parse(n.at) >= Date.parse(job.startedAt) - 1000 ? n : null; };
       if (exitCode === EXIT_BUSY) wafTried = 0;   // a deploy.sh started by hand was running: the next look tries again
       else if (!ok && !(await noted())) {
         await startNginx();
@@ -1233,6 +1233,8 @@ async function reconcileUpdate() {
       if (n) await writeAtomic(WAF_LOG, cleanUpdateLog(await readRegular(WAF_RUN_LOG).catch(() => '')), 0o600);
       if (n?.code === 'ok') await recheckVersions();
     } else {
+      // it may have brought or refused a firewall image, too: the log shown with that result is the one of this run
+      if (await noted()) await writeAtomic(WAF_LOG, cleanUpdateLog(await readRegular(UPDATE_LOG).catch(() => '')), 0o600);
       await recheckVersions();
       await writeAtomic(UPDATE_LAST, JSON.stringify({ ...job, finishedAt: c?.State?.FinishedAt ?? new Date().toISOString(), exitCode, ok }, null, 2), 0o600);
     }
