@@ -1,0 +1,147 @@
+# Ready-made images of the dashboard and its agent for every version tag: ghcr.io/arturfromtheblock/cordon-monitor and -control.
+# deploy.sh uses them only with READY_IMAGES=1 in .env, and only when their signature names this file, the version tag and the commit of the tag (verify-image.sh).
+# Do not rename this file: older versions would refuse the images of every newer one.
+#
+# Only the job "publish" may write packages and sign; it runs no code of the packages the images are made of. Before it,
+# the tag must be signed by the maintainer and all tests must pass. The tag check is a safety net against slips: the one that
+# counts runs on each server, with the key list of the version installed there.
+# Once, after the first run: make both packages public (Packages › cordon-… › Package settings › Change visibility).
+name: Release images
+on:
+  push:
+    tags: ['v*']
+permissions: {}
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  REPO: ghcr.io/arturfromtheblock
+jobs:
+  check:
+    name: The tag is signed
+    if: github.repository == 'arturfromtheblock/cordon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # the tag object with its signature: checkout may leave only the commit under the name of the tag
+      - run: |
+          git fetch -q --force --depth=1 origin "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          commit=$(sh ./verify-release.sh "$GITHUB_REF_NAME")
+          test "$commit" = "$(git rev-parse HEAD)"
+  test:
+    name: Tests
+    needs: check
+    permissions:
+      contents: read
+    uses: ./.github/workflows/test.yml
+  build:
+    name: Build ${{ matrix.arch }}
+    needs: check
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      amd64: ${{ steps.build.outputs.amd64 }}
+      arm64: ${{ steps.build.outputs.arm64 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # the same command as in deploy.sh, plus where it comes from. The checksums go to "publish" on their own way: the
+      # tests run in the same workflow and could otherwise swap the uploaded files
+      - name: Build
+        id: build
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir out
+          for n in monitor:app control:control; do
+            name=cordon-${n%%:*}
+            docker build --pull --build-arg APP_VERSION="$GITHUB_REF_NAME" --label cordon.version="$GITHUB_REF_NAME" \
+              --label org.opencontainers.image.title="$name" --label org.opencontainers.image.version="$GITHUB_REF_NAME" \
+              --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
+              --label org.opencontainers.image.revision="$(git rev-parse HEAD)" -t "$name:release" "monitor/${n#*:}"
+            docker save -o "out/$name.tar" "$name:release"
+          done
+          echo "$ARCH=$(cd out && sha256sum cordon-monitor.tar cordon-control.tar | base64 -w 0)" >> "$GITHUB_OUTPUT"
+      - name: The agent image has the tools for signatures and backups
+        run: docker run --rm --network none cordon-control:release sh -c 'command -v ssh-keygen && command -v age-keygen && age --version'
+      - name: The dashboard starts and answers with its version
+        run: |
+          docker run -d --name monitor --network none cordon-monitor:release
+          for i in $(seq 30); do
+            docker exec monitor wget -qO- http://127.0.0.1/api/health | grep -F "\"version\":\"$GITHUB_REF_NAME\"" && exit 0
+            echo "not yet ($i)"; sleep 2
+          done
+          docker logs --tail 30 monitor; exit 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.arch }}
+          path: out
+          retention-days: 1
+          compression-level: 1
+  publish:
+    name: Publish and sign
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: in
+      - name: These are the files of the job "build"
+        env:
+          AMD64: ${{ needs.build.outputs.amd64 }}
+          ARM64: ${{ needs.build.outputs.arm64 }}
+        run: |
+          for a in "amd64 $AMD64" "arm64 $ARM64"; do
+            sums=$(printf '%s' "${a#* }" | base64 -d)
+            test "$(printf '%s\n' "$sums" | grep -c .)" = 2
+            (cd "in/images-${a%% *}" && printf '%s\n' "$sums" | sha256sum -c --strict -)
+          done
+      - name: Sign in to ghcr.io
+        env:
+          TOKEN: ${{ github.token }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      # order: push without a name, sign, check like a server does, and only then give both images their version name –
+      # a server never sees one that is not signed yet
+      - name: Push, sign, check, name
+        run: |
+          commit=$(git rev-parse HEAD)
+          cosign=$(sed -n 's/^COSIGN=//p' verify-image.sh)
+          # the packages are private until somebody makes them public: the check signs in, too
+          CORDON_COSIGN_OPTS="--user $(id -u) -e DOCKER_CONFIG=/auth -v $HOME/.docker/config.json:/auth/config.json:ro"
+          export CORDON_COSIGN_OPTS
+          refs=""
+          for name in cordon-monitor cordon-control; do
+            digest=$(sh .github/push-image.sh "$REPO/$name" "$GITHUB_REF_NAME" "$commit" "in/images-amd64/$name.tar" "in/images-arm64/$name.tar")
+            # shellcheck disable=SC2086
+            docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp -e HOME=/tmp $CORDON_COSIGN_OPTS \
+              -e ACTIONS_ID_TOKEN_REQUEST_URL -e ACTIONS_ID_TOKEN_REQUEST_TOKEN "$cosign" sign --yes --oidc-provider github-actions "$REPO/$name@$digest"
+            sh ./verify-image.sh "$REPO/$name@$digest" "$GITHUB_REF_NAME" "$commit"
+            refs="$refs $name@$digest"
+          done
+          for r in $refs; do
+            skopeo copy -q --all --preserve-digests "docker://$REPO/$r" "docker://$REPO/${r%%@*}:$GITHUB_REF_NAME"
+            echo "- \`$REPO/$r\`" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - if: always()
+        run: docker logout ghcr.io

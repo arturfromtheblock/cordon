@@ -23,7 +23,7 @@ const run = (script, args = [], o = {}) => { const r = spawnSync('sh', [path.joi
 const conf = (t = target, r = pub) => put('data/agent/backup.env', `RECIPIENT=${r}\nTARGET=${t}\nSINCE=2026-01-01T00:00:00Z\n`);
 const files = (d = target) => fs.readdirSync(d).sort();
 const state = (n) => { try { return JSON.parse(read('data/agent', n)); } catch { return null; } };
-const SCRIPTS = ['backup.sh', 'restore.sh', 'monitor/db-export.mjs', 'monitor/db-check.mjs', 'fail2ban/db-export.py', 'fail2ban/jail.d/cordon.local', 'monitor/control/backup-store.sh', 'monitor/control/Dockerfile'];
+const SCRIPTS = ['backup.sh', 'restore.sh', 'monitor/db-export.mjs', 'monitor/db-check.mjs', 'monitor/login-export.mjs', 'fail2ban/db-export.py', 'fail2ban/jail.d/cordon.local', 'monitor/control/backup-store.sh', 'monitor/control/Dockerfile'];
 const fresh = (name) => { const d = path.join(base, name); for (const f of SCRIPTS) { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.copyFileSync(path.join(ROOT, f), path.join(d, f)); } return d; };
 
 before(() => {
@@ -55,18 +55,19 @@ if [ "$1" = run ]; then
   shift; entry=; out=
   while [ $# -gt 0 ]; do case $1 in
     --rm|-i|--read-only) shift ;;
-    --name|--network|--cap-drop|--cap-add|--security-opt|--tmpfs) shift 2 ;;
+    --name|--network|--user|--cap-drop|--cap-add|--security-opt|--tmpfs) shift 2 ;;
     --mount) out=\${2#*source=}; out=\${out%%,target=*}; shift 2 ;;
     --entrypoint) entry=$2; shift 2 ;;
     *) break ;;
   esac; done
   shift
-  t=$(mktemp -d "$BASE/tmp.XXXXXX"); export CORDON_OUT="$out" CORDON_TMP="$t"
+  t=$(mktemp -d "$BASE/tmp.XXXXXX"); export CORDON_OUT="$out" CORDON_TMP="$t" STATE_DIR="$out" TMP_DIR="$t"
   if [ -n "$SENDER_DIES" ] && [ "$3" = store ]; then head -c 3000 | "$entry" "$@"; rc=$?; else "$entry" "$@"; rc=$?; fi
   rm -rf "\${t:?}"; exit $rc
 fi
 exit 1`.replaceAll('\\$', '$'));
   stub('id', '[ "$1" = -u ] && { echo 0; exit 0; }; exec /usr/bin/id "$@"');
+  stub('chown', 'echo "$*" >> "$HOME/chown.log"'); // giving files away needs root
   env = { PATH: `${bin}:${process.env.PATH}`, HOME: base, BASE: base, TMPDIR: base, DATA_DIR: p('monitor/data'), F2B_DB: p('data/fail2ban/db/fail2ban.sqlite3') };
   const k = execFileSync('age-keygen', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   key = k.match(/^AGE-SECRET-KEY-1\S+$/m)[0]; pub = k.match(/age1\S+/)[0];
@@ -79,6 +80,7 @@ exit 1`.replaceAll('\\$', '$'));
   put('fail2ban/jail.d/zz-policy.local', '[x]\n', 0o644);
   put('data/control/sites.json', '{"sites":[]}', 0o644);
   put('data/agent/cert-state.json', '{}'); put('data/agent/update-job.json', '{"kind":"install"}'); put('data/agent/update.log', 'x');
+  put('data/agent/dns.json', '{"provider":"desec"}'); fs.mkdirSync(p('data/acme'), { mode: 0o700 }); // access to the DNS provider: root only, also after a restore
   put('data/acme/account.conf', "ACCOUNT_EMAIL='x'\n"); put('data/certs/fullchain.pem', 'CERT'); put('data/certs/monitor/privkey.pem', 'KEY');
   put('data/sitecerts/shop/fullchain.pem', 'CERT2'); put('data/ingest/shop/server.key', 'KEY2'); put('data/blocklist/manual.conf', '198.51.100.7 1;\n', 0o644);
   // a folder name with a line break: in a list of names it would read "data/control"
@@ -94,6 +96,10 @@ exit 1`.replaceAll('\\$', '$'));
     INSERT INTO users VALUES (1, 'a@example.com'), (2, 'b@example.com'); INSERT INTO passkeys VALUES ('k', 1); INSERT INTO roles VALUES (1, 'Admin');
     INSERT INTO sessions VALUES ('s'); INSERT INTO requests VALUES (1, '/x?token=in-request'); INSERT INTO later_table VALUES ('kept');`);
   d.close();
+  // the sign-in service: settings and people as files, passkeys as a copy of its database
+  put('data/agent/login.json', '{"mail":{"pass":"secret-mail"}}'); put('data/login/config/configuration.yml', '{"x":1}\n', 0o640); put('data/login/config/users.yml', '{"users":{}}\n');
+  fs.mkdirSync(p('data/login/state')); const l = new DatabaseSync(p('data/login/state/db.sqlite3')); l.exec("CREATE TABLE webauthn_credentials(username TEXT); INSERT INTO webauthn_credentials VALUES ('anna')"); l.close();
+  fs.mkdirSync(p('data/login/run'));
   fs.mkdirSync(p('data/fail2ban/db'), { recursive: true });
   const f = new DatabaseSync(p('data/fail2ban/db/fail2ban.sqlite3')); f.exec("CREATE TABLE bips(ip TEXT); INSERT INTO bips VALUES ('198.51.100.9')"); f.close();
 });
@@ -112,7 +118,7 @@ test('a backup: one encrypted file, readable only with the private key, no lefto
   const [name] = files(); assert.equal(files().length, 1); assert.match(name, /^cordon-\d{8}-\d{6}\.age$/);
   const raw = fs.readFileSync(path.join(target, name), 'latin1');
   assert.match(raw, /^age-encryption\.org\/v1/);
-  for (const s of ['token-stack', 'secret-monitor', 'a@example.com']) assert.ok(!raw.includes(s), s);
+  for (const s of ['token-stack', 'secret-monitor', 'secret-mail', 'a@example.com']) assert.ok(!raw.includes(s), s);
   assert.deepEqual(fs.readdirSync(p('data/.cordon-work')), []);
   const ok = state('backup-ok.json'); assert.equal(ok.file, name); assert.equal(ok.size, fs.statSync(path.join(target, name)).size); assert.ok(Date.now() - Date.parse(ok.at) < 60000);
 });
@@ -142,12 +148,14 @@ test('restore: refused where Cordon is set up; complete in a fresh copy', { skip
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /no network interface "nope0"/);
   const same = ['.env', 'monitor/.env', 'docker-compose.override.yml', 'own pages/set/__error-403.html', 'fail2ban/jail.d/zz-policy.local', 'data/control/sites.json',
-    'data/agent/cert-state.json', 'data/acme/account.conf', 'data/certs/fullchain.pem', 'data/certs/monitor/privkey.pem',
-    'data/sitecerts/shop/fullchain.pem', 'data/ingest/shop/server.key', 'data/blocklist/manual.conf'];
+    'data/agent/cert-state.json', 'data/agent/dns.json', 'data/acme/account.conf', 'data/certs/fullchain.pem', 'data/certs/monitor/privkey.pem',
+    'data/sitecerts/shop/fullchain.pem', 'data/ingest/shop/server.key', 'data/blocklist/manual.conf',
+    'data/agent/login.json', 'data/login/config/configuration.yml', 'data/login/config/users.yml'];
   for (const f of same) {
     assert.equal(fs.readFileSync(path.join(dir, f), 'utf8'), read(f), f);
     assert.equal(fs.statSync(path.join(dir, f)).mode, fs.statSync(p(f)).mode, f);
   }
+  assert.equal(fs.statSync(path.join(dir, 'data/acme')).mode & 0o777, 0o700);
   const since = fs.readFileSync(path.join(dir, 'data/agent/backup.env'), 'utf8').match(/^SINCE=(.*)$/m)[1];
   assert.ok(Date.now() - Date.parse(since) < 60000, 'the message about missing backups counts from the restore');
   for (const f of ['data/agent/update-job.json', 'data/agent/update.log', 'data/agent/backup-ok.json', 'data/logs', 'data/geo']) assert.ok(!fs.existsSync(path.join(dir, f)), f);
@@ -160,7 +168,20 @@ test('restore: refused where Cordon is set up; complete in a fresh copy', { skip
   assert.throws(() => d.exec("INSERT INTO users(email) VALUES ('A@example.com')"), /UNIQUE/); // rules and indexes came along
   d.close();
   const f = new DatabaseSync(path.join(dir, 'data/fail2ban/db/fail2ban.sqlite3')); assert.equal(f.prepare('SELECT ip FROM bips').get().ip, '198.51.100.9'); f.close();
+  const l = new DatabaseSync(path.join(dir, 'data/login/state/db.sqlite3')); assert.equal(l.prepare('SELECT username FROM webauthn_credentials').get().username, 'anna'); l.close();
+  assert.equal(fs.statSync(path.join(dir, 'data/login/state/db.sqlite3')).mode & 0o777, 0o600); assert.match(fs.readFileSync(path.join(base, 'chown.log'), 'utf8'), /^8201:101 data\/login\/state\/db\.sqlite3 data\/login\/state$/m);
+  assert.ok(!fs.existsSync(path.join(dir, 'data/login/run')), 'the socket is not part of it');
   assert.deepEqual(fs.readdirSync(path.join(dir, 'data/.cordon-work')), []);
+});
+
+test('sign-in service: a database that cannot be copied is named, the backup is made without it', { skip }, () => {
+  const db = p('data/login/state/db.sqlite3'), was = fs.readFileSync(db);
+  for (const plant of [() => fs.writeFileSync(db, 'broken'.repeat(200)), () => fs.symlinkSync('/etc/passwd', db)]) {
+    fs.rmSync(db); plant();
+    const r = run('backup.sh'); assert.equal(r.code, 0, r.out); assert.match(r.out, /NOTE: the database of the sign-in service/);
+  }
+  fs.rmSync(db); fs.writeFileSync(db, was);
+  assert.doesNotMatch(run('backup.sh').out, /NOTE: the database/);
 });
 
 test('wrong key, damaged file, another file: refused with the reason, nothing changed', { skip }, () => {

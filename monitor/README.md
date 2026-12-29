@@ -165,7 +165,8 @@ log. Errors are `{error}` in neutral English without paths; validation errors ad
 | `GET /routes` | pages and API paths of the app behind each site, from the route lists a Next.js build keeps (`control/routes.mjs`), read the same way; new ban paths are checked against them; kept for a minute |
 | `POST /sites/cert`, `GET /sites/cert-jobs` | certificate job per site (one at a time, 10 min timeout) |
 | `POST /sites/ingest-files`, `/sites/ingest-token`, `/sites/ingest-adopt` | API ingest files and token per site |
-| `GET\|POST /acme` | Let's Encrypt e-mail and ACME alias |
+| `GET\|POST /acme` | Let's Encrypt e-mail and ACME alias; GET adds the DNS provider and which access fields are set, never a value |
+| `POST /acme/dns`, `POST /acme/dns/remove` | DNS provider for new certificates with its access (`data/agent/dns.json`, 0600); remove an access |
 | `GET\|POST /stack`, `POST /stack/discard` | system settings waiting for `setup.sh --apply` (`data/agent/stack.env`) |
 
 Files are written atomically and never through symlinks (`writeAtomic`, `readRegular`); writes that touch nginx are

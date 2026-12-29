@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { SettingsNav } from '@/components/SettingsNav';
 import path from 'node:path';
-import { currentSessionId, pageUser, MIN_PASSWORD } from '@/lib/auth';
+import { clientIp, currentSessionId, pageUser, MIN_PASSWORD } from '@/lib/auth';
 import { ingestStatus } from '@/lib/ingest';
 import { db, get, setting, DATA_DIR } from '@/lib/db';
 import { PasswordForm } from '@/components/PasswordForm';
@@ -36,6 +36,8 @@ import { backupView } from '@/lib/backup';
 import { BackupSettings } from '@/components/BackupSettings';
 import { AGENT, call, type AcmeReport, type StackReport } from '@/lib/sites-client';
 import { SystemSettings } from '@/components/SystemSettings';
+import { LocalNetsSettings } from '@/components/LocalNetsSettings';
+import { localNetsView, type LocalNetsReport } from '@/lib/local-nets';
 import { PasswordPromptSettings } from '@/components/PasswordPromptSettings';
 import { stepUpSkip } from '@/lib/stepup-store';
 import { WafAutoSettings } from '@/components/WafAutoSettings';
@@ -55,6 +57,13 @@ import { lastDeliveries, modeChanges, recentNotifications } from '@/lib/notify/r
 import { lastView, recentView } from '@/lib/notify/view';
 import { LOGIN_WINDOW_MIN } from '@/lib/notify/rules';
 import { readSitesFile } from '@/lib/sites-view';
+import { AppLoginSettings } from '@/components/AppLogin';
+import { loadAppLogin } from '@/lib/app-login-server';
+import Link from 'next/link';
+import { ChecksSettings } from '@/components/ChecksSettings';
+import { vulnCheckOn } from '@/lib/vulns-store';
+import { readSetup } from '@/lib/setup-state';
+import { setupHref } from '@/lib/setup-steps';
 
 export const dynamic = 'force-dynamic';
 
@@ -71,6 +80,7 @@ const TABS = [
   { key: 'people', admin: true },
   { key: 'roles', admin: true },
   { key: 'invitations', admin: true },
+  { key: 'apps', admin: true },
   { key: 'countries', admin: false },
   { key: 'system', admin: true },
   { key: 'backup', admin: true },
@@ -104,6 +114,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
           <div className="settings-sec"><h2 style={{ fontSize: 24 }}>{t(tabLabel(tab))}</h2><p className="lead">{lead(tab)}</p></div>
           {tab === 'account' ? await AccountTab(me) : null}
           {tab === 'people' || tab === 'roles' || tab === 'invitations' ? AdminTab(tab, me, T) : null}
+          {tab === 'apps' && isAdmin ? <AppLoginSettings v={await loadAppLogin(T)} /> : null}
           {tab === 'countries' ? CountriesTab(perms, T) : null}
           {tab === 'system' ? await SystemTab(me, T) : null}
           {tab === 'backup' ? await BackupTab(me, T) : null}
@@ -223,22 +234,37 @@ function CountriesTab(perms: Me['perms'], { t, locale }: T) {
 async function SystemTab(me: Me, T: T) {
   const { t } = T;
   if (!me.perms.has('admin')) return null;
-  const [stack, acme] = await Promise.all([
+  const [stack, acme, nets, myIp] = await Promise.all([
     call<StackReport>(agent, 'GET', AGENT.stack, undefined, t),
     call<AcmeReport>(agent, 'GET', AGENT.acme, undefined, t),
+    call<LocalNetsReport>(agent, 'GET', AGENT.localNets, undefined, t),
+    clientIp(),
   ]);
   const m = monitorSettingsView();
+  const cur = stack.ok ? stack.data.current : null;
+  const text = (x: unknown) => (typeof x === 'string' ? x : '');
+  const netsView = nets.ok ? localNetsView(nets.data, { localNets: text(cur?.LOCAL_NETS), vpnPrefixes: m.vpnPrefixes, me: myIp || null, lan: text(cur?.LAN_SUBNET) || null }) : null;
   const d = db();
   const fo = readFailoverConfig(d);
   const fw = readForward(d);
-  const waf = parseWafAuto((await updateStatus(true))?.waf);
+  const up = await updateStatus(true);
+  const waf = parseWafAuto(up?.waf);
+  const setup = readSetup(d);
   const foView = failoverView(fo, readFailoverState(d), hasFailoverToken(d), secretKeyOk(), T);
   return (
+    <>
+    <section className="card" aria-labelledby="setup-h">
+      <div className="card-head"><h3 id="setup-h">{t('setup.card.title')}</h3>{setup.state ? <span className="faint small">{t(`setup.card.state.${setup.state}`)}</span> : null}</div>
+      <p className="muted small" style={{ margin: 0 }}>{t('setup.card.text')}</p>
+      <div><Link href={setup.state === 'open' || setup.state === 'later' ? '/setup' : setupHref('language')} className="btn">{t('setup.card.open')}</Link></div>
+    </section>
     <SystemSettings stack={stack.ok ? stack.data : null} stackError={stack.ok ? null : stack.json.error}
       acme={acme.ok ? acme.data : null} acmeError={acme.ok ? null : acme.json.error}
-      monitor={{ vpnPrefixes: m.vpnPrefixes, keepRequestsDays: m.keepRequestsDays, keepEventsDays: m.keepEventsDays, homeCountry: m.homeCountry, ownAddresses: m.ownAddresses, defaults: m.defaults, stored: m.stored,
+      monitor={{ keepRequestsDays: m.keepRequestsDays, keepEventsDays: m.keepEventsDays, homeCountry: m.homeCountry, ownAddresses: m.ownAddresses, defaults: m.defaults, stored: m.stored,
         homeAuto: homeCountry(mapTraffic(getRange('7d')), m.defaults.homeCountry, readGeoPolicy()) }}
-      logs={readLogsView()} firewall={<WafAutoSettings key={waf ? 'on' : 'off'} v={waf ? wafAutoView(waf, T) : null} />} forward={<ForwardSettings key={`f-${JSON.stringify(fw)}`} v={forwardView(fw, readForwardState(d), backlog(d), T)} />} failover={<FailoverSettings key={JSON.stringify(fo)} v={foView} />} prompt={<PasswordPromptSettings key={stepUpSkip().join(' ')} skip={stepUpSkip()} />} />
+      localNets={<LocalNetsSettings v={netsView} error={nets.ok ? null : nets.json.error} />}
+      logs={readLogsView()} firewall={<><WafAutoSettings key={waf ? 'on' : 'off'} v={waf ? wafAutoView(waf, T) : null} /><ChecksSettings key={`${up?.autoCheck}-${vulnCheckOn(d)}`} updates={up?.autoCheck ?? null} vulns={vulnCheckOn(d)} wafAuto={waf?.enabled === true} /></>} forward={<ForwardSettings key={`f-${JSON.stringify(fw)}`} v={forwardView(fw, readForwardState(d), backlog(d), T)} />} failover={<FailoverSettings key={JSON.stringify(fo)} v={foView} />} prompt={<PasswordPromptSettings key={stepUpSkip().join(' ')} skip={stepUpSkip()} />} />
+    </>
   );
 }
 

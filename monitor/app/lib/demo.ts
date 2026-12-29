@@ -7,12 +7,16 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { db } from './db.ts';
 import { hashPassword, verifyPassword } from './password-rules.ts';
-import { DEMO_EMAIL, demoEdgeDir, demoPassword, isDemo } from './demo-flag.ts';
+import { DEMO_EMAIL, demoEdgeDir, demoPassword, isDemo, isDemoSetup } from './demo-flag.ts';
 import { DEMO_ALLOWED, demoAllowlist, demoHealth, demoPool, demoSites, mulberry32, perSecond, seedConfig, seedDb, Writer, type Bans } from './demo-data.ts';
 import { demoDetect } from './demo-detect.ts';
 import { demoCertificate } from './demo-cert.ts';
 import { renderGeoPolicy } from './geo-policy.ts';
+import { firstSites } from './demo-agent.ts';
+import { LOGIN_STORED_UPSTREAM, type Site } from './sites.ts';
 import { seedDemoVulns } from './demo-vulns.ts';
+import { LOGIN_COUNTRY_KEY } from './login-country.ts';
+import { VULN_ENABLED_KEY } from './vulns-store.ts';
 import { checkDemoConflict, DEMO_MARKER, demoConflict, hasDemoMarker, isEmptyDb } from './demo-guard.ts';
 
 const DAY = 86400000;
@@ -42,6 +46,9 @@ function writeF2bDb(file: string, bips: Bans['bips']) {
   fs.renameSync(tmp, file);
 }
 
+/** as the control agent writes the list: a login address has a target there */
+const storedSites = (sites: Site[]) => sites.map((s) => (s.kind === 'login' ? { ...s, upstream: LOGIN_STORED_UPSTREAM } : s));
+
 /** the invented edge folders; certificates are made when the data is seeded (they carry their own dates) */
 export function writeDemoFiles(dir: string, now: number, bans: Bans, freshCerts = false) {
   for (const f of ['cordon.access.log', 'cordon.error.log', 'modsec_audit.log']) { const p = path.join(dir, 'logs', f); if (!fs.existsSync(p)) write(p, ''); }
@@ -50,11 +57,11 @@ export function writeDemoFiles(dir: string, now: number, bans: Bans, freshCerts 
   write(path.join(dir, 'blocklist', 'fail2ban-permanent.conf'), list(bans.permanent));
   write(path.join(dir, 'blocklist', 'manual.conf'), list(bans.manual));
   writeF2bDb(path.join(dir, 'fail2ban', 'db', 'fail2ban.sqlite3'), bans.bips);
-  write(path.join(dir, 'control', 'sites.json'), `${JSON.stringify({ version: 1, sites: demoSites(now) }, null, 2)}\n`);
+  write(path.join(dir, 'control', 'sites.json'), `${JSON.stringify({ version: 1, sites: storedSites(isDemoSetup() ? firstSites(demoSites(now)) : demoSites(now)) }, null, 2)}\n`);
   write(path.join(dir, 'control', 'allowlist.json'), `${JSON.stringify({ entries: demoAllowlist(now) }, null, 2)}\n`);
   const { decoyPaths, botCounts: _, ...detect } = demoDetect(now); // the file has the paths as `paths` and no counts
   write(path.join(dir, 'control', 'detect.json'), `${JSON.stringify({ version: 1, ...detect, paths: decoyPaths }, null, 2)}\n`);
-  write(path.join(dir, 'control', 'geo.policy'), renderGeoPolicy({ mode: 'allow', countries: [...DEMO_ALLOWED] }));
+  write(path.join(dir, 'control', 'geo.policy'), renderGeoPolicy(isDemoSetup() ? { mode: 'block', countries: [] } : { mode: 'allow', countries: [...DEMO_ALLOWED] }));
   write(path.join(dir, 'control', 'state.json'), `${JSON.stringify({ mode: 'normal', since: new Date(now - 3 * DAY + 25 * 60000).toISOString(), by: DEMO_EMAIL, reason: 'Wave over' })}\n`);
   if (!fs.existsSync(path.join(dir, 'control', 'mode.conf'))) write(path.join(dir, 'control', 'mode.conf'), '# normal operation\n');
   const stamp = new Date(now - 4 * 3600000);
@@ -97,6 +104,14 @@ export function prepareDemo(d: DatabaseSync, now: number, env: Record<string, st
   return { status: 'seeded', bans: seedDemo(d, now, scale, demoPassword(env)) };
 }
 
+/** --setup: the dashboard's part of a new installation (lib/setup-state.ts firstStart does it for a real one, before any account) */
+function demoFirstStart(d: DatabaseSync) {
+  const set = d.prepare('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  for (const [k, v] of [['setup:state', 'open'], [LOGIN_COUNTRY_KEY, '0'], [VULN_ENABLED_KEY, '0']]) set.run(k, v);
+  d.exec('UPDATE threat_lists SET enabled = 0');
+  d.exec("DELETE FROM settings WHERE key IN ('threat_state', 'monitor:ownAddresses', 'forward:config', 'forward:state', 'notify_channels')");
+}
+
 /** seeds an empty database in one transaction, together with the demo marker */
 function seedDemo(d: DatabaseSync, now: number, scale: number, password: string): Bans {
   d.exec('BEGIN');
@@ -105,6 +120,7 @@ function seedDemo(d: DatabaseSync, now: number, scale: number, password: string)
     seedConfig(d, { now, hash: hashPassword, password, bans });
     d.prepare('INSERT INTO settings(key, value) VALUES (?, ?)').run(BANS_KEY, JSON.stringify(bans));
     d.prepare('INSERT INTO settings(key, value) VALUES (?, ?)').run(DEMO_MARKER, new Date(now).toISOString());
+    if (isDemoSetup()) demoFirstStart(d);
     d.exec('COMMIT');
     return bans;
   } catch (e) {
@@ -129,7 +145,7 @@ function live(dir: string, bans: Bans) {
   const d = db();
   const w = new Writer({
     req: d.prepare('INSERT INTO requests(ts, ip, cc, method, uri, proto, status, bytes, rt, geo, ban, mode, allow, host, ua, uar, bot) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'),
-    waf: d.prepare('INSERT INTO waf(ts, unique_id, ip, cc, method, uri, http_code, rule_id, msg, severity, data, matched) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)'),
+    waf: d.prepare('INSERT INTO waf(ts, unique_id, ip, cc, method, uri, http_code, rule_id, msg, severity, data, matched, host) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)'),
     f2b: d.prepare('INSERT INTO f2b_events(ts, jail, action, ip, cc) VALUES (?,?,?,?,?)'),
     err: d.prepare('INSERT INTO nginx_errors(ts, level, msg, client, modsec) VALUES (?,?,?,?,0)'),
   }, r);

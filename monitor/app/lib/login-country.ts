@@ -18,7 +18,7 @@ export const UNSEEN_MS = 90 * DAY;
 export const LEARN_MS = 7 * DAY;
 /** the dashboard itself; a site id never starts with "_" */
 export const DASHBOARD_SITE = '_dashboard';
-const ENABLED_KEY = 'login_country:enabled';
+export const LOGIN_COUNTRY_KEY = 'login_country:enabled';
 const FILLED_KEY = 'login_country:filled';
 
 export interface SiteLogin { id: string; domains: string[]; authPaths: string[]; authFail: number[] }
@@ -37,8 +37,8 @@ const get = (d: DatabaseSync, key: string) => (d.prepare('SELECT value FROM sett
 const put = (d: DatabaseSync, key: string, value: string) =>
   d.prepare('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
 
-/** on unless switched off */
-export const loginCountryOn = (d: DatabaseSync): boolean => get(d, ENABLED_KEY) !== '0';
+/** on unless switched off (a new installation starts with it off, lib/setup-state.ts) */
+export const loginCountryOn = (d: DatabaseSync): boolean => get(d, LOGIN_COUNTRY_KEY) !== '0';
 export const needsPrefill = (d: DatabaseSync): boolean => loginCountryOn(d) && get(d, FILLED_KEY) === null;
 
 /** the actor must still be an active admin inside the same transaction; switched off, nothing is recorded any more, so the
@@ -46,7 +46,7 @@ export const needsPrefill = (d: DatabaseSync): boolean => loginCountryOn(d) && g
 export function saveLoginCountry(d: DatabaseSync, actorId: number, on: boolean): void {
   immediate(d, () => {
     requireActiveAdmin(d, actorId);
-    put(d, ENABLED_KEY, on ? '1' : '0');
+    put(d, LOGIN_COUNTRY_KEY, on ? '1' : '0');
     if (!on) d.prepare('DELETE FROM settings WHERE key = ?').run(FILLED_KEY);
   });
 }

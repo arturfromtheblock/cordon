@@ -2,6 +2,7 @@
 // vuln_findings (what is known now, with the time it was first seen), vuln_entries (details of OSV.dev, reused while their change
 // date stays the same) and the state of the check in `settings`. Takes a DatabaseSync – test/vulns.test.ts.
 import type { DatabaseSync } from 'node:sqlite';
+import { requireActiveAdmin } from './admin-rules.ts';
 import { immediate } from './tx.ts';
 import { bySeverity, REASONS, SEVERITIES, type AppSoftware, type Entry, type Finding, type Reason, type Severity } from './vulns.ts';
 
@@ -45,6 +46,7 @@ CREATE TABLE IF NOT EXISTS vuln_entries (
 const DAY = 86400000;
 export const STATE_KEY = 'vulns:state';
 export const KEV_KEY = 'vulns:kev';
+export const VULN_ENABLED_KEY = 'vulns:enabled';
 
 export interface CheckState {
   /** last answer of the agent, last comparison without an error, last attempt of one (ms) */
@@ -59,6 +61,12 @@ const get = (d: DatabaseSync, key: string): string | null => (d.prepare('SELECT 
 const put = (d: DatabaseSync, key: string, value: string): void => {
   d.prepare('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
 };
+/** the check with OSV.dev runs unless switched off (a new installation starts with it off, lib/setup-state.ts) */
+export const vulnCheckOn = (d: DatabaseSync): boolean => get(d, VULN_ENABLED_KEY) !== '0';
+export function saveVulnCheck(d: DatabaseSync, actorId: number, on: boolean): void {
+  immediate(d, () => { requireActiveAdmin(d, actorId); put(d, VULN_ENABLED_KEY, on ? '1' : '0'); });
+}
+
 const time = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 export function readState(d: DatabaseSync): CheckState {

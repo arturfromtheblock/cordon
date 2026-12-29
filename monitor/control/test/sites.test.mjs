@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import {
-  checkSite, checkSites, checkStack, checkStackValue, ingestSuffix, pathRegex, renderEnvAllow, renderIngest, renderSite, STACK_KEYS, CORDON_LOG_FORMAT, LEGACY_WAF, SITE_WAF_MARK, wafRules, BASE_HEADERS, MAX_WAF_EXCEPTIONS, WAF_EXCEPTION_ID, WAF_RULE_RE,
+  checkSite, checkSites, checkStack, checkStackValue, ingestSuffix, pathRegex, renderEnvAllow, renderIngest, renderSite, STACK_KEYS, CORDON_LOG_FORMAT, LEGACY_WAF, SITE_WAF_MARK, wafRules, BASE_HEADERS, MAX_WAF_EXCEPTIONS, WAF_EXCEPTION_ID, WAF_RULE_RE, EXTRA_METHODS, METHODS_ID,
   MODSEC_TOKEN_MAX, RAW_BODY_MORE_ID, MAX_WAF_ARGS, MAX_WAF_PATHS, MAX_PATH, MAX_BOT_SKIP, MAX_HIDDEN_PATHS, MAX_AUTH_PATHS, MAX_SPECIAL, MAX_INGEST_PATHS, modsecTokens, ruleGroups,
 } from '../sites.mjs';
 
@@ -58,9 +58,9 @@ test('fixture: stack values and cross-field checks', () => {
 });
 
 test('STACK_KEYS: files and secret flag', () => {
-  assert.equal(Object.keys(STACK_KEYS).length, 20);
-  // only these may be empty (no dashboard host name, no extra local networks)
-  assert.deepEqual(Object.entries(STACK_KEYS).filter(([, v]) => v.empty).map(([k]) => k), ['LOCAL_NETS', 'MONITOR_HOSTNAME']);
+  assert.equal(Object.keys(STACK_KEYS).length, 21);
+  // only these may be empty (no dashboard host name, no extra local networks, no optional service)
+  assert.deepEqual(Object.entries(STACK_KEYS).filter(([, v]) => v.empty).map(([k]) => k), ['LOCAL_NETS', 'COMPOSE_PROFILES', 'MONITOR_HOSTNAME']);
   assert.deepEqual(Object.entries(STACK_KEYS).filter(([, v]) => v.secret).map(([k]) => k), ['DESEC_TOKEN']);
   assert.deepEqual(Object.entries(STACK_KEYS).filter(([, v]) => v.file === 'monitor').map(([k]) => k),
     ['MONITOR_IP', 'MONITOR_PARENT', 'MONITOR_SUBNET', 'MONITOR_GATEWAY', 'MONITOR_HOSTNAME']);
@@ -444,7 +444,7 @@ test('renderSite: login paths log with the login mark, built from the site\'s st
   // the third part of the key is the bot check's mark: a POST the edge refused itself is not a failed sign-in
   const i = l.indexOf('map "$request_method:$status:$sent_http_x_cordon_check" $cordon_login_fail_my_app {');
   assert.ok(i >= 0 && i < l.indexOf('server {'), 'map stands before the server block (http context)');
-  assert.deepEqual(l.slice(i + 1, i + 4), ['default 0;', '"~^POST:(401|422):$" 1;', '}']);
+  assert.deepEqual(l.slice(i + 1, i + 4), ['default 0;', '"~^(?:POST|PUT|PATCH|DELETE):(401|422):$" 1;', '}']);
   const fmt = out.slice(out.indexOf('log_format cordon_login_my_app '), out.indexOf('server {'));
   assert.deepEqual([...fmt.matchAll(/'([^']*)'/g)].map((x) => x[1]).join(''), `${CORDON_LOG_FORMAT.join('')} login=$cordon_login_fail_my_app uar=$cordon_uar_my_app bot=$sent_http_x_cordon_check xs=$cordon_xs_my_app`);
   // only the login location logs with it – everything else keeps the server's access_log
@@ -457,7 +457,7 @@ test('renderSite: login paths log with the login mark, built from the site\'s st
 test('renderSite: sites saved before the setting get the default (401, 403)', () => {
   const s = build({});
   delete s.authFail;
-  assert.ok(has(renderSite(s), '"~^POST:(401|403):$" 1;'));
+  assert.ok(has(renderSite(s), '"~^(?:POST|PUT|PATCH|DELETE):(401|403):$" 1;'));
 });
 
 test('renderSite: no login mark without login paths or without status codes', () => {
@@ -606,6 +606,63 @@ test('WAF exceptions: values that would change rule or nginx syntax never reach 
   for (const patch of [{ wafTextArgs: ['q,ctl:ruleEngine=Off'] }, { wafTextArgs: ['q"'] }, { wafTextArgs: ["q'"] }, { wafTextArgs: ['q\nSecRuleEngine Off'] }, { wafTextArgs: ['q;'] },
     { wafRawBodyPaths: ['/a"b'] }, { wafRawBodyPaths: ["/a'b"] }, { wafRawBodyPaths: ['/a|.*'] }, { wafRawBodyPaths: ['/a\\b'] }, { wafSets: ['nextjs"'] }])
     assert.throws(() => renderSite(build({ ...NO_WAF_X, ...patch })), JSON.stringify(patch));
+});
+
+// --- additional request methods (v1.2.3) ---
+
+test('login limit and login mark: POST, PUT, PATCH and DELETE, nothing else (template, rendered sites, env fallback)', () => {
+  const key = /map "\$request_method:\$cordon_allow_rate" \$cordon_auth_key \{\s*"~([^"]+)" \$binary_remote_addr;\s*default\s+"";/.exec(TEMPLATE);
+  assert.ok(key, 'cordon_auth_key not found');
+  for (const m of ['POST', ...EXTRA_METHODS]) {
+    assert.ok(new RegExp(key[1]).test(`${m}:0`), m);
+    assert.ok(!new RegExp(key[1]).test(`${m}:1`), `${m}: exempt by the allowlist`);
+  }
+  for (const m of ['GET', 'HEAD', 'OPTIONS', 'XPOST', 'POSTS', 'PUTS']) assert.ok(!new RegExp(key[1]).test(`${m}:0`), m);
+  const fallback = readFileSync(new URL('../../../nginx/templates-fallback/site-env.conf.template', import.meta.url), 'utf8');
+  for (const conf of [renderSite(build()), fallback]) {
+    const map = /map "\$request_method:\$status:\$sent_http_x_cordon_check" \$cordon_login_fail_\w+ \{([^}]*)\}/.exec(conf);
+    assert.ok(map, 'map of the login mark');
+    const res = [...map[1].matchAll(/"~(\S+)" 1;/g)].map((m) => new RegExp(m[1]));
+    const fails = (s) => res.some((r) => r.test(s));
+    for (const m of ['POST', ...EXTRA_METHODS]) {
+      assert.ok(fails(`${m}:401:`) && fails(`${m}:403:`), m);
+      assert.ok(!fails(`${m}:200:`) && !fails(`${m}:403:d`), m);
+    }
+    assert.ok(!fails('GET:401:') && !fails('XPOST:401:'));
+  }
+});
+
+test('additional methods: one rule with exactly the chosen methods; none chosen, or WAF off, renders nothing new', () => {
+  const rule = (m) => `SecRule REQUEST_METHOD "@rx ^(?:${m})$" "id:11014,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=911100"`;
+  assert.deepEqual(wafRules(checkSite(build({ ...NO_WAF_X, methods: ['DELETE', 'PUT'] }))), [rule('PUT|DELETE')]);
+  assert.deepEqual(wafRules(checkSite(build({ ...NO_WAF_X, methods: ['PATCH'] }))), [rule('PATCH')]);
+  assert.equal(renderSite(build({ methods: [] })), renderSite(build()));
+  assert.ok(!renderSite(build()).includes('911100'));
+  assert.equal(renderSite(build({ waf: 'off', methods: ['PUT'] })), renderSite(build({ waf: 'off' })));
+  assert.ok(renderSite(build({ waf: 'detect', methods: ['PUT'] })).includes('ctl:ruleRemoveById=911100'));
+  for (const bad of [['PUT|TRACE'], ['put'], ['PUT', 'PUT'], 'PUT', null, ['GET']]) assert.throws(() => renderSite(build({ methods: bad })), JSON.stringify(bad));
+});
+
+test('additional methods: download paths refuse them, webhook paths stay POST only; ids free and within their range', () => {
+  const special = [{ path: '/files/*', kind: 'download', timeoutS: 60 }, { path: '/hook', kind: 'webhook', maxBodyMB: 1, timeoutS: 30 }, { path: '/up', kind: 'upload', maxBodyMB: 10, timeoutS: 60 }];
+  const s = build({ ...NO_WAF_X, methods: ['PUT'], special });
+  assert.deepEqual(ids(wafRules(checkSite(s))), [METHODS_ID]);
+  // nginx refuses them in the download location, whatever the encoding of the path – and only there
+  const loc = (cfg, head) => cfg.slice(cfg.indexOf(head)).split('\n    }')[0];
+  const no = 'if ($request_method ~ "^(?:PUT)$") { return 403; }';
+  assert.ok(loc(renderSite(s), 'location ~ ^/files/').includes(no));
+  assert.equal(renderSite(s).split(no).length, 2);
+  for (const x of [{ methods: [] }, { waf: 'off' }, { waf: 'detect' }]) assert.ok(!renderSite({ ...s, ...x }).includes('$request_method ~'), JSON.stringify(x));
+  assert.ok(renderSite(s).includes('limit_except POST { deny all; }'));
+  // the longest possible list: every rule still fits, no id is used twice or reaches the raw-body rules
+  const seg = (i) => `/${'a'.repeat(190)}${i}`;
+  const all = wafRules(checkSite(build({ ...NO_WAF_X, methods: [...EXTRA_METHODS], wafRawBodyPaths: Array.from({ length: MAX_WAF_PATHS }, (_, i) => `/r${i}${'b'.repeat(180)}`),
+    special: Array.from({ length: MAX_SPECIAL }, (_, i) => ({ path: seg(i), kind: 'download', timeoutS: 60 })) })));
+  const used = ids(all);
+  assert.equal(new Set(used).size, used.length);
+  assert.ok(used.filter((x) => x >= METHODS_ID && x < RAW_BODY_MORE_ID).every((x) => x <= METHODS_ID + MAX_SPECIAL));
+  assert.ok(METHODS_ID + MAX_SPECIAL < RAW_BODY_MORE_ID);
+  assert.doesNotThrow(() => modsecTokens(all));
 });
 
 // --- single exceptions for false positives (v0.12.0) ---

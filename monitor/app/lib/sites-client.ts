@@ -5,6 +5,8 @@
 import type { TKey, Vars } from './i18n/index.ts';
 import type { Site, StackKey } from './sites.ts';
 import { siteMessage } from './site-messages.ts';
+import type { DnsReport } from './dns-providers.ts';
+import { loginCodeText } from './app-login.ts';
 
 export type AgentAnswer<T = Record<string, unknown>> = { ok: boolean; status: number; data: T & { error?: string; field?: string; site?: string } };
 export type AgentFn = (method: 'GET' | 'POST', path: string, body?: unknown, timeoutMs?: number) => Promise<AgentAnswer<Record<string, unknown>>>;
@@ -27,6 +29,15 @@ export interface SitesReport {
   legacyIngest?: boolean;
   /** the legacy ingest host nginx serves while no site has its own (INGEST_DOMAIN from .env); null/absent = not in use */
   legacyHost?: { hostname: string; upstream: string | null } | null;
+  /** the site from .env (DOMAIN, UPSTREAM) nginx serves while none is managed; only with managed = false, since v1.2.3 */
+  fallback?: FallbackSite | null;
+}
+export interface FallbackSite { domains: string[]; upstream: string | null }
+/** the site setup.sh was given, as long as no saved one replaces it. An older agent does not tell: then the dashboard's own
+ *  value of DOMAIN counts, without the target */
+export function fallbackSite(r: Pick<SitesReport, 'managed' | 'fallback'>, envDomain: string | null): FallbackSite | null {
+  if (r.managed) return null;
+  return r.fallback !== undefined ? r.fallback : envDomain ? { domains: [envDomain], upstream: null } : null;
 }
 export interface CertJob {
   id: string; site: string; domains: string[]; staging: boolean; state: 'running' | 'ok' | 'failed' | 'timeout';
@@ -57,7 +68,7 @@ export function publicSitesReport(r: SitesReport, t: Tr, log: (line: string) => 
 export type StackValue = string | null | { set: boolean };
 /** sharedNetwork: the dashboard is on nginx's macvlan network – its interface, subnet and gateway follow the edge's */
 export interface StackReport { current: Record<StackKey, StackValue>; pending: Partial<Record<StackKey, StackValue>>; sharedNetwork?: boolean }
-export interface AcmeReport { email: string | null; alias: string | null; defaults: { email: string | null; alias: string | null } }
+export interface AcmeReport { email: string | null; alias: string | null; defaults: { email: string | null; alias: string | null }; dns?: DnsReport }
 
 /** paths of the agent API the monitor uses, with their time limits (a certificate job only starts – it runs on) */
 export const AGENT = {
@@ -70,6 +81,9 @@ export const AGENT = {
   ingestToken: { path: '/sites/ingest-token', ms: 120000 },
   ingestAdopt: { path: '/sites/ingest-adopt', ms: 120000 },
   acme: { path: '/acme', ms: 20000 },
+  localNets: { path: '/local-nets', ms: 60000 },
+  dns: { path: '/acme/dns', ms: 60000 },
+  dnsRemove: { path: '/acme/dns/remove', ms: 60000 },
   logsPolicy: { path: '/logs/policy', ms: 20000 },
   logsRotate: { path: '/logs/rotate', ms: 90000 },
   logsPurge: { path: '/logs/purge', ms: 90000 },
@@ -92,14 +106,15 @@ export function mapAnswer<T>(r: AgentAnswer<Record<string, unknown>>, t: Tr): Ou
     return /timeout|aborted/i.test(r.data.error ?? '') ? fail(504, t('sites.err.timeout')) : fail(502, t('sites.err.unreachable'));
   }
   if (r.status === 401 || r.status === 403) return fail(502, t('sites.err.agentRefused'));
-  if (r.status === 400 && typeof r.data.field === 'string') {
+  const text = loginCodeText((r.data as { code?: unknown }).code, t) ?? siteMessage(r.data.error, t);
+  if ((r.status === 400 || r.status === 409 || r.status === 422) && typeof r.data.field === 'string') {
     const extra: { field: string; site?: string } = { field: r.data.field.slice(0, 60) };
     if (typeof r.data.site === 'string') extra.site = r.data.site.slice(0, 40);
-    return fail(400, siteMessage(r.data.error, t), extra);
+    return fail(r.status, text, extra);
   }
   if (r.status === 413) return fail(413, t('sites.err.tooLarge'));
-  if (r.status >= 400 && r.status < 500) return fail(r.status, siteMessage(r.data.error, t));
-  return fail(502, r.data.error ? siteMessage(r.data.error, t) : t('sites.err.agentFailed'));
+  if (r.status >= 400 && r.status < 500) return fail(r.status, text);
+  return fail(502, r.data.error ? text : t('sites.err.agentFailed'));
 }
 
 export async function call<T>(agent: AgentFn, method: 'GET' | 'POST', ep: { path: string; ms: number }, body: unknown, t: Tr): Promise<Outcome<T>> {

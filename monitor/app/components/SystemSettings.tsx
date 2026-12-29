@@ -2,10 +2,11 @@
 // Settings › System (admin): values of the stack that only the host can apply (network, firewall defaults, time zone,
 // deSEC token) are saved as pending and applied with `sudo ./setup.sh --apply`; certificate settings and the monitor
 // settings apply at once. Every save asks for the password. The deSEC token is write-only: only "set"/"not set".
-import { useId, useState } from 'react';
+import { Fragment, useId, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { StackKey } from '@/lib/sites';
 import type { AcmeReport, StackReport, StackValue } from '@/lib/sites-client';
+import { DNS_IDS, DNS_PROVIDERS, isDnsId, type DnsId } from '@/lib/dns-providers';
 import { useT } from '@/lib/i18n/client';
 import type { TKey } from '@/lib/i18n';
 import { Seg } from './Seg';
@@ -15,14 +16,15 @@ import { ISO_COUNTRIES } from '@/lib/iso-countries';
 import { countryName } from '@/lib/country';
 import type { LogFile, LogPolicy } from '@/lib/logs';
 import { CopyField, TokenInput } from './IngestForm';
+import { DnsAccess, DnsStored, useDnsDraft } from './DnsAccess';
 
 export interface MonitorView {
-  vpnPrefixes: string[]; keepRequestsDays: number; keepEventsDays: number; homeCountry: string | null;
+  keepRequestsDays: number; keepEventsDays: number; homeCountry: string | null;
   /** own public addresses (main and failover line …), dashboard only */
   ownAddresses: string[];
-  defaults: { vpnPrefixes: string[]; keepRequestsDays: number; keepEventsDays: number; homeCountry: string | null };
+  defaults: { keepRequestsDays: number; keepEventsDays: number; homeCountry: string | null };
   /** which values are saved in the dashboard (the others are the .env defaults) */
-  stored: { vpnPrefixes: boolean; keepRequestsDays: boolean; keepEventsDays: boolean; homeCountry: boolean; ownAddresses: boolean };
+  stored: { keepRequestsDays: boolean; keepEventsDays: boolean; homeCountry: boolean; ownAddresses: boolean };
   /** the country "Automatic" resolves to now (lib/worldmap homeCountry without a setting); null = none yet */
   homeAuto: string | null;
 }
@@ -43,10 +45,12 @@ const KIND: Record<StackKey, Kind> = {
   GEO_FAIL_OPEN: { type: 'choice', options: [{ v: '1', label: 'sys.geoOpen.yes' }, { v: '0', label: 'sys.geoOpen.no' }] },
   TZ: TEXT('Europe/Berlin'),
   DESEC_TOKEN: { type: 'secret' },
+  COMPOSE_PROFILES: { type: 'choice', options: [] }, // no field: Settings › App sign-in
 };
+// LOCAL_NETS has no field: the table of local networks (LocalNetsSettings) stands in its place
 const SECTIONS: { key: string; title: TKey; lead: TKey; groups: { title?: TKey; keys: StackKey[] }[] }[] = [
   { key: 'network', title: 'sys.network', lead: 'sys.networkLead', groups: [
-    { title: 'sys.edge', keys: ['CORDON_IP', 'LAN_PARENT', 'LAN_SUBNET', 'LAN_GATEWAY', 'LAN_DNS_1', 'LAN_DNS_2', 'LOCAL_NETS'] },
+    { title: 'sys.edge', keys: ['CORDON_IP', 'LAN_PARENT', 'LAN_SUBNET', 'LAN_GATEWAY', 'LAN_DNS_1', 'LAN_DNS_2'] },
     { title: 'sys.dashboard', keys: ['MONITOR_IP', 'MONITOR_PARENT', 'MONITOR_SUBNET', 'MONITOR_GATEWAY', 'MONITOR_HOSTNAME'] },
   ] },
   { key: 'firewall', title: 'sys.firewall', lead: 'sys.firewallLead', groups: [
@@ -62,11 +66,11 @@ const KEY_LABEL: Record<StackKey, TKey> = {
   MONITOR_SUBNET: 'sys.key.monitorSubnet', MONITOR_GATEWAY: 'sys.key.monitorGateway', MONITOR_HOSTNAME: 'sys.key.monitorHostname',
   MODSEC_RULE_ENGINE: 'sys.key.modsecRuleEngine', MODSEC_PARANOIA: 'sys.key.modsecParanoia', MODSEC_ANOMALY_INBOUND: 'sys.key.modsecAnomalyInbound',
   MODSEC_ANOMALY_OUTBOUND: 'sys.key.modsecAnomalyOutbound', F2B_IGNORE_IP: 'sys.key.failbanIgnore', GEO_FAIL_OPEN: 'sys.key.geoFailOpen', LOCAL_NETS: 'sys.key.localNets',
-  TZ: 'sys.key.tz', DESEC_TOKEN: 'sys.key.desecToken',
+  TZ: 'sys.key.tz', DESEC_TOKEN: 'sys.key.desecToken', COMPOSE_PROFILES: 'appLogin.title',
 };
-const keyLabel = (k: StackKey) => KEY_LABEL[k];
+export const keyLabel = (k: StackKey) => KEY_LABEL[k];
 /** settings with a line of explanation under the field */
-const KEY_HELP: Partial<Record<StackKey, TKey>> = { LOCAL_NETS: 'sys.help.localNets', MONITOR_HOSTNAME: 'sys.help.monitorHostname' };
+const KEY_HELP: Partial<Record<StackKey, TKey>> = { MONITOR_HOSTNAME: 'sys.help.monitorHostname', MODSEC_PARANOIA: 'sys.help.modsecParanoia' };
 const str = (v: StackValue | undefined): string | null => (typeof v === 'string' ? v : null);
 const isSet = (v: StackValue | undefined) => !!v && typeof v === 'object' && v.set;
 
@@ -74,9 +78,11 @@ function useSave() {
   const router = useRouter();
   const [err, setErr] = useState<FieldError>(null);
   const [ok, setOk] = useState<string | null>(null);
-  const post = async (body: Record<string, unknown>, success: string) => {
-    const r = await send('/api/system', 'POST', body);
-    if (!r.ok) {
+  /** several bodies are sent one after the other and stop at the first that is refused */
+  const post = async (body: Record<string, unknown> | Record<string, unknown>[], success: string) => {
+    for (const b of Array.isArray(body) ? body : [body]) {
+      const r = await send('/api/system', 'POST', b);
+      if (r.ok) continue;
       const field = typeof r.data.field === 'string' ? r.data.field : null;
       if (field) { setErr({ field, message: r.error ?? '' }); setOk(null); return null; }
       return r.error;
@@ -88,7 +94,7 @@ function useSave() {
   return { err, ok, post, clear: () => { setErr(null); setOk(null); } };
 }
 
-function Banner({ pending }: { pending: StackKey[] }) {
+export function Banner({ pending }: { pending: StackKey[] }) {
   const router = useRouter();
   const { t } = useT();
   const discard = async (password: string) => {
@@ -178,7 +184,7 @@ function StackSection({ sec, stack }: { sec: (typeof SECTIONS)[number]; stack: S
   );
 }
 
-function CertSection({ stack, acme, acmeError }: { stack: StackReport | null; acme: AcmeReport | null; acmeError: string | null }) {
+export function CertSection({ stack, acme, acmeError }: { stack: StackReport | null; acme: AcmeReport | null; acmeError: string | null }) {
   const { t } = useT();
   const uid = useId();
   const [email, setEmail] = useState(acme?.email ?? '');
@@ -186,18 +192,27 @@ function CertSection({ stack, acme, acmeError }: { stack: StackReport | null; ac
   const [token, setToken] = useState('');
   const a = useSave();
   const d = useSave();
-  const acmeChanged = !!acme && (email !== (acme.email ?? '') || alias !== (acme.alias ?? ''));
-  const saveAcme = (password: string) => a.post({
-    action: 'acme', password,
-    ...(email !== (acme?.email ?? '') ? { email: email.trim() } : {}), ...(alias !== (acme?.alias ?? '') ? { alias: alias.trim().toLowerCase() } : {}),
-  }, t('sys.savedNow'));
+  // DNS provider: chosen here, saved with the same button. An agent from before v1.2.3 sends no `dns` and knows only deSEC
+  const dns = acme?.dns ?? null;
+  const [provider, setProvider] = useState<DnsId>(dns?.provider ?? 'desec');
+  const draft = useDnsDraft(dns, provider);
+  const desec = provider === 'desec';
+  const emailChanged = !!acme && email !== (acme.email ?? '');
+  const aliasChanged = !!acme && desec && alias !== (acme.alias ?? '');
+  const providerChanged = !!dns && (provider !== dns.provider || draft.changed);
+  const acmeChanged = emailChanged || aliasChanged || providerChanged;
+  const saveAcme = (password: string) => a.post([
+    ...(emailChanged || aliasChanged ? [{ action: 'acme', password, ...(emailChanged ? { email: email.trim() } : {}), ...(aliasChanged ? { alias: alias.trim().toLowerCase() } : {}) }] : []),
+    ...(providerChanged ? [{ action: 'dns', password, provider, ...draft.body }] : []),
+  ], t('sys.savedNow'));
+  const known = ['email', 'alias', ...draft.fields];
   const saveToken = async (password: string) => { const r = await d.post({ action: 'stack', values: { DESEC_TOKEN: token.trim() }, password }, t('sys.savedPending')); if (!r) setToken(''); return r; };
   const tokCur = stack ? isSet(stack.current.DESEC_TOKEN) : null;
   const tokPend = stack ? isSet(stack.pending.DESEC_TOKEN) : false;
   return (
     <section className="card" aria-labelledby={`${uid}-h`}>
       <div className="card-head"><h3 id={`${uid}-h`}>{t('sys.certs')}</h3><span className="faint small">{t('sys.certsLive')}</span></div>
-      <p className="muted small">{t('sys.certsLead')}</p>
+      <p className="muted small">{t(dns ? 'dns.lead' : 'sys.certsLead')}</p>
       {acmeError ? <p className="note bad">{acmeError}</p> : null}
       {acme ? (
         <>
@@ -209,23 +224,36 @@ function CertSection({ stack, acme, acmeError }: { stack: StackReport | null; ac
               <span className="small faint">{acme.email ? t('sys.stored') : acme.defaults.email ? t('sys.fromEnv', { value: acme.defaults.email }) : t('sys.notSet')}</span>
               <FieldErr err={a.err} field="email" />
             </div>
-            <div className="field">
+            {dns ? (
+              <div className="field">
+                <label htmlFor={`${uid}-dns`}>{t('dns.provider')}</label>
+                <select id={`${uid}-dns`} className="input sm" value={provider} onChange={(e) => { if (isDnsId(e.target.value)) setProvider(e.target.value); a.clear(); }}>
+                  {DNS_IDS.map((id) => <option key={id} value={id}>{id === 'desec' ? t('dns.recommended', { name: DNS_PROVIDERS[id].name }) : DNS_PROVIDERS[id].name}</option>)}
+                </select>
+                <span className="small faint">{t(DNS_PROVIDERS[provider].help)}</span>
+                <FieldErr err={a.err} field="provider" />
+              </div>
+            ) : null}
+            {desec ? <div className="field">
               <label htmlFor={`${uid}-al`}>{t('sys.acmeAlias')}</label>
               <input id={`${uid}-al`} className="input sm mono" value={alias} maxLength={253} autoComplete="off" spellCheck={false} placeholder={acme.defaults.alias ?? 'acme.example.net'}
                 aria-invalid={a.err?.field === 'alias' || undefined} onChange={(e) => { setAlias(e.target.value); a.clear(); }} />
               <span className="small faint">{acme.alias ? t('sys.stored') : acme.defaults.alias ? t('sys.fromEnv', { value: acme.defaults.alias }) : t('sys.notSet')} · {t('sys.aliasHelp')}</span>
               <FieldErr err={a.err} field="alias" />
-            </div>
+            </div> : null}
           </div>
-          {a.err && a.err.field !== 'email' && a.err.field !== 'alias' ? <p className="error" role="alert">{a.err.message}</p> : null}
+          {dns && desec ? <p className="muted small">{t('dns.way.desec')}</p> : null}
+          {dns && !desec ? <DnsAccess dns={dns} provider={provider} draft={draft} err={a.err} onChange={a.clear} /> : null}
+          {a.err && !known.includes(a.err.field) && a.err.field !== 'provider' ? <p className="error" role="alert">{a.err.message}</p> : null}
           <div className="site-acts">
-            <StepUpButton area="system" label={t('sys.save')} buttonClass="btn primary" disabled={!acmeChanged} title={t('sys.acmeTitle')} description={t('sys.acmeDesc')}
+            <StepUpButton area="system" label={t('sys.save')} buttonClass="btn primary" disabled={!acmeChanged || (!desec && !draft.ready)} title={t('sys.acmeTitle')} description={t(providerChanged ? 'dns.saveDesc' : 'sys.acmeDesc')}
               confirmLabel={t('ui.save')} onConfirm={saveAcme} />
             {a.ok ? <span className="success" role="status">{a.ok}</span> : null}
           </div>
+          {dns ? <DnsStored dns={dns} /> : null}
         </>
       ) : null}
-      {stack ? (
+      {stack && desec ? (
         <div className="field sys-group">
           <label htmlFor={`${uid}-tok`}>{t('sys.key.desecToken')}</label>
           <span className="small faint">
@@ -247,8 +275,9 @@ function CertSection({ stack, acme, acmeError }: { stack: StackReport | null; ac
   );
 }
 
-type MField = 'vpnPrefixes' | 'keepRequestsDays' | 'keepEventsDays';
-const M_FIELDS: MField[] = ['vpnPrefixes', 'keepRequestsDays', 'keepEventsDays'];
+// the VPN prefixes have no field any more: the table of local networks (LocalNetsSettings) starts with them
+type MField = 'keepRequestsDays' | 'keepEventsDays';
+const M_FIELDS: MField[] = ['keepRequestsDays', 'keepEventsDays'];
 
 function MonitorSection({ m }: { m: MonitorView }) {
   const { t, locale } = useT();
@@ -258,20 +287,18 @@ function MonitorSection({ m }: { m: MonitorView }) {
   const [own, setOwn] = useState(m.ownAddresses.join(', '));
   const countries = [...ISO_COUNTRIES].map((cc) => ({ cc, name: countryName(cc, locale) })).sort((a, b) => a.name.localeCompare(b.name, locale));
   const uid = useId();
-  const shown = (k: MField) => (k === 'vpnPrefixes' ? m.vpnPrefixes.join(', ') : String(m[k]));
+  const shown = (k: MField) => String(m[k]);
   // a field without a saved value shows the .env default; "Use default" empties it and saving sends null
-  const [val, setVal] = useState<Record<MField, string>>(() => ({ vpnPrefixes: shown('vpnPrefixes'), keepRequestsDays: shown('keepRequestsDays'), keepEventsDays: shown('keepEventsDays') }));
-  const [useDef, setUseDef] = useState<Record<MField, boolean>>(() => ({ vpnPrefixes: !m.stored.vpnPrefixes, keepRequestsDays: !m.stored.keepRequestsDays, keepEventsDays: !m.stored.keepEventsDays }));
+  const [val, setVal] = useState<Record<MField, string>>(() => ({ keepRequestsDays: shown('keepRequestsDays'), keepEventsDays: shown('keepEventsDays') }));
+  const [useDef, setUseDef] = useState<Record<MField, boolean>>(() => ({ keepRequestsDays: !m.stored.keepRequestsDays, keepEventsDays: !m.stored.keepEventsDays }));
   const s = useSave();
-  const norm = (v: string) => v.split(',').map((x) => x.trim()).filter(Boolean).join(',');
   const values: Record<string, string | null> = {};
   for (const k of M_FIELDS) {
-    // an empty day field also means "default"; an empty VPN field is a saved "none"
-    const def = useDef[k] || (k !== 'vpnPrefixes' && !val[k].trim());
+    // an empty field also means "default"
+    const def = useDef[k] || !val[k].trim();
     if (def) { if (m.stored[k]) values[k] = null; continue; }
-    const v = k === 'vpnPrefixes' ? val[k] : val[k].trim();
-    const same = k === 'vpnPrefixes' ? norm(v) === m.vpnPrefixes.join(',') : v === String(m[k]);
-    if (!same || !m.stored[k]) values[k] = v;
+    const v = val[k].trim();
+    if (v !== String(m[k]) || !m.stored[k]) values[k] = v;
   }
   if (home === '' ? m.stored.homeCountry : home !== m.homeCountry || !m.stored.homeCountry) values.homeCountry = home || null;
   const ownList = own.split(/[,\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
@@ -280,7 +307,7 @@ function MonitorSection({ m }: { m: MonitorView }) {
   const save = (password: string) => s.post({ action: 'monitor', values, password }, t('sys.savedNow'));
   const set = (k: MField, v: string) => { setVal((x) => ({ ...x, [k]: v })); setUseDef((x) => ({ ...x, [k]: false })); s.clear(); };
   const toDefault = (k: MField) => { setVal((x) => ({ ...x, [k]: '' })); setUseDef((x) => ({ ...x, [k]: true })); s.clear(); };
-  const defText = (k: MField) => (k === 'vpnPrefixes' ? m.defaults.vpnPrefixes.join(', ') || t('sys.none') : String(m.defaults[k]));
+  const defText = (k: MField) => String(m.defaults[k]);
   const status = (k: MField) => (
     <span className="small faint">
       {useDef[k] ? (m.stored[k] ? t('sys.defaultNext') : t('sys.usingDefault')) : m.stored[k] ? t('sys.stored') : null}
@@ -294,15 +321,6 @@ function MonitorSection({ m }: { m: MonitorView }) {
       <div className="card-head"><h3 id={`${uid}-h`}>{t('sys.monitor')}</h3><span className="faint small">{t('sys.certsLive')}</span></div>
       <p className="muted small">{t('sys.monitorLead')}</p>
       <div className="form-grid">
-        <div className="field">
-          <label htmlFor={`${uid}-vpn`}>{t('sys.vpn')}</label>
-          <input id={`${uid}-vpn`} className="input sm mono" value={val.vpnPrefixes} maxLength={900} placeholder={useDef.vpnPrefixes ? defText('vpnPrefixes') : '10.8.0., fd00:8::'}
-            autoComplete="off" spellCheck={false} aria-invalid={s.err?.field === 'vpnPrefixes' || undefined} onChange={(e) => set('vpnPrefixes', e.target.value)} />
-          <span className="small faint">{t('sys.vpnHelpShort')}</span>
-          {status('vpnPrefixes')}
-          {defBtn('vpnPrefixes')}
-          <FieldErr err={s.err} field="vpnPrefixes" />
-        </div>
         <div className="form-grid tight">
           {(['keepRequestsDays', 'keepEventsDays'] as const).map((k) => (
             <div key={k} className="field">
@@ -405,16 +423,22 @@ function LogsSection({ v }: { v: LogsView }) {
   );
 }
 
-export function SystemSettings({ stack, stackError, acme, acmeError, monitor, logs, prompt, failover, firewall, forward }: Props & { forward?: React.ReactNode; firewall?: React.ReactNode; prompt?: React.ReactNode; failover?: React.ReactNode }) {
+export function SystemSettings({ stack, stackError, acme, acmeError, monitor, logs, prompt, failover, firewall, forward, localNets }: Props & { localNets?: React.ReactNode; forward?: React.ReactNode; firewall?: React.ReactNode; prompt?: React.ReactNode; failover?: React.ReactNode }) {
   const { t } = useT();
   const pending = stack ? (Object.keys(stack.pending) as StackKey[]) : [];
   return (
     <>
       {pending.length ? <Banner pending={pending} /> : null}
       {stackError ? <p className="note bad" role="status">{t('sys.stackUnavailable', { error: stackError })}</p> : null}
-      {stack ? SECTIONS.map((sec) => <StackSection key={`${sec.key}-${JSON.stringify(stack.pending)}`} sec={sec} stack={stack} />) : null}
+      {stack ? null : localNets}
+      {stack ? SECTIONS.map((sec) => (
+        <Fragment key={sec.key}>
+          <StackSection key={JSON.stringify(stack.pending)} sec={sec} stack={stack} />
+          {sec.key === 'network' ? localNets : null}
+        </Fragment>
+      )) : null}
       {firewall}
-      <CertSection key={`c-${acme?.email}-${acme?.alias}`} stack={stack} acme={acme} acmeError={acmeError} />
+      <CertSection key={`c-${acme?.email}-${acme?.alias}-${JSON.stringify(acme?.dns)}`} stack={stack} acme={acme} acmeError={acmeError} />
       <MonitorSection key={`m-${JSON.stringify(monitor)}`} m={monitor} />
       {failover}
       {forward}

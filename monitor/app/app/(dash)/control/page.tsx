@@ -14,7 +14,7 @@ import { pageUser } from '@/lib/auth';
 import { firstParams } from '@/lib/range';
 import { db } from '@/lib/db';
 import { SELF_APP } from '@/lib/vulns';
-import { readApps, readKev, readState } from '@/lib/vulns-store';
+import { readApps, readKev, readState, vulnCheckOn } from '@/lib/vulns-store';
 import { softwareView, type SoftwareView } from '@/lib/vulns-view';
 import { SoftwareInfo } from '@/components/SoftwareInfo';
 
@@ -45,7 +45,7 @@ export default async function Control({ searchParams }: { searchParams: Promise<
   let updates: UpdatesView | null = null;
   let software: SoftwareView | null = null; // known vulnerabilities in the dashboard's own packages
   if (me.perms.has('admin')) {
-    software = softwareView(readApps(db()).find((a) => a.app === SELF_APP), readState(db()), readKev(db())?.at ?? null, T, Date.now());
+    software = softwareView(readApps(db()).find((a) => a.app === SELF_APP), readState(db()), readKev(db())?.at ?? null, T, Date.now(), vulnCheckOn(db()));
     const up = await updateStatus(true);
     const version = process.env.APP_VERSION || 'dev';
     const tags = sortTags(up?.versions?.tags ?? []);
@@ -64,6 +64,7 @@ export default async function Control({ searchParams }: { searchParams: Promise<
       runningText: up?.job ? t('updates.jobRunning', { what: what(up.job.kind, up.job.target), when: f.when(Date.parse(up.job.startedAt)) }) : null,
       log: up?.log ?? '',
       waf: waf ? wafAutoView(waf, T) : null,
+      autoOff: up?.autoCheck === false && !waf?.enabled,
       images: IMAGE_NAMES.flatMap((k) => {
         const st = up?.versions?.images?.[k];
         if (!st) return [];

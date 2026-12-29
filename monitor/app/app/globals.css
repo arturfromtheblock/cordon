@@ -1070,6 +1070,25 @@ fieldset.smtp legend { padding: 0; margin-bottom: 4px; }
 .sys-banner p { margin: 0; line-height: 1.5; }
 .sys-group { display: flex; flex-direction: column; gap: 12px; }
 .sys-now { overflow-wrap: anywhere; }
+/* local networks (components/LocalNetsSettings.tsx) */
+table.t.nets-t td { height: auto; vertical-align: top; }
+table.t.nets-t .input { width: 100%; }
+table.t.nets-t .seg { align-items: center; }
+table.t.nets-t td.nets-net { width: 46%; }
+table.t.nets-t td.nets-net > span { display: block; margin-top: 4px; }
+table.t.nets-t td.nets-kind, table.t.nets-t td.act { width: 1%; white-space: nowrap; }
+.nets-warn { color: var(--warn); }
+.nets-miss { flex-direction: column; gap: 6px; }
+.nets-miss-d { display: flex; margin-top: 10px; color: var(--text); }
+@media (max-width: 600px) {
+  table.t.stack.nets-t td.nets-net, table.t.stack.nets-t td.nets-name { flex: 1 1 100%; width: auto; }
+  table.t.stack.nets-t td.nets-kind, table.t.stack.nets-t td.act { width: auto; }
+}
+/* access to a DNS provider: long record names wrap, one row per stored access */
+.dns-way { overflow-wrap: anywhere; }
+.dns-stored { display: flex; flex-direction: column; }
+.dns-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+.dns-row > span { flex: 1 1 260px; min-width: 0; }
 .start-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 10px; }
 .start-steps a { display: flex; flex-direction: column; gap: 4px; height: 100%; padding: 12px 14px; border-radius: 10px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font-size: 14px; transition: background-color 150ms ease; }
 .start-steps a span { color: var(--muted); font-size: 13px; line-height: 1.45; }
@@ -2023,3 +2042,72 @@ html .vl-self { display: flex; flex-direction: column; gap: 8px; padding-top: 16
 
 /* log forwarding (Settings › System): the certificate authority as PEM text */
 html .fwd-ca { width: 100%; min-height: 76px; font-size: 12px; line-height: 1.5; resize: vertical; overflow-wrap: anywhere; }
+
+/* ── Settings › App sign-in: steps, a form inside a card, the people table ── */
+.al-steps { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.al-steps li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); color: var(--muted); }
+.al-steps li:first-child { border-top: 0; }
+.al-steps li.cur { color: var(--text); font-weight: 500; }
+.al-steps li.done .wiz-n { box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent); }
+.al-steps li.cur .wiz-n { background: var(--accent); color: var(--bg); box-shadow: none; }
+.al-step { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding-top: 2px; font-size: 15px; }
+.al-step .small { font-weight: 400; }
+.al-cmd { padding: 2px 6px; border-radius: 4px; background: var(--raised); color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
+.al-form { display: flex; flex-direction: column; gap: 14px; padding: 16px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line2); }
+.al-form h4 { margin: 0; font-size: 16px; }
+.al-more { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line); }
+.al-block { display: block; }
+.al-any { overflow-wrap: anywhere; }
+.al-acts { display: flex; gap: 8px; }
+.al-lab { display: none; }
+table.t.al-t td { height: auto; padding-block: 10px; vertical-align: top; white-space: normal; }
+@media (max-width: 700px) { .al-lab { display: inline; } table.t.stack.al-t td.al-who { flex: 1 1 calc(100% - 100px); } table.t.stack.al-t td.act { margin-left: auto; } }
+/* setup assistant (/setup): the steps like in the site wizard, cards below, one row of buttons at the end */
+.setup, .setup-body { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+.setup-top nav { min-width: 0; }
+.setup-top .wiz-head { padding-top: 0; }
+.setup-top .wiz-head h2 { outline: none; }
+.setup-pair > .card { flex: 1 1 340px; min-width: 0; }
+.setup-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.setup-later { margin-left: auto; }
+/* while a site is being added its own steps and buttons lead on */
+.setup:has(.site-wiz) .setup-nav, .setup:has(.site-wiz) .setup-top nav { display: none; }
+.setup-cname { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px 24px; align-items: start; }
+.setup-cname .field { min-width: 0; }
+.setup-cmd { max-width: 420px; }
+.setup-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 0; }
+.setup-facts { display: flex; flex-direction: column; margin: 0; }
+.setup-facts > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.setup-facts > div:first-child { border-top: 0; }
+.setup-facts dt { flex: 1 1 200px; display: flex; flex-direction: column; gap: 2px; }
+.setup-facts dd { margin: 0; overflow-wrap: anywhere; }
+.setup-more > .card { box-shadow: none; background: transparent; }
+.setup-more p { font-size: 14px; max-width: 75ch; }
+.setup-list, .setup-dns { list-style: none; margin: 0; padding: 0; }
+.setup-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 0; border-top: 1px solid var(--line); }
+.setup-list li:first-child { border-top: 0; }
+.setup-t { display: flex; flex-direction: column; gap: 2px; flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.toggle-row.setup-on { cursor: default; }
+.setup-on .perm-t { flex: 1 1 auto; }
+.setup-pair .toggle-row .badge { flex: none; }
+.setup-pair .perm-t > span:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.start-steps a b { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
+.start-steps a b .badge { font-size: 11.5px; line-height: 1; }
+.start-steps a b .badge.ok { color: var(--ok-text); }
+.setup-todo { margin: 0; padding: 0; list-style: none; counter-reset: todo; display: flex; flex-direction: column; }
+.setup-todo > li { counter-increment: todo; position: relative; display: flex; flex-direction: column; gap: 6px; padding: 14px 0 14px 42px; border-top: 1px solid var(--line); font-size: 14px; }
+.setup-todo > li:first-child { border-top: 0; }
+.setup-todo > li::before { content: counter(todo); position: absolute; left: 0; top: 12px; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line2); font-size: 13px; }
+.setup-todo h4 { font-size: 15px; margin: 0; }
+.setup-todo p { max-width: 80ch; line-height: 1.5; margin: 0; }
+.setup-dns { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 10px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
+.setup-dns li { display: flex; flex-wrap: wrap; gap: 2px 14px; overflow-wrap: anywhere; }
+.start-resume { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+@media (max-width: 640px) {
+  .setup-nav .btn { flex: 1 1 auto; }
+  .setup-later { margin-left: 0; }
+  /* the whole name has to be readable */
+  .setup-cname .link-row { flex-wrap: wrap; }
+  .setup-cname .link-row .input { flex: 1 1 100%; }
+  .setup-todo .setup-cname { margin-left: -42px; }
+}

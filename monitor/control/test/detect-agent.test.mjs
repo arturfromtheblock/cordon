@@ -28,7 +28,7 @@ function mockDocker(sock, st) {
       if (req.method === 'POST' && /^\/exec\/[^/]+\/start/.test(req.url)) { res.statusCode = 200; return res.end(); }
       if ((m = /^\/exec\/([^/]+)\/json/.exec(req.url))) { const c = execs.get(m[1]); return send({ ExitCode: c[0] === 'test' ? 1 : st.exit ? st.exit(c) : 0 }); }
       if (/^\/containers\/cordon-(updater|restarter)\//.test(req.url)) return send({ message: 'no such container' }, 404);
-      if (/^\/containers\/[^/]+\/json/.test(req.url)) return send({ State: { Status: 'running', Running: true, StartedAt: '2026-01-01T00:00:00Z' }, RestartCount: 0, Config: { Image: 'img', Env: [] }, Mounts: [] });
+      if (/^\/containers\/[^/]+\/json/.test(req.url)) return send({ State: { Status: 'running', Running: true, StartedAt: '2026-01-01T00:00:00Z' }, RestartCount: 0, Config: { Image: 'img', Env: st.env }, Mounts: [] });
       if (/^\/containers\/[^/]+\/stats/.test(req.url)) return send({});
       send({ message: 'unknown' }, 404);
     });
@@ -36,14 +36,14 @@ function mockDocker(sock, st) {
   return new Promise((r) => srv.listen(sock, () => r(srv)));
 }
 const site = (id) => ({ id, enabled: true, domains: [`${id}.example.com`], upstream: 'app:3000', profile: 'generic', waf: 'on', maxBodyMB: 5, cert: 'shared', authPaths: ['/login'], hiddenPaths: [], special: [], ingest: null });
-async function start(t, { sites = null, prepare = () => {}, exit = null, tick = 60000 } = {}) {
+async function start(t, { sites = null, prepare = () => {}, exit = null, tick = 60000, env = [] } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'cordon-det-'));
   for (const d of ['ctl', 'agent', 'bl', 'jail', 'ingest', 'certs']) mkdirSync(path.join(dir, d));
   const ctl = path.join(dir, 'ctl');
   if (sites) writeFileSync(path.join(ctl, 'sites.json'), JSON.stringify({ version: 1, sites }));
   prepare(ctl);
   const sock = path.join(dir, 'docker.sock');
-  const st = { cmds: [], exit };
+  const st = { cmds: [], exit, env };
   const srv = await mockDocker(sock, st);
   const port = 23000 + Math.floor(Math.random() * 2000);
   const agent = spawn(process.execPath, [new URL('../server.mjs', import.meta.url).pathname], {
@@ -158,4 +158,16 @@ test('detection: refused by nginx at the start – tried again until it is in fo
     await sleep(2300);
     assert.deepEqual(a.st.cmds.filter((c) => c.startsWith('nginx')), []);
   }
+});
+
+test('GET /sites names the site from .env while none is managed, with values nginx takes only', async (t) => {
+  const { call, st } = await start(t, { env: ['DOMAIN=App.example.com www.example.com', 'UPSTREAM=App:3000'] });
+  const fallback = async () => (await call('GET', '/sites')).body.fallback;
+  assert.deepEqual(await fallback(), { domains: ['app.example.com', 'www.example.com'], upstream: 'app:3000' });
+  for (const env of [[], ['DOMAIN=app.example.com'], ['UPSTREAM=app:3000'], ['DOMAIN=app.example.com;', 'UPSTREAM=app:3000'], ['DOMAIN=app.example.com', 'UPSTREAM=app:3000/x'], ['DOMAIN=app.example.com', 'UPSTREAM=app']]) {
+    st.env = env;
+    assert.equal(await fallback(), null, env.join(' '));
+  }
+  const managed = await start(t, { sites: [site('app')], env: ['DOMAIN=app.example.com', 'UPSTREAM=app:3000'] });
+  assert.ok(!('fallback' in (await managed.call('GET', '/sites')).body));
 });

@@ -227,6 +227,12 @@ CREATE INDEX IF NOT EXISTS site_signins_ts ON site_signins(ts);`);
     }
     d.prepare("UPDATE settings SET value = ? WHERE key = 'notify_channels'").run(JSON.stringify(list));
   },
+  // 16: host name of a WAF hit (lib/method-refusals.ts), written by ModSecurity into the audit log. Nullable without
+  //     default: metadata only, no table rewrite. v1.2.2 ignores the column.
+  (d) => {
+    if (!d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'waf'").get()) return;
+    if (!(d.prepare('PRAGMA table_info(waf)').all() as { name: string }[]).some((c) => c.name === 'host')) d.exec('ALTER TABLE waf ADD COLUMN host TEXT;');
+  },
 ];
 
 const OLD_JAILS = ['probe', 'notfound', 'limit', 'auth', 'modsec', 'trap', 'recidive'].map((j) => `'edge-${j}'`).join(', ');

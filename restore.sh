@@ -58,7 +58,7 @@ if [ "$CHECK" = 0 ]; then
   for p in .env monitor/.env monitor/data/monitor.db data/control/sites.json data/agent/backup.env data/acme/account.conf; do
     if [ -e "$p" ] || [ -L "$p" ]; then found="$found $p"; fi
   done
-  for c in cordon-nginx cordon-fail2ban cordon-acme cordon-monitor cordon-control; do
+  for c in cordon-nginx cordon-fail2ban cordon-acme cordon-login cordon-monitor cordon-control; do
     # "container": an image of that name (cordon-control, built below) does not count
     if docker container inspect "$c" >/dev/null 2>&1; then found="$found $c"; fi
   done
@@ -121,7 +121,7 @@ esac
 known() {
   case $1 in
     .env|monitor/.env|docker-compose.override.yml|monitor/docker-compose.override.yml|branding|cordon-backup) return 0 ;;
-    data/control|data/agent|data/acme|data/certs|data/sitecerts|data/ingest|data/blocklist) return 0 ;;
+    data/control|data/agent|data/acme|data/certs|data/sitecerts|data/ingest|data/blocklist|data/login/config) return 0 ;;
     fail2ban/jail.d/cordon.local) return 1 ;;
     fail2ban/jail.d/*/*) return 1 ;;
     fail2ban/jail.d/*.local) return 0 ;;
@@ -129,7 +129,7 @@ known() {
   [ -n "$PAGES" ] && [ "$1" = "$PAGES" ]
 }
 parent() { # a folder that only leads to known paths
-  case $1 in monitor|data|fail2ban|fail2ban/jail.d) return 0 ;; esac
+  case $1 in monitor|data|data/login|fail2ban|fail2ban/jail.d) return 0 ;; esac
   case $PAGES in "$1"/*) return 0 ;; esac
   return 1
 }
@@ -224,6 +224,11 @@ mkdir -p -m 755 monitor/data data/fail2ban data/fail2ban/db
 cp "$DB" monitor/data/monitor.db; chmod 600 monitor/data/monitor.db
 if [ -f "$W/in/cordon-backup/fail2ban.sqlite3" ]; then
   cp "$W/in/cordon-backup/fail2ban.sqlite3" data/fail2ban/db/fail2ban.sqlite3; chmod 644 data/fail2ban/db/fail2ban.sqlite3
+fi
+# database of the sign-in service: its user needs it, setup.sh gives the folders their owners
+if [ -f "$W/in/cordon-backup/login.sqlite3" ]; then
+  mkdir -p -m 755 data/login; mkdir -p -m 700 data/login/state
+  cp "$W/in/cordon-backup/login.sqlite3" data/login/state/db.sqlite3; chmod 600 data/login/state/db.sqlite3; chown 8201:101 data/login/state/db.sqlite3 data/login/state
 fi
 # last: from here on the folder counts as set up
 cp -a "$W/in/monitor/.env" monitor/.env

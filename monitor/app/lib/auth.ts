@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { db, get, run } from './db';
+import { db, get, run, setSetting, setting } from './db';
 import { audit } from './audit';
 import { failureKey, loadUser, sessionCookieOptions, sessionIdOf, SESSION_MS, stepUpFailKey, type User } from './auth-db';
 import { emailOk } from './email';
@@ -15,6 +15,8 @@ import { checkDemoConflict } from './demo-guard';
 import { originOk } from './origin';
 import { passkeyCount, passwordSignInAllowed, sessionGate, type SignInMethod } from './passkey-rule';
 import { noteDashboardSignIn } from './signins';
+import { isLocale, localeKey } from './i18n';
+import { firstStart } from './setup-state';
 import { accountFailures, accountPaused, MAX_FAILS_ACCOUNT } from './login-limit';
 
 export const COOKIE = 'cordon_session';
@@ -42,6 +44,8 @@ export function seedAdmin() {
   if (checkDemoConflict(db())) return;
   const n = get<{ n: number }>('SELECT COUNT(*) AS n FROM users')!.n;
   if (n > 0) return;
+  // a new installation: optional parts off, the setup assistant opens (before anything runs in the background)
+  if (firstStart(db())) console.log('[setup] new installation – optional features are off, the setup assistant is open');
   const email = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
   const pw = process.env.ADMIN_INITIAL_PASSWORD || '';
   if (!emailOk(email) || pw.length < MIN_PASSWORD || WEAK_INITIAL.has(pw)) {
@@ -50,6 +54,9 @@ export function seedAdmin() {
   }
   const now = Date.now();
   run('INSERT INTO users(email, pw_hash, must_change, created_at, updated_at, role_id) VALUES (?,?,1,?,?,?)', email, hashPassword(pw), now, now, ROLE_ADMIN);
+  // language chosen in setup.sh
+  const lang = process.env.LANG_UI, id = get<{ id: number }>('SELECT id FROM users WHERE email = ?', email)!.id;
+  if (isLocale(lang) && setting(localeKey(id)) === null) setSetting(localeKey(id), lang);
   console.log(`[auth] initial account ${email} created – password must be changed after the first sign-in`);
 }
 

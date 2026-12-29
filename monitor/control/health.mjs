@@ -17,6 +17,7 @@ import fs from 'node:fs/promises';
 import { constants as FS } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { LOGIN_SOCKET } from './site-login.mjs';
 
 /** failed probes in a row before a target counts as down */
 export const HEALTH_FAILS = 3;
@@ -34,6 +35,8 @@ export const PROBE_EXEC_MS = 15000;
 
 /** wget argument list for one (checked) site; the URL is exactly http://<target><healthPath> */
 export function probeArgs(site) {
+  // a login address has no target: the sign-in service answers on a socket, which only curl can ask
+  if (site.kind === 'login') return ['timeout', '-k', String(PROBE_KILL_S), String(PROBE_DEADLINE_S), 'curl', '-s', '-m', String(PROBE_TIMEOUT_S), '-D', '-', '-o', '/dev/null', '--unix-socket', LOGIN_SOCKET, 'http://login/api/health'];
   return ['timeout', '-k', String(PROBE_KILL_S), String(PROBE_DEADLINE_S), 'wget', '-q', '-S', '-T', String(PROBE_TIMEOUT_S), '-O', '/dev/null', `http://${site.upstream}${site.healthPath ?? '/'}`];
 }
 

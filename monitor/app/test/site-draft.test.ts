@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { checkSites, validateSite } from '../lib/sites.ts';
-import { NEW_DRAFT, isDirty, newDraft, toDraft, toSite } from '../lib/site-draft.ts';
+import { NEW_DRAFT, isDirty, newDraft, siteIdFrom, toDraft, toSite } from '../lib/site-draft.ts';
 
 const F = JSON.parse(readFileSync(new URL('./fixtures/site-cases.json', import.meta.url), 'utf8'));
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
@@ -61,4 +61,20 @@ test('isDirty: unchanged → false; a typed domain or a switched toggle → true
   assert.equal(isDirty({ ...newDraft('main'), domains: ['app.example.com'] }, start), true);
   assert.equal(isDirty({ ...newDraft('main'), lanOnly: true }, start), true);
   assert.equal(isDirty({ ...newDraft('main'), htmlNoCache: true }, start), true);
+});
+
+test('id from the first domain: valid, free, "main" only when the domain gives none', () => {
+  const id = (domain: string, ids: string[] = []) => siteIdFrom([domain], ids);
+  assert.equal(id('app.example.com'), 'app');
+  assert.equal(id(' WWW.Shop.example.com'), 'shop');
+  assert.equal(id('example.com'), 'example');
+  assert.equal(id('my_app.example.com'), 'myapp');
+  assert.equal(id('3d.example.com'), 'site-3d');
+  assert.equal(id('app.example.com', ['app', 'app-2']), 'app-3');
+  const long = id(`${'a'.repeat(40)}.example.com`, ['a'.repeat(31)]);
+  assert.equal(long, `${'a'.repeat(29)}-2`);
+  for (const none of ['', '--.example.com', '.']) assert.equal(id(none), 'main', none);
+  assert.equal(id('', ['main']), 'main-2');
+  assert.equal(siteIdFrom([], []), 'main');
+  for (const h of ['a-.example.com', 'ü.example.com', '1', 'x'.repeat(70)]) assert.match(id(h), /^[a-z][a-z0-9-]{0,30}$/);
 });

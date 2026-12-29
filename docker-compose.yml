@@ -7,8 +7,10 @@
 #   nginx      own LAN IP (macvlan) – the host stays invisible from outside;
 #              TLS, Geoblocking, Rate Limits, ModSecurity v3 + OWASP CRS 4
 #   acme       Let's Encrypt via DNS challenge (no open port 80) – challenge record in a
-#              subzone at deSEC (ACME_ALIAS), the main domain stays with its own DNS provider
+#              subzone at deSEC (ACME_ALIAS), the main domain stays with its own DNS provider; other
+#              providers: dashboard, Settings › System › Certificates
 #   fail2ban   reads the nginx logs and bans IPs: 10 min → 1 h → 1 day → permanent
+#   login      optional, off: sign-in in front of apps (Authelia); on with COMPOSE_PROFILES=login in .env
 #
 # Setup: README.md · Updates: deploy.sh · Dashboard: monitor/
 # ─────────────────────────────────────────────────────────────
@@ -37,7 +39,8 @@ services:
       # the LAN nginx has its own address in: every other network of this container (the ones shared with applications)
       # is not treated as internal – nginx/scripts/app-nets.sh
       LAN_SUBNET: ${LAN_SUBNET:-}
-      # extra networks treated like the LAN (e.g. a VPN outside the private ranges), space-separated – nginx/scripts/local-nets.sh
+      # extra networks treated like the LAN (e.g. a VPN outside the private ranges), space-separated – nginx/scripts/local-nets.sh;
+      # used until the list of local networks is saved in Cordon
       LOCAL_NETS: ${LOCAL_NETS:-}
       # only for the OWASP image's start check (requires ports above 1024) – our template opens 80/443
       # (allowed by a file capability in our own image, see nginx/Dockerfile)
@@ -91,6 +94,8 @@ services:
       - ./nginx/templates-fallback:/opt/cordon-fallback:ro
       # own certificates per site (issued by cordon-acme into data/sitecerts/<id>/)
       - ./data/sitecerts:/etc/nginx/sitecerts:ro
+      # socket of the sign-in service (empty while it is off)
+      - ./data/login/run:/run/cordon-login:ro
     networks:
       cordon: {}
       lan:
@@ -118,6 +123,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     command: daemon
     environment:
+      # deSEC only; the access to another provider comes from the dashboard and is kept by acme.sh in /acme.sh/account.conf
       DEDYN_TOKEN: ${DESEC_TOKEN}
       # defaults for certificates per site (the dashboard can override both: Settings › System › Certificates)
       LETSENCRYPT_EMAIL: ${LETSENCRYPT_EMAIL:-}
@@ -159,6 +165,39 @@ services:
       - ./fail2ban/action.d:/data/action.d:ro
       - ./data/logs:/var/log/cordon:ro
       - ./data/blocklist:/blocklist
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
+
+  # Sign-in in front of apps (dashboard: Settings › App sign-in). Without the profile the image is neither downloaded nor started.
+  # Only nginx reaches it, through a socket in data/login/run – no port, not in the network of the applications.
+  login:
+    profiles: [login]
+    # fixed version and digest, see acme
+    image: authelia/authelia:4.39.28@sha256:bd97cff4fcbf715b5ff1f9ae286afbe6033afce385302520b0368122d43a6f54
+    container_name: cordon-login
+    restart: unless-stopped
+    # own user; group 101 = nginx, which opens the socket
+    user: "8201:101"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    # instead of the start script of the image (it wants to be root). A socket left by a hard stop would block the start
+    entrypoint: ["/bin/sh", "-c", "rm -f /run/cordon-login/authelia.sock; exec authelia --config /config/configuration.yml"]
+    # the check of the image asks a port; here the control agent asks the socket every minute
+    healthcheck: { disable: true }
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+    volumes:
+      # written by the control agent: the folder is root's, only users.yml in it belongs to the service (it stores a new
+      # password there) – so not mounted read-only
+      - ./data/login/config:/config
+      # passkeys and the record of sign-ins (SQLite)
+      - ./data/login/state:/state
+      - ./data/login/run:/run/cordon-login
+    # mail to the SMTP server is its only way out
+    networks: [default]
     logging:
       driver: json-file
       options: { max-size: "5m", max-file: "2" }

@@ -708,7 +708,7 @@ export const deC: Record<keyof typeof enC, string> = {
   'updates.checking': 'Läuft …',
   'updates.install': '{v} installieren…',
   'updates.installTitle': '{v} installieren?',
-  'updates.installText': 'deploy.sh wechselt auf {v}: Datenbank sichern, neue Images bauen, Geändertes neu starten. Das Dashboard ist einige Minuten weg und lädt danach von selbst neu.',
+  'updates.installText': 'deploy.sh wechselt auf {v}: neue Images laden oder bauen, Datenbank sichern, Geändertes neu starten. Das Dashboard ist einige Minuten weg und lädt danach von selbst neu.',
   'updates.installNow': 'Installieren',
   'updates.pull': 'Images aktualisieren…',
   'updates.pullTitle': 'Basis-Images aktualisieren?',

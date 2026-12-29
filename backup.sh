@@ -13,7 +13,7 @@
 # night, deploy.sh before every update.
 #
 # In the backup: people, roles, passkeys, settings, threat lists and action log (small copy of the dashboard's database),
-# sites, ban rules, bans, allowlist, certificates and keys, .env and monitor/.env, docker-compose.override.yml, own error
+# sites, people and passkeys of the app sign-in, ban rules, bans, allowlist, certificates and keys, .env and monitor/.env, docker-compose.override.yml, own error
 # pages. Not in it: request statistics and logs, country lists, images – and no other folder of this server.
 #
 # Every backup is one file, cordon-YYYYMMDD-HHMMSS.age, encrypted with age (https://age-encryption.org). The last one
@@ -159,10 +159,18 @@ else
   echo "NOTE: Fail2Ban is not running – its ban database is not in this backup (permanent bans are)."
 fi
 
+# the sign-in service (optional): its database as a copy, taken by a container that runs as its user and sees nothing else –
+# the folder belongs to the service, so root opens nothing in it. Its settings and people are in data/agent and data/login/config.
+if [ -d data/login/state ] && [ ! -L data/login/state ] && [ -e data/login/state/db.sqlite3 ]; then
+  export_db login.sqlite3 monitor/login-export.mjs docker run --rm -i --network none --read-only --user 8201:101 --cap-drop ALL --security-opt no-new-privileges \
+    --tmpfs /tmp --mount "type=bind,source=$HERE/data/login/state,target=/state" --entrypoint node "$AGENT_IMAGE" --no-warnings --input-type=module - \
+    || echo "NOTE: the database of the sign-in service could not be copied – after a restore its people have to add their passkeys again."
+fi
+
 # what belongs to the backup, as far as it exists (restore.sh accepts exactly these paths)
 set --
 for p in .env monitor/.env docker-compose.override.yml monitor/docker-compose.override.yml branding \
-         data/control data/agent data/acme data/certs data/sitecerts data/ingest data/blocklist fail2ban/jail.d/*.local; do
+         data/control data/agent data/acme data/certs data/sitecerts data/ingest data/blocklist data/login/config fail2ban/jail.d/*.local; do
   case $p in fail2ban/jail.d/cordon.local) continue ;; esac   # part of the version
   if [ -e "$p" ] && [ ! -L "$p" ]; then set -- "$@" "$p"; fi
 done

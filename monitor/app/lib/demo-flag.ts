@@ -6,6 +6,8 @@ import path from 'node:path';
 type Env = Record<string, string | undefined>;
 
 export const isDemo = (env: Env = process.env): boolean => env.DEMO_MODE === '1';
+/** `npm run demo -- --setup`: the demo as a new installation – assistant open, optional features off (lib/demo.ts, demo-agent.ts) */
+export const isDemoSetup = (env: Env = process.env): boolean => isDemo(env) && env.DEMO_SETUP === '1';
 
 export const DEMO_EMAIL = 'demo@example.com';
 export const DEMO_DEFAULT_PASSWORD = 'cordon-demo';

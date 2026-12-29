@@ -6,6 +6,8 @@
 #   sudo ./deploy.sh v1.1.2       → specific version (tag), newer or older
 #   sudo ./deploy.sh --unsigned X → version, commit or branch X without a valid signature (e.g. a version before v1.1.2
 #                                   or origin/main) – only by hand on this server, never from the dashboard
+#   … --open-protected-sites      → only for going back below v1.2.3: older versions know no sign-in in front of sites, so protected
+#                                   ones would be open to everybody. Refused without this word; the list of sites before is kept
 #   sudo ./deploy.sh --rebuild    → rebuild and restart the current state completely (e.g. the first time)
 #   sudo ./deploy.sh --status     → shows what is running and what would be new
 #   sudo ./deploy.sh --pull       → same version, newest base images: pulls acme.sh and Fail2Ban, rebuilds the own images
@@ -25,8 +27,13 @@
 # The nginx/WAF image: its base is built only when it carries the signature of the OWASP project (verify-image.sh), and with
 # the version unchanged it replaces the running one only after a trial run with test attacks (waf-trial.sh).
 #
+# The dashboard and agent images are built here. With READY_IMAGES=1 in .env a signed version downloads them ready-made (ghcr.io)
+# instead, but only with a signature that names Cordon's own build and the commit of the signed tag (verify-image.sh). None there, no
+# connection, no checker → built here as before; a wrong signature stops the update. Always built here: --rebuild, --pull,
+# --unsigned and a fork.
+#
 # Steps:
-#   1. build the images that changed – the running version stays untouched (build error → nothing happens)
+#   1. build (or download) the images that changed – the running version stays untouched (build error → nothing happens)
 #   2. back up the monitor database (monitor/data/backups, the last 10 are kept); if the monitor is running and the
 #      backup fails, the update stops here (nothing changed yet) – people and roles cannot be rebuilt from the logs
 #      and, once the encrypted backup is set up (Settings › Backup), make one of those too (backup.sh; if it fails, the
@@ -102,6 +109,13 @@ if docker inspect edge-nginx >/dev/null 2>&1 || docker network inspect edge-lan 
   echo "Containers of an earlier version (edge-*) run on this server – switch them first; deploy.sh does not."; exit 1
 fi
 
+# may stand anywhere: deploy.sh v1.2.2 --open-protected-sites
+OPEN_SITES=0; i=$#
+while [ "$i" -gt 0 ]; do
+  a=$1; shift; i=$((i - 1))
+  if [ "$a" = --open-protected-sites ]; then OPEN_SITES=1; else set -- "$@" "$a"; fi
+done
+
 case "${1:-}" in
   --status) ;;
   # the version check waits (a deploy takes minutes), a change never waits: it says who holds the lock
@@ -162,6 +176,7 @@ esac
 # account can publish a tag that is named like it. short() is for the screen, image tags and file names.
 CURRENT=$(asowner git rev-parse HEAD)
 short() { printf '%s\n' "$1" | cut -c1-12; }
+SIGNED=0   # 1 = a version whose signature was checked in this run
 UNSIGNED=0
 if [ "$TARGET" = "--unsigned" ]; then
   UNSIGNED=1; TARGET="${2:-}"
@@ -333,6 +348,7 @@ elif printf '%s\n' "$TARGET" | grep -Eq '^v[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$';
     echo "If you know why (e.g. a version before v1.1.2):  sudo ./deploy.sh --unsigned $TARGET"
     exit 1
   fi
+  SIGNED=1
 else
   echo "$TARGET is not a version. A commit or branch has no signature to check – if you want it anyway:"
   echo "  sudo ./deploy.sh --unsigned $TARGET"
@@ -342,6 +358,34 @@ NEW=$(asowner git rev-parse -q --verify "$COMMIT^{commit}" 2>/dev/null) || { ech
 case $TARGET in v[0-9]*.[0-9]*.[0-9]*) VERSION=$TARGET ;; *) VERSION=$(version_of "$NEW") ;; esac
 printf '%s\n' "$VERSION" | grep -Eq '^[A-Za-z0-9.-]{1,64}$' || VERSION=$(short "$NEW")
 TAG=$(short "$NEW")   # of the images built here
+
+# ── Sign-in in front of apps (optional service "login", from v1.2.3) ──
+login_on() { case ",$(env_get .env COMPOSE_PROFILES | tr -d ' ')," in *,login,*) return 0 ;; esac; return 1; }
+login_ok() { docker exec cordon-nginx curl -sf -o /dev/null -m 3 --unix-socket /run/cordon-login/authelia.sock http://localhost/api/health 2>/dev/null; }
+# protected_sites names|open < sites.json → the domains behind a sign-in (and the login addresses), or the list without them.
+# Runs in the agent's image: there is no JSON tool to count on here
+protected_sites() {
+  docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint node cordon-control:latest -e '
+    const j = JSON.parse(require("fs").readFileSync(0, "utf8")), list = Array.isArray(j) ? j : j.sites;
+    const page = (s) => s.kind === "login", locked = (s) => page(s) || (s.login !== undefined && s.login !== null);
+    if (process.argv[1] === "names") for (const s of list.filter(locked)) console.log(`  ${s.domains.join(" ")}${page(s) ? "  (login address, removed)" : ""}`);
+    else { const sites = list.filter((s) => !page(s)).map(({ login, ...s }) => s); console.log(JSON.stringify(Array.isArray(j) ? sites : { ...j, sites }, null, 2)); }' "$1"
+}
+SITES=data/control/sites.json
+DROP_LOGIN=0
+if [ -f "$SITES" ] && [ ! -L "$SITES" ] && ! asowner git cat-file -e "$NEW:monitor/control/login.mjs" 2>/dev/null \
+   && grep -Eq '"login"[[:space:]]*:[[:space:]]*[^n[:space:]]|"kind"[[:space:]]*:[[:space:]]*"login"' "$SITES"; then
+  echo "$VERSION knows no sign-in in front of sites. These would be open to everybody who reaches them:"
+  names=$(protected_sites names < "$SITES" | tr -cd '[:print:]\n')
+  [ -n "$names" ] || names="  (the list could not be read – see Sites in the dashboard)"
+  printf '%s\n' "$names"
+  if [ "$OPEN_SITES" = 0 ]; then
+    echo "Nothing was changed. Switch these sites off or limit them to the local network in the dashboard first – or accept it:"
+    echo "  sudo ./deploy.sh $( [ "$UNSIGNED" = 1 ] && echo '--unsigned ')$TARGET --open-protected-sites"
+    exit 1
+  fi
+  DROP_LOGIN=1
+fi
 
 if [ -n "$(asowner git status --porcelain)" ]; then
   [ "$WAF" = 0 ] || waf_note changes
@@ -435,14 +479,74 @@ build_nginx() {
   docker tag cordon-nginx:candidate "cordon-nginx:$TAG" || waf_stop build "The new image could not be named."
   docker rmi cordon-nginx:candidate >/dev/null 2>&1 || true
 }
+# ── ready-made images of the dashboard and the agent (.github/workflows/release.yml)
+READY_REPO=ghcr.io/arturfromtheblock
+READY_DEFAULT=0   # without READY_IMAGES in .env: 0 = build here, 1 = download
+# use_ready → 0 when they may be used: switched on, a signed version, nothing that asks for a build, and this is not a fork (its versions
+# have other commits, the images on ghcr.io never belong to them)
+use_ready() {
+  want=$(env_get .env READY_IMAGES)
+  [ "${want:-$READY_DEFAULT}" = 1 ] && [ "$SIGNED" = 1 ] && [ "$REBUILD" = 0 ] \
+    && asowner git config --get remote.origin.url | grep -Eqi '[:/]arturfromtheblock/cordon(\.git)?/?$'
+}
+# is_ready IMAGE → 0 when a local image came from there (images built here carry no commit)
+is_ready() { [ -n "$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$1" 2>/dev/null | grep -v '^<no value>$')" ]; }
+# ready_clean → removes the ghcr.io names; what is tagged cordon-…:$TAG stays, everything else goes
+ready_clean() {
+  for n in monitor control; do
+    docker images --digests --format '{{.Repository}}:{{.Tag}} {{.Repository}}@{{.Digest}}' "$READY_REPO/cordon-$n" 2>/dev/null \
+      | while read -r a b; do docker rmi "$a" >/dev/null 2>&1 || true; docker rmi "$b" >/dev/null 2>&1 || true; done
+  done
+  return 0
+}
+# ready_image NAME → fetches and checks one image and sets READY_REF (by digest); 1 = not usable, 2 = refused. Nothing is started.
+ready_image() {
+  ref="$READY_REPO/cordon-$1"
+  if ! out=$(docker pull "$ref:$VERSION" 2>&1); then
+    echo "cordon-$1 $VERSION cannot be downloaded: $(printf '%s\n' "$out" | tail -n 1 | tr -cd '\40-\176' | cut -c1-200)"; return 1
+  fi
+  digest=$(printf '%s\n' "$out" | sed -n 's/^Digest: \(sha256:[0-9a-f]\{64\}\)$/\1/p' | tail -n 1)
+  [ -n "$digest" ] || { echo "cordon-$1 $VERSION has no digest to check."; return 1; }
+  READY_REF="$ref@$digest"
+  echo "$READY_REF"
+  # from here on only the digest counts. The check is the one of the version running now, like that of the tag
+  rc=0; sh ./verify-image.sh "$READY_REF" "$VERSION" "$NEW" || rc=$?
+  [ "$rc" != 1 ] || return 2
+  [ "$rc" = 0 ] || return 1
+  docker pull -q "$READY_REF" >/dev/null 2>&1 || { echo "cordon-$1 cannot be downloaded by digest."; return 1; }
+  # the signature is the same for both images: the name inside tells them apart
+  want="$(docker version -f '{{.Server.Os}}/{{.Server.Arch}}' 2>/dev/null) $VERSION cordon-$1"
+  have=$(docker image inspect -f '{{.Os}}/{{.Architecture}} {{ index .Config.Labels "cordon.version" }} {{ index .Config.Labels "org.opencontainers.image.title" }}' "$READY_REF" 2>/dev/null || true)
+  [ "$have" = "$want" ] || { echo "cordon-$1 does not fit: $(printf '%s' "$have" | tr -cd '\40-\176' | cut -c1-120) instead of $want"; return 1; }
+}
+# fetch_ready → 0 when both images are here as cordon-monitor:$TAG and cordon-control:$TAG; both or none
+fetch_ready() {
+  log "Downloading monitor images $VERSION"
+  got=0; ready_image monitor || got=$?
+  if [ "$got" = 0 ]; then monitor_ref=$READY_REF; ready_image control || got=$?; fi
+  if [ "$got" = 0 ]; then docker tag "$monitor_ref" "cordon-monitor:$TAG" && docker tag "$READY_REF" "cordon-control:$TAG" || got=1; fi
+  ready_clean
+  if [ "$got" = 2 ]; then
+    rm -rf "${BUILD:?}/"
+    echo; echo "The ready-made images are refused: they were not built from the signed code of $VERSION. Nothing was changed, the previous version keeps running."
+    echo "If the version came out a few minutes ago, its images may not be finished – try again later. Without them:"
+    echo "READY_IMAGES=0 in .env builds them on this server."
+    exit 1
+  fi
+  [ "$got" = 0 ] || { echo "The images are built on this server instead."; return 1; }
+}
 if [ "$PULL" = 1 ]; then
   log "Pulling acme.sh and Fail2Ban images"
   $DC pull acme fail2ban || fail_build
+  if login_on; then $DC pull login || fail_build; fi
 fi
 if [ "$NGINX_IMG" = 1 ]; then build_nginx; fi
 if [ "$MONUP" = 1 ]; then
-  if docker image inspect "cordon-monitor:$TAG" >/dev/null 2>&1 && docker image inspect "cordon-control:$TAG" >/dev/null 2>&1 && [ "$REBUILD" = 0 ]; then
-    log "Monitor images $TAG are already built – reusing them"
+  READY=0; use_ready && READY=1
+  if docker image inspect "cordon-monitor:$TAG" >/dev/null 2>&1 && docker image inspect "cordon-control:$TAG" >/dev/null 2>&1 && [ "$REBUILD" = 0 ] \
+     && { [ "$READY" = 1 ] || { ! is_ready "cordon-monitor:$TAG" && ! is_ready "cordon-control:$TAG"; }; }; then
+    log "Monitor images $TAG are already here – reusing them"
+  elif [ "$READY" = 1 ] && fetch_ready; then :
   else
     log "Building monitor images $VERSION (takes a few minutes the first time)"
     docker build --pull --build-arg APP_VERSION="$VERSION" --label cordon.version="$VERSION" -t "cordon-monitor:$TAG" "$BUILD/monitor/app" || fail_build
@@ -452,7 +556,8 @@ fi
 # Fail2Ban and acme.sh come from Docker Hub in the exact version docker-compose.yml names: fetched now, so a failed
 # download stops here and not between the old and the new stack
 if [ "$STACK" = 1 ] && [ "$WAF" = 0 ]; then
-  for svc in fail2ban acme; do
+  for svc in fail2ban acme login; do
+    if [ "$svc" = login ] && ! login_on; then continue; fi
     img=$(compose_image "$BUILD/docker-compose.yml" "$svc")
     [ -n "$img" ] || continue
     docker image inspect "$img" >/dev/null 2>&1 || { log "Fetching the $svc image"; docker pull "$img" || fail_build; }
@@ -509,7 +614,7 @@ clear_leftovers() {
   docker ps -a --filter label=com.docker.compose.project --format '{{.ID}} {{.Names}} {{.Label "com.docker.compose.project"}}' 2>/dev/null \
     | while read -r id name project; do
         case "$project" in cordon|cordon-monitor) ;; *) continue ;; esac
-        echo "$name" | grep -Eq '^[0-9a-f]{12}_cordon-(nginx|fail2ban|acme|monitor|control)$' || continue
+        echo "$name" | grep -Eq '^[0-9a-f]{12}_cordon-(nginx|fail2ban|acme|login|monitor|control)$' || continue
         echo "Removing left-over container $name"
         docker rm -f "$id" >/dev/null 2>&1 || echo "  could not remove $name"
       done
@@ -522,8 +627,9 @@ remove_old_builds() {
     docker images "$img" --format '{{.Tag}}' | grep -v -e '^latest$' -e '^local$' -e "^$1\$" -e '^<none>$' \
       | while read -r tag; do docker rmi -f "$img:$tag" >/dev/null 2>&1 || true; done
   done
+  ready_clean   # left by a run that was cut off
   # earlier versions of the images named by digest: Docker keeps them until told otherwise (one in use is refused)
-  for svc in fail2ban acme; do
+  for svc in fail2ban acme login; do
     ref=$(compose_image docker-compose.yml "$svc"); keep=$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null || true)
     repo=${ref%%@*}; repo=${repo%:*}
     [ -n "$keep" ] && [ -n "$repo" ] || continue
@@ -562,6 +668,26 @@ acme_changed() {
   want=$(docker image inspect -f '{{.Id}}' "$(compose_image docker-compose.yml acme)" 2>/dev/null || true)
   [ -n "$want" ] && [ "$(docker inspect -f '{{.Image}}' cordon-acme 2>/dev/null)" != "$want" ]
 }
+# the sign-in service follows COMPOSE_PROFILES in .env; a version that does not know it leaves nothing of it running. Without a new
+# image or other settings of the container it is not restarted (that would sign everybody out)
+login_up() {
+  if login_on && [ -n "$(compose_image docker-compose.yml login)" ]; then $DC up -d --no-build login
+  elif docker container inspect cordon-login >/dev/null 2>&1; then
+    echo "Stopping the sign-in service."; docker stop -t 10 cordon-login >/dev/null; docker rm cordon-login >/dev/null
+  fi
+}
+# open_sites → going back below v1.2.3 on request: the list of sites without the sign-in; the one before stays in data/agent
+open_sites() {
+  t=$(mktemp data/control/.sites.XXXXXX) && protected_sites open < "$SITES" > "$t" && [ -s "$t" ] || { rm -f "${t:-}"; echo "The list of sites could not be rewritten."; return 1; }
+  cp "$SITES" data/agent/sites-protected.json && chmod 600 data/agent/sites-protected.json && chmod 644 "$t" && mv -fT "$t" "$SITES" || return 1
+  OPENED=1
+  # an older setup.sh --apply stops at a setting it does not know
+  if [ -f data/agent/stack.env ] && [ ! -L data/agent/stack.env ] && grep -q '^COMPOSE_PROFILES=' data/agent/stack.env; then
+    t=$(mktemp data/agent/.stack.XXXXXX) && { grep -v '^COMPOSE_PROFILES=' data/agent/stack.env > "$t" || true; } && chmod 600 "$t" && mv -fT "$t" data/agent/stack.env
+    grep -q '^[A-Z]' data/agent/stack.env || rm -f data/agent/stack.env
+  fi
+  echo "The sign-in in front of the sites above is removed (list before: data/agent/sites-protected.json)."
+}
 stack_up() {
   exec_bits
   clear_leftovers
@@ -578,6 +704,7 @@ stack_up() {
   fi
   # other acme.sh image: recreate it too; its state lives in data/acme
   if [ "$PULL" = 1 ] || acme_changed; then $DC up -d --no-build --force-recreate acme; fi
+  login_up
 }
 stack_ok() {
   [ "$NGINX_OFF" = 1 ] && return 0
@@ -600,6 +727,8 @@ rollback() {
   [ "$NGINX_STEP" = 1 ] && [ "$CURRENT" = "$NEW" ] && waf_note switch
   log "Automatic rollback to $(short "$CURRENT")"
   [ "$CURRENT" != "$NEW" ] && asowner git checkout -q "$CURRENT" 2>/dev/null || true
+  # the sign-in in front of the sites comes back before anything of the previous version starts
+  [ "$OPENED" = 1 ] && cp data/agent/sites-protected.json data/control/.sites.back && chmod 644 data/control/.sites.back && mv -fT data/control/.sites.back "$SITES"
   if [ "$STACK" = 1 ]; then
     [ -n "$PREV_NGINX" ] && docker tag "$PREV_NGINX" cordon-nginx:local
     stack_up || true
@@ -625,9 +754,12 @@ rollback() {
 }
 
 NGINX_STEP=0   # 1 while a new nginx image is being put to use
+OPENED=0       # 1 once open_sites has rewritten the list of sites
+LOGIN_BEFORE=0; if login_on && login_ok; then LOGIN_BEFORE=1; fi
 log "Switching code to $VERSION"
 # from here on any failing command (set -e) rolls back instead of leaving the new code half deployed
 trap 'rc=$?; [ "$rc" -ne 0 ] && rollback; finish' EXIT
+if [ "$DROP_LOGIN" = 1 ]; then open_sites; fi
 switch_code
 # migrations of the new version (create files/folders new code relies on) – idempotent
 if [ -f ./migrate.sh ]; then sh ./migrate.sh; fi
@@ -641,6 +773,12 @@ if [ "$STACK" = 1 ]; then
     echo "nginx is running, configuration OK."
     NGINX_STEP=0
     if [ "$NGINX_IMG" = 1 ]; then echo "nginx/WAF image: $WAF_TO (before: $WAF_FROM)"; fi
+    # protected sites are closed without the sign-in service: one that answered before has to answer again
+    if [ "$LOGIN_BEFORE" = 1 ] && [ "$NGINX_OFF" = 0 ] && [ "$DROP_LOGIN" = 0 ]; then
+      i=0; while [ "$i" -lt 30 ] && ! login_ok; do i=$((i + 1)); sleep 2; done
+      if login_ok; then echo "The sign-in service is running."
+      else echo "The sign-in service no longer answers:"; docker logs --tail 20 cordon-login 2>&1 || true; rollback; fi
+    fi
   else
     echo "nginx does not start or the configuration is invalid:"
     docker exec cordon-nginx nginx -t 2>&1 | tail -5 || true
@@ -677,7 +815,7 @@ echo "$(date '+%Y-%m-%d %H:%M:%S')  $(short "$CURRENT") -> $VERSION  ($TARGET$( 
 # which version this code is, for the next run (data/ itself is in no container)
 R=$(mktemp data/.release.XXXXXX) && printf '%s %s\n' "$NEW" "$VERSION" > "$R" && mv -fT "$R" data/.release
 
-# remove what this version no longer needs: older builds of the own images (a rollback rebuilds them), base images
+# remove what this version no longer needs: older builds of the own images (a rollback fetches or rebuilds them), base images
 # replaced by a pull, build layers
 remove_old_builds "$TAG"
 remove_unused_images

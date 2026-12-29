@@ -105,10 +105,13 @@ services:
       - ${CORDON_DATA_DIR:-../data}/ingest:/cordon/ingest
       # own certificates per site (written by the ACME container) – only checked for presence
       - ${CORDON_DATA_DIR:-../data}/sitecerts:/cordon/sitecerts:ro
+      # settings and people of the sign-in service (login.mjs) – not its database
+      - ${CORDON_DATA_DIR:-../data}/login/config:/cordon/login
     security_opt: ["no-new-privileges:true"]
     # the Docker socket needs no Linux capability; DAC_OVERRIDE only to write into the stack's folders (new
     # ingest/<site> folders get the nginx group from the setgid bit of ingest/, set by setup.sh); CHOWN only to hand
-    # the bot check's signing key (control/botcheck.key, 0640) to the group nginx – without it the key cannot be written
+    # the bot check's signing key (control/botcheck.key, 0640) to the group nginx – without it the key cannot be written – and
+    # the files of the sign-in service to its user
     cap_drop: [ALL]
     cap_add: [DAC_OVERRIDE, CHOWN]
     read_only: true

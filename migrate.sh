@@ -44,9 +44,11 @@ fi
 # folder (data/agent, root only, mounted into the agent alone: pending stack settings incl. DESEC_TOKEN, certificate
 # jobs, acme.sh state per site).
 # Only the folders themselves are created or corrected, never their contents (legacy ingest files stay as they are).
+# v1.2.3: data/login = the optional sign-in service (user 8201): its settings are root's, its database and socket its own.
 # A link or a file in their place stops the update (compose would mount whatever a link points to); so does a
 # mkdir/chown/chmod that fails.
-for spec in "data/control/sites|0:0|755|root:root" "data/sitecerts|0:0|755|root:root" "data/ingest|0:101|2750|root:101" "data/agent|0:0|700|root:root"; do
+for spec in "data/control/sites|0:0|755|root:root" "data/sitecerts|0:0|755|root:root" "data/ingest|0:101|2750|root:101" "data/agent|0:0|700|root:root" \
+            "data/login|0:0|755|root:root" "data/login/config|0:101|750|root:101" "data/login/state|8201:101|700|8201:101" "data/login/run|8201:101|750|8201:101"; do
   d=${spec%%|*}; rest=${spec#*|}; want=${rest%%|*}; rest=${rest#*|}; mode=${rest%%|*}; own=${rest#*|}
   [ -d data ] || continue
   [ "$d" = data/control/sites ] && [ ! -d data/control ] && continue
@@ -62,6 +64,13 @@ for spec in "data/control/sites|0:0|755|root:root" "data/sitecerts|0:0|755|root:
     echo "migrate: $d now $own, mode $mode"
   fi
 done
+# v1.2.3: data/acme for root alone – acme.sh keeps account keys and the access to the DNS provider there and creates its
+# files readable for everybody. Only the folder itself: the acme container writes what is in it. A link somebody set up on
+# purpose stays as it is.
+if [ -d data/acme ] && [ ! -L data/acme ] && [ "$(stat -c '%u:%g %a' data/acme)" != "0:0 700" ]; then
+  chown -h root:root data/acme && chmod 700 data/acme || fail "data/acme: owner/mode could not be set"
+  echo "migrate: data/acme now root:root, mode 700"
+fi
 # v0.8.0: pending stack settings (DESEC_TOKEN!) and the certificate job list move out of data/control (which the
 # monitor and nginx mount) into data/agent. Regular files only (a link stays where it is and is reported); a copy
 # that already exists in data/agent is newer – the old one is removed.

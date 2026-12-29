@@ -30,10 +30,11 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
 ## Features
 
 **Protection layers**
-- TLS with Let's Encrypt certificates via DNS-01 (deSEC), so port 80 stays closed.
+- TLS with Let's Encrypt certificates via DNS-01, so port 80 stays closed. DNS provider: deSEC (recommended), Cloudflare,
+  Hetzner, IONOS, INWX, netcup, OVH or Route 53.
 - Country filter (allow only, or block a list) with country networks from ipdeny.com.
 - Block lists: Fail2Ban bans, manual bans and public threat lists (FireHOL, IPsum, Spamhaus DROP, Tor exit nodes and others,
-  https only). The Tor exit node list is on by default; switch it off under Threat lists if Tor users should get through.
+  https only). They are optional: a new installation starts without any, the Tor exit node list is only there to switch on.
 - Rate limits per address, a stricter limit on login paths, a connection limit.
 - User-agent rules: requests are closed by a part of their `User-Agent` header (scanners, crawlers, script libraries,
   requests without one), with suggestions to pick from and a preview of what a rule would have hit.
@@ -45,8 +46,13 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
   (see [Detection](#detection)). Every part can be switched off.
 - Bot check per site: suspicious visitors, or all of them, solve a short proof-of-work task in the browser before the
   site answers. Self-hosted, no pictures to click, no third-party service.
+- App sign-in (optional, off at first): a login page with password and passkey in front of apps without a good sign-in of
+  their own (see [App sign-in](#app-sign-in)).
 - Local network only per site: the app keeps a valid certificate, but only LAN and VPN addresses reach it.
+- Local networks: one table decides which addresses count as LAN or VPN (see [Local networks](#local-networks)).
 - ModSecurity v3 with the OWASP Core Rule Set, per site `on`, `detect` (log only) or `off`.
+- Measured firewall: [what it stops, what gets through and what it refuses by mistake](docs/waf-results.md), with a script to
+  repeat the test.
 - Fail2Ban jails for probes, 404 floods, rate-limit hits, failed logins, WAF blocks, ban paths and decoys. Bans go in
   stages (10 min, 1 hour, 1 day) and become permanent after repeated offences from at least two different triggers; stages and triggers
   are editable in the dashboard. Requests a browser sent for another site (`Sec-Fetch-Site: cross-site` or `same-site`:
@@ -167,7 +173,8 @@ All screenshots and the tour at the top come from the demo mode with invented da
   out of sight. It reaches the apps over an internal Docker network named `cordon`.
 - **cordon-fail2ban** reads the nginx and ModSecurity logs and writes block lists that nginx includes.
 - **cordon-acme** runs acme.sh and proves domain ownership with a TXT record in a small deSEC zone (DNS-01). Your domain
-  stays with its current DNS provider; only a CNAME per name points to deSEC.
+  stays with its current DNS provider; only a CNAME per name points to deSEC. [Other DNS providers](#other-dns-providers)
+  work too, with or without such a zone.
 - **cordon-monitor** reads the logs into SQLite every 2 seconds and serves the dashboard on its own LAN address.
 - **cordon-control** is the only container with access to the Docker socket. It accepts requests only from the dashboard
   (bearer token), runs a fixed set of commands on the three proxy containers, and writes the generated nginx and
@@ -178,8 +185,8 @@ All screenshots and the tour at the top come from the demo mode with invented da
 - A Linux host with Docker and Docker Compose v2.
 - One or two free addresses in your LAN: one for nginx, one for the dashboard. They can share a network interface.
 - A network interface that supports macvlan.
-- For Let's Encrypt: a free [deSEC](https://desec.io) account for the DNS-01 challenge, and access to your domain's DNS
-  records. Without it nginx serves a self-signed certificate.
+- For Let's Encrypt: a free [deSEC](https://desec.io) account for the DNS-01 challenge (or an API access at one of the
+  [other DNS providers](#other-dns-providers)), and access to your domain's DNS records. Without it nginx serves a self-signed certificate.
 - A router where you can forward TCP 443.
 
 ## Quick start
@@ -190,29 +197,40 @@ sudo ./setup.sh               # the wizard: asks for the values and writes .env 
 sudo ./deploy.sh --rebuild    # builds the images and starts everything
 ```
 
-The wizard detects your interface, subnet and gateway, proposes two free addresses (checked with ping), and asks for
-DNS servers, time zone, allowed countries, the admin e-mail, an optional deSEC token with ACME alias and Let's Encrypt
-e-mail, and an optional first site (domain and target). At the end it prints the dashboard address and the initial
-password. `sudo ./setup.sh --defaults` does the same without questions, from environment variables.
+The wizard first asks for the language (English or German). It detects your interface, subnet and gateway, proposes two
+free addresses (checked with ping), and asks for DNS servers, time zone, the admin e-mail, an optional deSEC token with
+ACME alias and Let's Encrypt e-mail (another DNS provider is chosen later in the dashboard), an optional first site (domain
+and target), and whether updates [download ready-made images](#ready-made-images) (default: no, this server builds them).
+At the end it prints the dashboard address and the initial password. `sudo ./setup.sh --defaults` does the same without
+questions, from environment variables (`LANG_UI=de` for German).
 
-Then:
+Then open the dashboard (`http://<dashboard IP>/`), sign in and set your own password. The **setup assistant** opens and
+leads through seven steps. None is required, "Later" leaves it, and it continues where it stopped:
 
-1. Open the dashboard (`http://<dashboard IP>/`), sign in and set your own password.
-2. Attach your app to the Docker network `cordon` (`networks: [cordon]` with `external: true` in its compose file).
-3. Under **Sites**, add a site: a wizard walks through the settings in seven steps (basics, application and firewall,
-   sign-in and bots, paths and sizes, certificate and headers, ingest host, review). Only id, target (`container:port`)
-   and domain have to be filled in; everything else starts with values that fit most applications.
-4. Certificates: for a site added in the dashboard, use **Request certificate** on its card (try the staging switch
-   first). Only when the wizard set up a first site (`DOMAIN` in `.env`), `sudo ./cert.sh --test` and then
-   `sudo ./cert.sh` issue the main certificate for that domain; without `DOMAIN`, `LETSENCRYPT_EMAIL` and `ACME_ALIAS`
-   in `.env`, cert.sh stops and points to the site card.
-5. Point the domain's A record to your public IP and forward **TCP 443** on the router to the nginx address. Port 80 is
-   not needed.
-6. The **Getting started** card on the overview lists what is still open (no site, self-signed certificate, WAF in
-   log-only mode, no country filter) with a link to each step.
+1. **Language** of the dashboard, English or German.
+2. **Basics:** the addresses from the wizard, your own public address, local networks.
+3. **E-mail** (optional) for invitations and messages.
+4. **Certificates:** DNS provider and Let's Encrypt e-mail.
+5. **Sites:** add one app after the other and request a certificate for each (try the staging switch first). A first site
+   given to the wizard is listed and can be taken over. Only domain and target (`container:port`) have to be filled in;
+   everything else starts with values that fit most applications. The app has to be in the Docker network `cordon`
+   (`networks: [cordon]` with `external: true` in its compose file).
+6. **Features:** rate limits and bans protect from the start; the firewall of a new installation only logs until it is
+   switched to Block (see below). Everything optional is off until it is chosen here, with one button for the recommended
+   ones: attack tools, secret files, decoy path, sign-ins from new countries, nightly firewall update, regular checks.
+7. **What is left:** run `sudo ./setup.sh --apply` if saved settings wait for it, create the CNAME records listed there
+   (only with an ACME alias), point each domain's A record to your public IP and forward **TCP 443** on the router to the
+   nginx address. Port 80 is not needed.
 
-Run the WAF in DetectionOnly for a few days, check the Firewall page for false positives from your own app (a hit can
-be excluded for its site right there), then switch it to On under Settings › System and run `sudo ./setup.sh --apply`.
+The **Getting started** card on the overview shows what is still open. The assistant can be opened again under Settings ›
+System. An update from an earlier version changes no setting and does not open it.
+
+If the wizard set up a first site (`DOMAIN` in `.env`), `sudo ./cert.sh --test` and then `sudo ./cert.sh` issue the main
+certificate for that domain; without `DOMAIN`, `LETSENCRYPT_EMAIL` and `ACME_ALIAS` in `.env`, cert.sh stops and points to the
+site card (with another DNS provider it needs no `ACME_ALIAS`).
+
+Let the firewall only log for a few days, check the Firewall page for false positives from your own app (a hit can
+be excluded for its site right there), then switch it to Block under Settings › System and run `sudo ./setup.sh --apply`.
 
 ### DNS for the DNS-01 challenge
 
@@ -227,12 +245,48 @@ be excluded for its site right there), then switch it to On under Settings › S
 
 Add one CNAME per domain that gets a certificate. `dig NS acme.example.com +short` should list the deSEC servers.
 
+This is the recommended way: the token on the server reaches only the challenge zone, never your domain.
+
+### Other DNS providers
+
+Settings › System › Certificates has a choice of the DNS provider for new certificates. Two ways:
+
+- **Directly in the domain's zone** (forwarding zone left empty): no CNAME and no second account. Whoever gets hold of the
+  access can usually change the whole domain, so limit it as far as the provider allows.
+- **With a forwarding zone**: a CNAME per domain as above, `_acme-challenge.app` → `_acme-challenge.<forwarding zone>`; the
+  zone is held at the chosen provider and the access only has to reach it.
+
+| Provider | Access | Limit it to | Waits |
+|---|---|---|---|
+| deSEC | token, set with `sudo ./setup.sh --apply`; always with the ACME alias | the challenge zone | 5 min |
+| Cloudflare | API token | Zone › Zone › Read and Zone › DNS › Edit for the one zone | 1 min |
+| Hetzner | API token (Read & Write) of the project in the Hetzner console that holds the zone | a project of its own for the zone; tokens of the former DNS console (switched off in 2026) do not work | 2 min |
+| IONOS | API key: prefix and secret | not possible, reaches all domains of the account | 3 min |
+| INWX | user name, password, two-factor secret if it is switched on (the long key, not the six-digit code) | a sub-account with DNS rights only | 3 min |
+| netcup | API key (64 characters), or the older key with API password and customer number | not possible with the older key | 7 min |
+| OVH | region, application key, application secret, consumer key | GET, POST and DELETE on `/domain/zone/<domain>` and `/domain/zone/<domain>/*`; validity "Unlimited", or the renewal fails later | 2 min |
+| Route 53 | access key of an IAM user | `route53:ChangeResourceRecordSets`, `ListResourceRecordSets` for the hosted zone, `ListHostedZones` for all | 1 min |
+
+acme.sh 3.1.8 picks the wrong domain in a netcup account with several domains (its issue 7544). Cordon corrects this with
+`monitor/control/dns_netcup.sh`.
+
+"Waits" is the time between creating the record and the check by Let's Encrypt. Try the staging switch first, with a new site or a test domain:
+on a site in use the untrusted test certificate replaces the real one.
+
+- One provider at a time is used for new certificates, also by `cert.sh`. Existing certificates keep renewing the way they
+  were issued: the earlier access stays until no certificate needs it and is then deleted by itself. A failed request changes nothing about them.
+- **Remove access** deletes it at once. Certificates that were requested with it no longer renew.
+- An access is checked when a certificate is requested, not when it is saved. It lies in `data/agent/dns.json` and, for
+  the renewals, in `data/acme/account.conf`; both are readable only by root and part of the encrypted backup. nginx never
+  gets it, and the dashboard, the logs and the action log show at most which fields are set.
+- After going back to a version before v1.2.3, existing certificates keep renewing; new ones use deSEC again.
+
 ## What you set where
 
 | Where | What | Takes effect |
 |---|---|---|
-| Dashboard | sites (with the health path), site certificates, API ingest, notification channels, events, thresholds and quiet hours, bans, ban rules, country filter, allowlist, threat lists, operating mode, users and roles, e-mail, Let's Encrypt e-mail and ACME alias, retention, encrypted backup, VPN prefixes, location on the map, own public addresses, nightly firewall update, DNS failover, sign-ins from new countries, log forwarding, log rotation (size, old copies, rotate or delete now), appearance, language | at once |
-| Dashboard, then `sudo ./setup.sh --apply` | proxy and dashboard addresses, interface, subnet, gateway, DNS, time zone, WAF engine and paranoia level, anomaly thresholds, Fail2Ban exceptions, extra local networks, deSEC token, dashboard host name | on the host, after `--apply` shows old → new and you confirm |
+| Dashboard | sites (with the health path), site certificates, API ingest, notification channels, events, thresholds and quiet hours, bans, ban rules, country filter, allowlist, threat lists, operating mode, users and roles, e-mail, Let's Encrypt e-mail, DNS provider for certificates with its access and ACME alias, retention, encrypted backup, local networks, location on the map, own public addresses, nightly firewall update, regular checks (new versions, known vulnerabilities), DNS failover, sign-ins from new countries, log forwarding, log rotation (size, old copies, rotate or delete now), appearance, language | at once |
+| Dashboard, then `sudo ./setup.sh --apply` | proxy and dashboard addresses, interface, subnet, gateway, DNS, time zone, WAF engine and paranoia level, anomaly thresholds, Fail2Ban exceptions, deSEC token, dashboard host name, app sign-in on or off | on the host, after `--apply` shows old → new and you confirm |
 | Only on the host | `CONTROL_TOKEN`, `MONITOR_SECRET`, the initial admin password, own error pages (`PAGES_DIR`), container names | edit `.env` / `monitor/.env`, then `sudo ./deploy.sh --rebuild` |
 
 Values from Settings › System wait in `data/agent/stack.env` until you run `--apply`. `deploy.sh` reminds you while
@@ -254,9 +308,10 @@ settings:
 | WAF | `on`, `detect` (log only), `off` |
 | Body limit | 1–1024 MB |
 | Certificate | `shared` (the main certificate, e.g. with several names) or `own` |
-| Login paths | up to 10 prefixes with a strict POST rate limit |
-| Failed sign-in | which answers to a POST on a login path count as a failed sign-in (400, 401, 403, 422; default 401 and 403). nginx marks them in the access log (`login=1`), Fail2Ban's jail `cordon-auth` bans on the mark – on every site |
-| Local network only | the site answers only addresses from the LAN or VPN (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8 and the extra local networks – without the Docker networks nginx shares with the applications, the same networks lockdown and maintenance let through). Every other connection is closed without an answer (444), the allowlist included; webhook paths too. The certificate is issued via DNS-01 and stays valid. An ingest host of the site keeps its own access rules. Default off; the Sites list marks such a site `LAN only` |
+| Additional request methods | `PUT`, `PATCH` and `DELETE`, each on its own; default none. GET, HEAD, POST and OPTIONS always pass, any other method is refused by the WAF (rule 911100, 403). A ticked method only skips this one rule, every other rule still checks the request. Webhook paths stay POST only, download paths do not take these methods, and upload paths take every method because the WAF is off there. On login paths they count like POST for the rate limit and for failed sign-ins. The site form shows how often the WAF refused one of them in the last 30 days (counted from v1.2.3 on; fewer days when the logs are kept for a shorter time). A version before v1.2.3 drops the ticks as soon as a site is saved there |
+| Login paths | up to 10 prefixes with a strict rate limit for POST, PUT, PATCH and DELETE |
+| Failed sign-in | which answers to a POST, PUT, PATCH or DELETE on a login path count as a failed sign-in (400, 401, 403, 422; default 401 and 403). nginx marks them in the access log (`login=1`), Fail2Ban's jail `cordon-auth` bans on the mark – on every site |
+| Local network only | the site answers only addresses from the [local networks](#local-networks), the same ones lockdown and maintenance let through. Every other connection is closed without an answer (444), the allowlist included; webhook paths too. The certificate is issued via DNS-01 and stays valid. An ingest host of the site keeps its own access rules. Default off; the Sites list marks such a site `LAN only` |
 | Hidden paths | up to 20 prefixes that answer 404 from outside (e.g. `/api/health`) |
 | Health path | the path the once-a-minute target probe requests, default `/`. Any answer below 500 counts as reachable; no answer or 5xx counts as a failed probe, and the target is reported down after 3 in a row. Not part of the nginx configuration |
 | WAF exceptions | for this site only: bundles for Next.js and better-auth, parameters with free text (the command-injection rules skip them), paths whose request the WAF does not read. Rendered into the site's server block – nothing an application needs applies to the other sites |
@@ -264,6 +319,7 @@ settings:
 | Response headers | frame protection (`app decides`, `deny`, `own site only` – X-Frame-Options plus `frame-ancestors`, the application's X-Frame-Options is replaced), search engines kept out (X-Robots-Tag and a robots.txt answered by nginx; when off, robots.txt is the application's), a Permissions-Policy that switches off camera, microphone, location, payment and USB. HSTS, X-Content-Type-Options and Referrer-Policy are always sent; the proxy's own error pages are never shown in a frame |
 | Do not cache pages | every HTML answer (`Content-Type: text/html`, 304 answers included) carries `Cache-Control: no-cache`, replacing the application's own value (an application's `no-store` is kept, it is stricter), so browsers revalidate a page before showing it and never start an old page whose scripts were replaced by an update. Scripts, styles, images and the hashed files under `/_next/static/` keep their cache times. A 304 without a content type counts as a page when the application sends no `Cache-Control` with it. Default off: the application decides |
 | User-agent rules | whether the rules under Bans › User agents apply to this site (default on) |
+| Sign-in in front of the site | `None` (default), `Whole site` with up to 20 free paths, or `Only paths` with up to 20 protected paths and everything below them. How it behaves: [Sign-in in front of a site](#sign-in-in-front-of-a-site); setting it up: [App sign-in](#app-sign-in) |
 | Bot check | `off` (default), `suspicious visitors` or `all visitors`; how long a passed check stays valid (1–168 hours, default 24); up to 20 paths without check (webhooks, public API, feeds) |
 | Special paths | up to 20 upload paths (WAF off, no buffering, up to 16 GB, long timeout), download paths (no buffering) or webhook paths (POST only, WAF and bot check off, 1–16 MB, 5–120 s timeout, own rate limit of 50 requests per second with bursts up to 500 per address; the proxy answers 503 with Retry-After instead of 429, so senders retry) |
 
@@ -271,9 +327,36 @@ Sites are stored in `data/control/sites.json`. The control agent renders one ngi
 `nginx -t`, reloads, and restores the previous files if the test fails. Without any site, nginx serves the app from
 `DOMAIN` and `UPSTREAM` in `.env`, so older installs keep working unchanged.
 
-A site with an own certificate gets a job in the dashboard: acme.sh issues it through deSEC and installs it to
+A site with an own certificate gets a job in the dashboard: acme.sh issues it through the chosen DNS provider and installs it to
 `data/sitecerts/<site>/`; the agent renews it every 12 hours when due, and nginx reloads by itself when the file
 changes.
+
+### Sign-in in front of a site
+
+A site can ask for a sign-in before a request reaches its application. This needs a **login address**: a site of the kind
+`login` with exactly one domain, e.g. `login.example.com`. It covers `example.com` and every name below it, so one session is
+valid for all protected sites there. Up to five login addresses, none below the domain of another; names directly below a shared suffix
+(`login.co.uk`, `login.duckdns.org`) are refused, browsers accept no cookie for them.
+
+- **Closed by default.** nginx asks the sign-in service for every request of a protected site, static files of the
+  application, uploads, downloads and WebSocket connections included. Service stopped, no answer or an unexpected one: 503, never the application.
+- **What needs no sign-in:** webhook paths (the application has to check its key), the address of the bot check, and the "Free paths".
+  A free path is one exact address without wildcard. Another spelling (`/HEALTH`, `/health/`, `/%68ealth`) needs the sign-in, and so does a Next.js server action or (profile `nextjs`) a form sent to it.
+- **Order:** country filter, bans, `Local network only`, the operating mode, hidden paths, rate limits, WAF and bot check work as before and come first or in addition.
+- **Without a session** page views are sent to the login address; every other request (scripts, POST, API clients) gets a 401. CORS preflights and
+  API clients without a cookie need a free path. Signed in, but without permission for the site: a 403 page of its own with a button to change the account.
+- **The application** never sees the sign-in cookie `cordon_login`. Headers such as `Remote-User` or `X-Forwarded-User` are removed. The sign-in
+  does not tell the application who is there; it keeps its own accounts.
+- **`Only paths` is the weaker choice.** `/admin` covers `/admin`, `/admin/…`, `/admin.json` and the page data of Next.js, in upper or lower case. An
+  address in an unusual spelling needs the sign-in as well. Cordon cannot know other ways to the same content: an API under another path,
+  language prefixes (`/de/admin`), pages chosen by a parameter (`/?page=admin`), or Next.js server actions, which can be called from any page.
+  List them all, or protect the whole site.
+- A refused request is logged with `up="login"` and counts in no jail. Wrong passwords at the login address count in `cordon-auth`.
+- **Names below the domain that do not run behind Cordon** receive the sign-in cookie too: browsers send it to every name below the domain of the login
+  address. Where somebody else runs such a server, use a part of its own, for example `login.apps.example.com` for `*.apps.example.com`.
+- After 5 wrong passwords within 2 minutes the sign-in service refuses the address (not the person) for 5 minutes. It also limits reset mails per address, but not
+  per person: many addresses together could fill somebody's mailbox.
+- A WebSocket connection that is open stays open after signing out, until one side closes it.
 
 ## Known vulnerabilities in the apps
 
@@ -288,6 +371,7 @@ Cordon compares the software of the apps behind it with public vulnerability dat
   `node_modules`. That list is missing with pnpm, Yarn and slimmed-down builds: there, a package of your own that is written like one from npm and
   not marked `"private": true` is asked for by its name. The entries
   are matched with the [list of exploited vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) of the US agency CISA (its copy on GitHub, once a day).
+- **Switch:** Settings › System › Regular checks. Off on a new installation until it is chosen, on after an update from an earlier version.
 - **When:** every 6 hours, and within about an hour after an app was updated. The dashboard needs internet access to `api.osv.dev` and
   `raw.githubusercontent.com`.
 - **When a check fails**, the last result stays with its date and the page says so. "No known vulnerabilities" appears
@@ -365,8 +449,8 @@ is a path pattern, compared without regard to case after nginx has decoded the p
 | `*` | any characters inside one path segment: `/.env.*`, `/*.sql` |
 | `**/` at the start | at any depth: `**/.env` also hits `/app/.env` |
 
-A new installation starts with the version control and secret file groups (`**/.git/`, `**/.env`, `**/.aws/`,
-`**/id_rsa` …). More groups can be added in one click: WordPress, PHP tools and script files, admin consoles, products and
+Rules come in groups that are added in one click. The setup assistant offers the version control and secret file groups (`**/.git/`,
+`**/.env`, `**/.aws/`, `**/id_rsa` …); a new installation starts without rules, one from before v1.2.3 keeps its own. More groups: WordPress, PHP tools and script files, admin consoles, products and
 devices, credentials and configuration files, backups and archives, AI tools, and API endpoints (only for installations
 whose applications offer none of them).
 Patterns that are too broad, hit paths ordinary visitors request or hit a path one of the sites uses (sign-in, special,
@@ -384,7 +468,8 @@ written to a log of their own (`cordon.trap.log`), which only this jail reads; t
 ## Detection
 
 **Detection** (Bans › Detection) recognises attackers by what no visitor does. Its five parts apply to all sites. Attack
-tools, the decoy path and the watch level are on from the start. Changes need the permission `ban_rules` and the password.
+tools, the decoy path and the watch level are on after an update from an earlier version; on a new installation everything is off until it
+is chosen. Changes need the permission `ban_rules` and the password.
 
 | Part | What it does |
 |---|---|
@@ -435,6 +520,31 @@ answer 404 on the site's public host.
 Modes also apply to ingest hosts (lockdown: no answer; maintenance: 503, so agents retry later). Switching needs the
 `modes` permission and the password. Lockdown has its own button in the header and in the quick-action sheet on phones.
 
+## Local networks
+
+Settings › System › Local networks is one table that says which addresses count as local. Local means: no rate limits, no
+bot check, let in by lockdown and maintenance and by sites set to "Local network only". Each row has a network (IPv4 or
+IPv6), an optional name and a kind: the dashboard shows addresses as "own network" (LAN) or "VPN".
+
+- **Until the table is saved** it shows what counts by itself: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, the networks from
+  `LOCAL_NETS` in `.env`, and the VPN prefixes. A VPN prefix outside these networks is only a name so far; it is marked, and becomes
+  local when you save. A prefix that matches no whole network is listed below the table.
+- **Once saved**, only the table counts (and loopback). `LOCAL_NETS` and the VPN prefixes are no longer used. A change applies within
+  seconds, without a command on the host. "Reset to default" removes the table.
+- **A private network that is not in the table** is treated like the internet: limits, lockdown, no access to local sites. Only
+  the country filter still lets it through.
+- **Public addresses** are possible, for example an office with a fixed address. The table shows a warning, because everyone in that
+  network counts as local.
+- **Never local:** the Docker networks nginx shares with applications, even when they are in the table. The dashboard names them.
+- Up to 50 networks, nothing broader than /8 (IPv4) or /16 (IPv6), no loopback, link-local, multicast or reserved ranges.
+- Before saving, the dashboard warns when your own address or the proxy's subnet would no longer be local.
+- Fail2Ban still bans local addresses unless they are in its own exceptions (Firewall defaults).
+- The name in the dashboard changes for new entries only; stored ones keep theirs.
+
+The list is stored in `data/control/local-nets.txt` (part of the backup) and turned into nginx's files by
+`nginx/scripts/local-nets.sh`. If the file is damaged, only `LAN_SUBNET` is local until the table is saved again. A version
+before v1.2.3 ignores the file and goes by `LOCAL_NETS` and the VPN prefixes; after the next update the table counts again.
+
 ## DNS failover
 
 With a second internet line (a router that switches to WAN2 when WAN1 fails), Cordon can keep your domains reachable
@@ -484,13 +594,13 @@ request) and the TTL of the CNAME at your provider. Visitors that cached the old
 
 Cordon remembers for each site, and for the dashboard itself, which countries successful sign-ins came from. A sign-in from a
 country that was not seen there for 90 days raises the event "Sign-in from a new country" with site, country and address. It is
-on after the update; the switch and the list of known countries are under Settings › Notifications.
+on after an update from an earlier version and off on a new installation; the switch and the list of known countries are under Settings › Notifications.
 
 - **What counts:** a `POST` to one of the site's login paths that the app answered with 2xx, 302 or 303 and that is not marked as a
   failed sign-in. Cordon sees that a sign-in worked, not whose it was.
 - **Learning time:** the first 7 days after the first sign-in of a site only learn. After the update the stored request log is
   read once, so a site in use for longer starts right away.
-- **Never a new country:** the local network, the VPN prefixes and your own public addresses. They do start the learning time: the first
+- **Never a new country:** the local networks and your own public addresses. They do start the learning time: the first
   sign-in from outside to something that was only used at home is worth a message.
 - **Several new countries** of one site come in one message. Five or more within an hour are reported once with the hint that the app may
   answer failed sign-ins with 200; what follows on that site is collected and sent an hour later at the earliest.
@@ -499,6 +609,47 @@ on after the update; the switch and the list of known countries are under Settin
 Limits: an app that answers a failed sign-in with 200 makes it look like a success. Other forms below a login path (a
 password reset, for example) count as sign-ins as well. Links from an e-mail that sign in with a `GET` are not seen. A country
 that shows up during the learning time is taken as known. A VPN exit abroad is a new country, and an attacker in your own country is not.
+
+## App sign-in
+
+Off until somebody switches it on. Before a protected app opens, visitors sign in on a login page with their password and a passkey.
+It suits apps that have no sign-in of their own or a weak one. The work is done by [Authelia](https://www.authelia.com), as a further
+container `cordon-login` (fixed version and digest). While the sign-in is off, its image is neither downloaded nor started. Its people
+are separate from the users of the dashboard, which keeps its own sign-in. What a protected site does with a request is described
+under [Sign-in in front of a site](#sign-in-in-front-of-a-site).
+
+Setting it up, under Settings › App sign-in:
+
+1. A mail server (Settings › Invitations). People set their password through a link sent by e-mail.
+2. A login address under the domain of the apps, for example `login.example.com`, with a DNS record and a certificate like any site. It
+   works for `example.com` and every name below it. Up to five are possible, one per domain.
+3. **Switch on**, then on the server `sudo ./setup.sh --apply`. It downloads the image, checks the configuration and starts the service.
+4. Add people and tick the sites each of them may open. They get an e-mail with the login page and the first steps.
+5. In the settings of a site choose `Whole site` or `Only paths` under "Sign-in in front of the site". With `Whole site`, "Free paths"
+   need no sign-in; with `Only paths`, only the "Protected paths" ask for one.
+
+- **Password:** adding, changing, resetting or deleting people always asks for the admin's password.
+- **Closed when in doubt:** while the service is stopped or does not answer, protected sites show an error page. They never open by themselves.
+- **At once or with a restart:** changes to people and sites take effect within seconds. New login addresses, changed
+  durations and a changed mail server (Settings › Invitations, passed on by itself) restart the service. So does a reset of
+  a person. Sign-ins are kept in memory only, so after every restart everybody signs in again.
+- **What it reaches:** nothing listens on a port. nginx talks to the service through a socket in `data/login/run`; e-mail is its only way out.
+- **Files:** `data/agent/login.json` holds people, mail access and keys (readable only by root). The agent writes `data/login/config` from it and puts changes
+  made there by hand right again. The only thing it takes over is a new password hash. Passkeys are in the database `data/login/state`.
+- **Switching off** is possible once no site needs the sign-in. It takes effect with `sudo ./setup.sh --apply` as well; people and login addresses are kept.
+
+In an emergency:
+
+| What happened | What helps |
+|---|---|
+| Somebody lost the passkey or the password | A forgotten password: "Reset password?" on the login page. A lost passkey: Settings › App sign-in › People › **Reset access**. Password and passkeys are removed, all sessions end, and the person sets both again. |
+| Protected sites show an error page | `docker logs --tail 50 cordon-login` names the reason. `docker restart cordon-login` starts the service again; so does the button in the dashboard. |
+| The service does not come back, but a site has to open | In the dashboard open the site and set the sign-in to "None". This works without the service, because the dashboard does not depend on it. The site is then open to everybody; "local network only" limits it. |
+| No e-mail arrives | Check the mail server under Settings › Invitations with a test e-mail. After several requests for a link the service makes the same address wait for some minutes. |
+
+Versions before v1.2.3 know no app sign-in: a protected site would be open to everybody there. `deploy.sh` therefore refuses to go back below
+v1.2.3 while there is a protected site or a login address, and names them. `--open-protected-sites` accepts it: the sign-in and the login addresses are removed from the
+list of sites, and the list before is kept in `data/agent/sites-protected.json`.
 
 ## Log forwarding
 
@@ -557,7 +708,8 @@ ruleset(name="cordon") { action(type="omfile" file="/var/log/cordon.log" templat
 - Generated nginx and Fail2Ban files are written atomically and never through symlinks. Every change is tested with
   `nginx -t` (or `fail2ban-client -t`) before reload and rolled back if the test fails.
 - Never stored by the dashboard: the ingest proxy token (shown once; the control agent keeps it only in the site's
-  ingest folder, readable by root and nginx), the deSEC token (write-only; it lives in `.env` on the host), passwords in
+  ingest folder, readable by root and nginx), the deSEC token (write-only; it lives in `.env` on the host), the access to
+  another DNS provider (write-only; only root can read it, see [Other DNS providers](#other-dns-providers)), passwords in
   clear text (scrypt). The SMTP password is encrypted with `MONITOR_SECRET`.
 - Notifications: channels, events, thresholds and quiet hours can only be changed by an admin with the password again,
   and every change is written to the action log; the list of recent messages needs only a session. Webhook header values
@@ -579,13 +731,11 @@ ruleset(name="cordon") { action(type="omfile" file="/var/log/cordon.log" templat
 - Other headers applications tend to trust are cleared too: further ways to name the client address (`Forwarded`,
   `X-Client-IP`, `True-Client-IP`, `CF-Connecting-IP`, …), path and method overrides (`X-Original-URL`, `X-Rewrite-URL`,
   `X-HTTP-Method-Override`) and `X-Middleware-Subrequest` – see `nginx/includes/proxy.conf`.
-- Docker networks are not "internal". nginx counts private addresses as LAN (no country filter, no rate limits,
+- Docker networks are not "internal". nginx counts the [local networks](#local-networks) as LAN (no rate limits,
   lockdown does not apply) – except the networks it shares with applications: every network of the nginx container
   other than `LAN_SUBNET` gets no answer (`nginx/scripts/app-nets.sh`, kept current while nginx runs). An application
   that was taken over cannot pass as LAN.
-  Extra local networks (Settings › System, `LOCAL_NETS`, e.g. `100.64.0.0/10` for Tailscale or a VPN outside the private
-  ranges; up to 20, nothing broader than /8 or /16) count as LAN in the same way (`nginx/scripts/local-nets.sh`). Fail2Ban
-  still bans them unless they are in the Fail2Ban exceptions too. Give each application its own network, so they cannot reach each other
+  An entry in the table of local networks does not change that. Give each application its own network, so they cannot reach each other
   either: `docker network create --internal cordon-<app>`, attach the application to it instead of `cordon`, and add the
   networks to the nginx service in a local `docker-compose.override.yml` (not in Git; Compose reads it automatically).
 - Containers of the proxy stack run with the capabilities they need and no more: nginx only `NET_BIND_SERVICE` (ports
@@ -617,7 +767,7 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
   The OWASP nginx image is not fixed: the nightly firewall update and "Update images" take the newest signed one, so rule updates
   arrive without waiting for a Cordon version.
 - The Node image of the dashboard and the agent carries no signature Cordon could check. It is therefore never updated by itself,
-  only with "Update images" or a new version.
+  only with "Update images" or a new version. [Ready-made images](#ready-made-images) contain the Node image of the day of the release.
 - The trial run of a new firewall image uses copies of your configuration and a small stand-in application. It proves that attacks
   are refused and plain requests pass, not that every page of your application still works with changed rules.
 - The vulnerability check covers direct dependencies of Node.js apps in containers on this host, nothing else. "No known
@@ -637,7 +787,7 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ```sh
 sudo ./deploy.sh              # newest signed version
-sudo ./deploy.sh v1.2.2       # a certain version, newer or older
+sudo ./deploy.sh v1.2.3       # a certain version, newer or older
 sudo ./deploy.sh --unsigned v1.1.1   # a version, commit or branch without a valid signature
 sudo ./deploy.sh --status     # what is running, what would be new
 sudo ./deploy.sh --rebuild    # rebuild and restart everything
@@ -645,35 +795,76 @@ sudo ./deploy.sh --pull       # same version, newest base images (OWASP nginx, N
 sudo ./deploy.sh --waf        # same version, only the newest firewall image (nginx and OWASP rules)
 sudo ./deploy.sh --tags       # list the versions on GitHub
 sudo ./deploy.sh --check      # versions plus base images: which ones are newer than the running stack
+sudo ./deploy.sh v1.2.2 --open-protected-sites   # below v1.2.3 although sites have an app sign-in
 ```
 
 From v1.1.2 on every version is a Git tag signed by the maintainer. `deploy.sh` installs a version only when its signature matches
 a key in `release-signers`, and it takes script and key list from the version already running. Somebody who takes over the
-GitHub account can therefore not push a version onto your server, nor lead it back to an older one by moving tags. `sh ./verify-release.sh v1.1.2` does the same check by hand.
+GitHub account can therefore not push other code onto your server, nor lead it back to an older version by moving tags ([Ready-made images](#ready-made-images), off by default, are the exception). `sh ./verify-release.sh v1.1.2` does the same check by hand.
 Versions before v1.1.2 carry no signature; going back to one needs `--unsigned`, which works only on the server and never from the
 dashboard. If you maintain your own fork, put your own key into `release-signers` and sign
 your tags with `git tag -s` (`gpg.format ssh`).
 
-`deploy.sh` builds only the images that changed, backs up the monitor database (the last 10 backups are kept), makes an
+`deploy.sh` builds or downloads only the images that changed, backs up the monitor database (the last 10 backups are kept), makes an
 encrypted backup if that is set up (a failure there does not stop the update), runs the
 migration steps of the new version, recreates what changed and checks it (`nginx -t`, container health,
 `/api/health`). If a check fails, it rolls back to the previous version. If the operating mode is "off", nginx stays
-stopped. After a successful run it removes what is no longer needed: older builds of its own images (a rollback rebuilds
-them), base images replaced by a pull, unused layers and the build cache. Only one `deploy.sh` runs at a time on a host
+stopped. After a successful run it removes what is no longer needed: older builds of its own images (a rollback fetches or
+rebuilds them), base images replaced by a pull, unused layers and the build cache. Only one `deploy.sh` runs at a time on a host
 (lock in `/run/cordon-deploy.lock`, taken over when its process is gone): a second run started by hand or from the
 dashboard stops with a message, the version check waits. Containers that Docker Compose left behind as `<id>_<name>`
 after an interrupted recreate are removed before the stack is started again.
 
 Admins can do the same from the dashboard (Control › Updates): the control agent checks GitHub and the base images
-(OWASP nginx, Fail2Ban, acme.sh, Node) every 3 hours, shows a hint in the header when a newer version or newer images exist (with the version of each image in use and in the registry), and installs it or updates the base images on request (password asked). It
+(OWASP nginx, Fail2Ban, acme.sh, Node) every 3 hours (switch: Settings › System › Regular checks, off on a new installation until it is chosen), shows a hint in the header when a newer version or newer images exist (with the version of each image in use and in the registry), and installs it or updates the base images on request (password asked). It
 starts a short-lived helper container (`cordon-updater`, privileged, host PID namespace) that runs this `deploy.sh` on the
 host, so signature check, backup, checks and rollback are the same. Only versions newer than the running one can be installed there; a
 rollback to an older version stays a step on the server (`sudo ./deploy.sh <tag>`).
 
+### Ready-made images
+
+From v1.2.3 on GitHub builds the images of the dashboard and its agent for every version (`.github/workflows/release.yml`, for amd64 and
+arm64) and publishes them at `ghcr.io/arturfromtheblock/cordon-monitor` and `cordon-control`. By default your server ignores them and
+builds everything itself. With `READY_IMAGES=1` in `.env` (the wizard asks for it on a new installation) an update downloads them:
+that is faster and needs less memory, but trusts GitHub's build. The nginx image is always built on the server, because the nightly firewall update needs that anyway. The
+update *to* v1.2.3 itself still builds: it is done by the version installed before.
+
+With `READY_IMAGES=1` the order of the checks stays: first the signature of the version tag, then the signature of the images. `verify-image.sh` asks whether
+both were built by exactly this workflow, for this version and from the commit of the signed tag. The images are then used by their digest.
+
+| What happens | Then |
+|---|---|
+| images there, signature valid | downloaded, both together |
+| images not there (older version, not finished yet), no connection, signature could not be checked | built on the server as before |
+| signature wrong, or for other code | the update stops, nothing is changed |
+
+Also with it the server builds itself for `--rebuild` (so for the first installation, too), `--pull`, `--unsigned` and forks. After
+switching it off, `sudo ./deploy.sh --rebuild` replaces images that were downloaded before.
+
+What the signature proves: the image came out of Cordon's build on GitHub, started for the code the maintainer signed. What it does not prove:
+that the build machine was clean, or that the npm and Alpine packages and the Node image used there are harmless. Somebody who has
+taken over the whole GitHub account could probably let the build run on a machine of their own, which the check does not notice, and so
+deliver a manipulated image. Building on the server uses the same packages, but no build machine of somebody else; that is why it is
+the default. The Node image inside is the one of the release day;
+"Update images" brings in a newer one by building on the server.
+
+By hand, in the Cordon folder:
+
+```sh
+docker pull ghcr.io/arturfromtheblock/cordon-monitor:v1.2.3    # prints "Digest: sha256:…"
+sh ./verify-image.sh ghcr.io/arturfromtheblock/cordon-monitor@sha256:… v1.2.3 "$(sh ./verify-release.sh v1.2.3)"
+```
+
+The download needs outgoing HTTPS to `ghcr.io` and `pkg-containers.githubusercontent.com`, the check to the addresses named at the end of the next section.
+
+For the maintainer: GitHub creates both packages as private with the first release. Switch them to public once (Packages ›
+`cordon-monitor` and `cordon-control` › Package settings › Change visibility); until then every server builds, also with `READY_IMAGES=1`.
+
 ### Nightly firewall update
 
-Most successful attacks use holes for which a fix already exists. From v1.1.3 on Cordon therefore installs new versions of the firewall
-image (nginx and the OWASP Core Rule Set) by itself, every night at 04:00; hour and switch are under Settings › System. A
+Most successful attacks use holes for which a fix already exists. Cordon can therefore install new versions of the firewall
+image (nginx and the OWASP Core Rule Set) by itself, every night at 04:00; hour and switch are under Settings › System. It is on after an
+update from an earlier version; on a new installation the setup assistant offers it. A
 new image passes four steps, each of which can stop it:
 
 1. **Signature.** `verify-image.sh` checks with [cosign](https://github.com/sigstore/cosign) that the image was built by the OWASP
@@ -718,7 +909,10 @@ the folder to another place; the files are encrypted before they get there.
 
 | In the file | Not in the file |
 |---|---|
-| both `.env` files, sites, ban rules, allowlist, country filter, Fail2Ban settings and bans, certificates and ACME account, ingest files, own error pages and branding, `docker-compose.override.yml`; from the database people, roles, passkeys, settings and the action log | requests, WAF hits, Fail2Ban events, nginx errors and other logs; sessions (everybody signs in again after a restore) |
+| both `.env` files, sites, ban rules, allowlist, country filter, Fail2Ban settings and bans, certificates and ACME account, ingest files, own error pages and branding, `docker-compose.override.yml`; people, settings, keys and passkeys of the app sign-in; from the database people, roles, passkeys, settings and the action log | requests, WAF hits, Fail2Ban events, nginx errors and other logs; sessions (everybody signs in again after a restore) |
+
+If the database with the passkeys of the app sign-in cannot be copied, the backup is made without it and says so; after a restore
+these people then add their passkeys again. Where the app sign-in was on, `restore.sh` leaves it on.
 
 If the last good backup is more than two days old, the event "Backup missing" goes to the notification channels that listen to it.
 
@@ -748,6 +942,7 @@ This builds the dashboard and starts it on <http://127.0.0.1:3000> with 14 days 
 (documentation address ranges only), three sample sites and a simulated control agent. Sign in as `demo@example.com`
 with the password `cordon-demo`. Every change is refused with "Not available in the demo". The data lives in
 `monitor/app/.demo-data/` and is recreated on each start (`npm run demo -- --keep` reuses it).
+`npm run demo -- --setup` shows it like a new installation, with the setup assistant and the optional features off.
 
 Demo mode is on only when `DEMO_MODE=1` is set. A data folder that the demo seeded refuses sign-in without it, so it
 cannot turn into a real install with a published password.
@@ -755,7 +950,8 @@ cannot turn into a real install with a published password.
 ## Languages
 
 The dashboard is in English and German. Each person picks a language under Settings › Your account; the sign-in,
-invitation and reset pages follow the browser's language.
+invitation and reset pages follow the browser's language. `setup.sh` speaks both too: it asks first, or takes `LANG_UI=en` or
+`LANG_UI=de`, and the first account starts in that language.
 
 To add a language:
 
@@ -773,18 +969,19 @@ checks that both dictionaries have the same keys and placeholders. Extend it to 
 
 | Path | Content |
 |---|---|
-| `docker-compose.yml`, `.env.example` | the proxy stack: `cordon-nginx`, `cordon-acme`, `cordon-fail2ban` |
+| `docker-compose.yml`, `.env.example` | the proxy stack: `cordon-nginx`, `cordon-acme`, `cordon-fail2ban`, optional `cordon-login` |
 | `nginx/` | image, http template, fallback site, ingest template, includes, error pages, helper scripts, the bot check (`botcheck/`) |
 | `modsecurity/` | rule exclusions before and after the Core Rule Set |
 | `fail2ban/` | jails, filters and the action that writes the block lists |
 | `setup.sh` | wizard on a first install, folders and networks, `--apply` for dashboard system settings |
 | `deploy.sh`, `migrate.sh` | update and rollback, migration steps per version |
 | `verify-release.sh`, `release-signers` | signature check of a version, keys of the maintainer |
-| `verify-image.sh`, `waf-trial.sh` | signature check and trial run of a new firewall image |
+| `verify-image.sh`, `waf-trial.sh` | signature check of the firewall image and of ready-made images, trial run of a new firewall image |
 | `backup.sh`, `restore.sh` | encrypted backup, test and restore |
 | `cert.sh`, `cordon.sh` | main and dashboard certificates; status, bans, mode and logs from the shell |
 | `monitor/` | the dashboard (`app/`) and the control agent (`control/`), see [monitor/README.md](monitor/README.md) |
 | `docs/screenshots/` | the pictures in this file |
+| `docs/waf-results.md`, `tests/waf-results/` | what the firewall stops, and the script that measures it |
 
 Not in Git: `.env`, `monitor/.env`, `data/`, `monitor/data/`, own error pages.
 
@@ -805,7 +1002,8 @@ Not in Git: `.env`, `monitor/.env`, `data/`, `monitor/data/`, own error pages.
 Error and maintenance pages: Cordon ships its own for 403, 413, 429, 500 and maintenance (`nginx/pages/`, light and
 dark, English or German after the browser's language, no external files). To use your own, put `__error-403.html`,
 `__error-413.html`, `__error-429.html`, `__error-500.html` and `__maintenance.html` in a folder and set `PAGES_DIR` in
-`.env`.
+`.env`. Two more belong to the sign-in: `__error-permission.html` (no permission for this site) and `__error-login.html`
+(sign-in service unavailable); without them the 403 and the maintenance page are shown.
 
 ## Deutsch
 
@@ -815,9 +1013,12 @@ alles läuft in Docker. Der Router leitet TCP 443 an einen eigenen nginx-Contain
 Dashboard hat eine zweite LAN-Adresse und ist nie über den Proxy erreichbar.
 
 Was Cordon tut:
-- TLS mit Let's Encrypt über DNS-01 (deSEC), Port 80 bleibt zu.
+- TLS mit Let's Encrypt über DNS-01, Port 80 bleibt zu. DNS-Anbieter: deSEC (empfohlen), Cloudflare, Hetzner, IONOS, INWX,
+  netcup, OVH oder Route 53, zu wählen unter Einstellungen › System › Zertifikate (Rechte je Anbieter oben unter
+  „Other DNS providers“).
 - Länderfilter, Sperrlisten (eigene Bans, öffentliche Threat-Listen), Ratenlimits pro Adresse.
-- Web Application Firewall (ModSecurity + OWASP CRS) pro Site an, nur protokollieren oder aus.
+- Web Application Firewall (ModSecurity + OWASP CRS) pro Site an, nur protokollieren oder aus. Was sie aufhält, was durchkommt und was sie
+  zu Unrecht ablehnt, steht gemessen in [docs/waf-results.md](docs/waf-results.md) (englisch), mit Skript zum Wiederholen.
 - Fail2Ban sperrt Adressen, die scannen, Passwörter durchprobieren oder die Firewall auslösen – in Stufen bis dauerhaft.
 - Sperrpfade (`/.git/config`, `/.env`, `/wp-login.php` …) sperren beim zweiten Treffer, User-Agent-Regeln und eine
   Bot-Prüfung ohne Fremddienst halten Scanner fern. Site-Icons (`/favicon.ico`, `/apple-touch-icon.png` …) und
@@ -835,16 +1036,23 @@ Was Cordon tut:
   Ersatzleitung um und danach wieder zurück. Die eigenen Domains zeigen per CNAME auf diesen Eintrag; einrichten unter
   Einstellungen › System › DNS-Failover, mit einem Token, der nur diesen Eintrag ändern darf (Befehle oben unter
   „DNS failover“).
+- Lokale Netze: Eine Tabelle unter Einstellungen › System legt fest, welche Adressen als eigenes Netz oder VPN gelten. Bis
+  zum ersten Speichern bleibt alles wie bisher; danach gilt nur noch die Tabelle.
 - Bekannte Schwachstellen in den Node.js-Apps hinter Cordon: Alle 6 Stunden werden Paketnamen und Versionen mit OSV.dev verglichen;
   die Seite Sites zeigt betroffene Pakete, die Version mit der Behebung und ob Angreifer die Lücke bereits ausnutzen, auf Wunsch mit
-  Benachrichtigung. Geprüft werden nur direkte Abhängigkeiten von Apps in Containern auf demselben Host.
+  Benachrichtigung. Geprüft werden nur direkte Abhängigkeiten von Apps in Containern auf demselben Host. Schalter: Einstellungen ›
+  System › Regelmäßige Prüfungen, bei einer neuen Installation anfangs aus.
 - Anmeldung aus neuem Land: Cordon merkt sich je Site und für das Dashboard die Länder erfolgreicher Anmeldungen und meldet ein Land,
   das dort 90 Tage lang nicht dabei war, mit Site, Land und Adresse. Die ersten 7 Tage je Site wird nur gelernt.
-  Schalter und bekannte Länder: Einstellungen › Benachrichtigungen.
+  Schalter (bei einer neuen Installation anfangs aus) und bekannte Länder: Einstellungen › Benachrichtigungen.
 - Protokolle weiterleiten (optional, anfangs aus): Sperren, Firewall-Treffer, Anmeldungen und Aktionsprotokoll gehen laufend per
   Syslog (TLS, TCP oder UDP) an ein anderes Gerät, einzurichten unter Einstellungen › System. Passwörter, Cookies, Inhalte von
   Anfragen und Query-Strings werden nicht mitgeschickt. Hinweise zum Empfänger stehen oben unter „Log forwarding“.
 - Je Rolle „Anmeldung nur mit Passkey“ (Einstellungen › Rollen): Ein gestohlenes Passwort allein öffnet nichts mehr.
+- Anmeldung vor Apps (optional, anfangs aus): eine Anmeldeseite mit Passwort und Passkey vor Apps ohne eigene oder mit schwacher
+  Anmeldung, für eine ganze Site oder bestimmte Pfade. Einrichten unter Einstellungen › Anmeldung vor Apps; nötig sind ein
+  Mailserver, eine Anmeldeadresse wie `login.example.com` und einmal `sudo ./setup.sh --apply`. Die Personen dafür sind von den
+  Benutzern des Dashboards getrennt.
 - Verschlüsseltes Backup jede Nacht in einen Ordner nach Wahl (Einstellungen › Backup). Den Ordner sollte ein
   Backup-Programm oder Cloud-Sync an einen anderen Ort übertragen. Der private Schlüssel erscheint nur einmal; ohne ihn
   lässt sich kein Backup öffnen. Schlüssel und Ordner gelten erst nach der Freigabe auf dem Server
@@ -854,7 +1062,8 @@ Was Cordon tut:
 
 Voraussetzungen: ein Linux-Host mit Docker und Docker Compose v2, eine oder zwei freie Adressen im LAN, eine
 Netzwerkschnittstelle mit macvlan, ein Router mit Weiterleitung von
-TCP 443 und für Let's Encrypt ein kostenloses [deSEC](https://desec.io)-Konto.
+TCP 443 und für Let's Encrypt ein kostenloses [deSEC](https://desec.io)-Konto oder
+einen API-Zugang bei einem der anderen DNS-Anbieter.
 
 ```sh
 git clone https://github.com/arturfromtheblock/cordon.git && cd cordon
@@ -862,23 +1071,38 @@ sudo ./setup.sh               # Assistent: fragt die Werte ab und schreibt .env 
 sudo ./deploy.sh --rebuild    # baut die Images und startet alles
 ```
 
-Danach:
+Der Assistent fragt zuerst nach der Sprache (Englisch oder Deutsch). `sudo ./setup.sh --defaults` läuft ohne Fragen mit
+Umgebungsvariablen, `LANG_UI=de` stellt dabei Deutsch ein.
 
-1. Dashboard öffnen (`http://<Dashboard-IP>/`), anmelden und ein eigenes Passwort setzen.
-2. Die App ins Docker-Netz `cordon` hängen (`networks: [cordon]` mit `external: true` in ihrer Compose-Datei).
-3. Unter **Sites** eine Site anlegen; der Assistent führt in sieben Schritten durch alle Einstellungen.
-4. Auf der Site-Karte **Zertifikat anfordern** (zuerst mit dem Staging-Schalter testen).
-5. Den A-Record der Domain auf die öffentliche IP setzen und im Router **TCP 443** an die nginx-Adresse weiterleiten.
-6. Die Karte **Erste Schritte** in der Übersicht zeigt, was noch offen ist.
+Danach das Dashboard öffnen (`http://<Dashboard-IP>/`), anmelden und ein eigenes Passwort setzen. Es öffnet sich der
+**Einrichtungsassistent** mit sieben Schritten. Keiner ist Pflicht, „Später“ verlässt ihn, und er macht dort weiter, wo er
+aufgehört hat:
+
+1. **Sprache** des Dashboards, Deutsch oder Englisch.
+2. **Grundlagen:** die Adressen aus der Installation, die eigene öffentliche Adresse, lokale Netze.
+3. **E-Mail** (optional) für Einladungen und Meldungen.
+4. **Zertifikate:** DNS-Anbieter und E-Mail-Adresse für Let's Encrypt.
+5. **Sites:** eine App nach der anderen hinzufügen und je ein Zertifikat anfordern (zuerst mit dem Staging-Schalter testen).
+   Eine schon bei der Installation angegebene Site wird angezeigt und lässt sich übernehmen. Die App muss im Docker-Netz
+   `cordon` sein (`networks: [cordon]` mit `external: true` in ihrer Compose-Datei).
+6. **Funktionen:** Ratenbegrenzung und Sperren schützen von Anfang an; die Firewall einer neuen Installation protokolliert
+   nur, bis sie auf „Blockieren“ steht (siehe unten). Alles Optionale ist aus, bis es hier ausgewählt wird; die empfohlenen
+   Funktionen lassen sich zusammen auswählen.
+7. **Was noch offen ist:** `sudo ./setup.sh --apply` ausführen, falls gespeicherte Einstellungen darauf warten, die
+   angezeigten CNAME-Einträge anlegen (nur mit ACME-Alias), den A-Eintrag jeder Domain auf die öffentliche IP setzen und im
+   Router **TCP 443** an die nginx-Adresse weiterleiten.
+
+Die Karte **Erste Schritte** in der Übersicht zeigt, was noch offen ist. Der Assistent lässt sich unter Einstellungen › System
+wieder öffnen. Ein Update von einer früheren Version ändert keine Einstellung und öffnet ihn nicht.
 
 Die Firewall zuerst ein paar Tage nur protokollieren lassen, Fehlalarme der eigenen App auf der Firewall-Seite
-ausnehmen, dann unter Einstellungen › System auf „An“ stellen und `sudo ./setup.sh --apply` ausführen.
+ausnehmen, dann unter Einstellungen › System auf „Blockieren“ stellen und `sudo ./setup.sh --apply` ausführen.
 
 ### Aktualisieren
 
 ```sh
 sudo ./deploy.sh              # neueste signierte Version
-sudo ./deploy.sh v1.2.2       # eine bestimmte Version
+sudo ./deploy.sh v1.2.3       # eine bestimmte Version
 sudo ./deploy.sh --status     # was läuft, was wäre neu
 ```
 
@@ -886,7 +1110,14 @@ sudo ./deploy.sh --status     # was läuft, was wäre neu
 vorige Version zurück. Admins können Updates auch im Dashboard unter Steuerung › Updates einspielen. Ab v1.1.2 wird
 nur installiert, was mit dem Schlüssel des Herausgebers signiert ist; ältere Versionen brauchen `--unsigned`.
 
-Ab v1.1.3 aktualisiert Cordon die Firewall (nginx und OWASP-Regeln) nachts um 4 Uhr selbst: Signatur prüfen, Probelauf mit
+Die Images von Dashboard und Agent baut der Server selbst. Ab v1.2.3 kann ein Update sie mit `READY_IMAGES=1` in `.env` stattdessen
+fertig von `ghcr.io` laden, wenn ihre Signatur zum signierten Stand der Version passt. Das geht schneller und braucht weniger
+Arbeitsspeicher, setzt aber Vertrauen in den Bau bei GitHub voraus: Über ein übernommenes GitHub-Konto könnte dann ein manipuliertes Image
+kommen. Fehlen die Images oder lässt sich die Signatur nicht prüfen, baut der Server selbst; bei einer falschen Signatur bricht das
+Update ab.
+
+Auf Wunsch aktualisiert Cordon die Firewall (nginx und OWASP-Regeln) nachts um 4 Uhr selbst (nach einem Update von einer
+früheren Version an, bei einer neuen Installation anfangs aus): Signatur prüfen, Probelauf mit
 Testangriffen in einem Container ohne Netzwerk, umschalten, bei einem Fehler zurück. Uhrzeit und Schalter stehen unter
 Einstellungen › System, von Hand geht es mit `sudo ./deploy.sh --waf`.
 
@@ -917,6 +1148,7 @@ Cordon is glue around the work of many people. Thank you to:
 - [Fail2Ban](https://github.com/fail2ban/fail2ban), for turning log lines into bans.
 - [acme.sh](https://github.com/acmesh-official/acme.sh), [Let's Encrypt](https://letsencrypt.org) for free certificates,
   and [deSEC](https://desec.io) for a free DNS service with an API.
+- [Authelia](https://www.authelia.com) (Apache License 2.0), the optional sign-in in front of apps.
 - [Docker](https://www.docker.com) and Docker Compose.
 - [Next.js](https://nextjs.org), [React](https://react.dev), and [SQLite](https://sqlite.org) through Node's built-in
   `node:sqlite`.

@@ -134,10 +134,13 @@ if [ -n "${INGEST_DOMAIN:-}" ]; then
   fi
 fi
 
-# extra local networks (LOCAL_NETS) – included by the geo blocks, so the file must exist before nginx starts
-sh /opt/cordon/local-nets.sh || printf '# none: could not be written\n' > /etc/nginx/conf.d/cordon-local-nets.inc
 # networks shared with applications are not internal (the geo blocks include this file – it must exist before nginx starts)
 sh /opt/cordon/app-nets.sh || : > /etc/nginx/conf.d/cordon-app-nets.inc
+# local networks – two files included by the geo blocks, they must exist too. After app-nets.sh: it leaves out what lies
+# inside a network shared with applications
+sh /opt/cordon/local-nets.sh || for f in cordon-local-nets.inc cordon-internal-nets.inc; do
+  [ -f "/etc/nginx/conf.d/$f" ] || printf '# none: could not be written\n' > "/etc/nginx/conf.d/$f"
+done
 
 # Open connections after a reload: every ban, unban and setting change reloads nginx, but the old workers keep the
 # connections they hold – an upgraded WebSocket or a long transfer of an address banned meanwhile – until they end.

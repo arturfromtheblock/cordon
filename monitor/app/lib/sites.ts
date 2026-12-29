@@ -3,11 +3,13 @@
 // read test/fixtures/site-cases.json, so keep the two in step. Pure (no I/O) – tested in test/sites.test.ts.
 import net from 'node:net';
 import { AUTH_FAIL_CODES, AUTH_FAIL_DEFAULT } from './auth-fail.ts';
+import { EXTRA_METHODS, type ExtraMethod } from './site-methods.ts';
 import {
   FRAME_MODES, HEADERS_DEFAULT, LEGACY_WAF, MAX_WAF_ARGS, MAX_WAF_EXCEPTIONS, MAX_WAF_PATHS, WAF_RULE_RE, WAF_SETS, WAF_TARGET_RE,
   type FrameMode, type SiteHeaders, type WafException, type WafSet,
 } from './waf-sets.ts';
 import { BOT_DEFAULT, BOT_MODES, BOT_TTL_H, MAX_BOT_SKIP, type BotMode, type SiteBotCheck } from './bot-check.ts';
+import { coversOf, isUnder, loginAddresses, MAX_LOGIN_PATHS, MAX_LOGIN_SITES, type SiteLogin } from './site-login.ts';
 
 export type SiteProfile = 'generic' | 'nextjs';
 export type SiteWaf = 'on' | 'detect' | 'off';
@@ -19,9 +21,11 @@ export interface SiteIngest {
   enabled: boolean; hostname: string; paths: string[]; bodyMB: number; rate: number; allow: string[]; tokenSet: boolean;
 }
 export interface Site {
+  /** "login": a login address of the app sign-in (no target of its own); absent = an application */
+  kind?: 'login';
   id: string; enabled: boolean; domains: string[]; upstream: string; profile: SiteProfile; waf: SiteWaf; maxBodyMB: number;
   cert: SiteCert; authPaths: string[];
-  /** answers of the application that count as a failed sign-in on a login path (POST) – Fail2Ban bans on them */
+  /** answers of the application that count as a failed sign-in on a login path (POST, PUT, PATCH, DELETE) – Fail2Ban bans on them */
   authFail: number[];
   hiddenPaths: string[];
   /** path the health probe asks on the target ("/" by default); never part of the nginx configuration */
@@ -31,6 +35,8 @@ export interface Site {
   wafSets: WafSet[]; wafTextArgs: string[]; wafRawBodyPaths: string[];
   /** single exceptions for false positives: one Core Rule Set rule on one path, narrowed to one parameter where possible */
   wafExceptions: WafException[];
+  /** request methods the WAF lets through on top of GET, HEAD, POST and OPTIONS */
+  methods: ExtraMethod[];
   /** response headers the edge adds for this site (frame protection, search engines, browser features) */
   headers: SiteHeaders;
   /** the user-agent rules (Bans › User agents) apply to this site */
@@ -41,6 +47,8 @@ export interface Site {
   lanOnly: boolean;
   /** HTML pages carry "Cache-Control: no-cache": browsers ask the application again before they show a stored page */
   htmlNoCache: boolean;
+  /** sign-in in front of the site; null = none */
+  login: SiteLogin | null;
   ingest: SiteIngest | null;
   updated: string | null; updatedBy: string | null;
 }
@@ -317,6 +325,14 @@ function checkAuthFail(v: unknown): number[] {
   return out.sort((a, b) => a - b);
 }
 
+/** additional request methods → clean copy in fixed order; missing (sites saved before v1.2.3) → none, as before */
+function checkMethods(v: unknown): ExtraMethod[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.some((m) => !(EXTRA_METHODS as readonly unknown[]).includes(m))) throw err('methods', 'Unknown request method');
+  if (new Set(v).size !== v.length) throw err('methods', 'Duplicate request method');
+  return EXTRA_METHODS.filter((m) => v.includes(m));
+}
+
 /** WAF exceptions of one site → clean copies. A site without the three fields was saved before the settings existed
  *  and gets what applied to it until then (LEGACY_WAF by profile). */
 function checkWaf(raw: Record<string, unknown>): Pick<Site, 'wafSets' | 'wafTextArgs' | 'wafRawBodyPaths'> {
@@ -390,6 +406,38 @@ function checkBotCheck(v: unknown, profile: unknown): SiteBotCheck {
   return { mode: mode as BotMode, ttlH, skipPaths };
 }
 
+/** sign-in in front of the site → clean copy; missing (sites saved before v1.2.3) → none. Free paths match exactly, the
+ *  paths to protect with everything below them; no wildcards in either. */
+function checkLogin(v: unknown, profile: unknown): SiteLogin | null {
+  if (v === undefined || v === null) return null;
+  if (!isObj(v) || (v.mode !== 'all' && v.mode !== 'paths')) throw err('login', 'Invalid sign-in settings');
+  // a list of the other mode would be dropped without a word
+  if (v[v.mode === 'all' ? 'paths' : 'free'] !== undefined) throw err('login', 'Invalid sign-in settings');
+  if (v.mode === 'all') return { mode: 'all', free: pathList(v.free ?? [], 'login', MAX_LOGIN_PATHS, false, profile) };
+  const paths = pathList(v.paths ?? [], 'login', MAX_LOGIN_PATHS, false, profile);
+  if (!paths.length) throw err('login', 'At least one path');
+  return { mode: 'paths', paths };
+}
+
+/** the target sites.json has for a login address, for a version that does not know the kind (control/site-login.mjs) */
+export const LOGIN_STORED_UPSTREAM = 'cordon-login:9091';
+const isEmpty = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
+/** a login address: one host name below the domain it covers, and nothing that belongs to an application */
+function checkLoginAddress(raw: Record<string, unknown>, others: Site[]): void {
+  if (loginAddresses(others).length >= MAX_LOGIN_SITES) throw err('kind', `At most ${MAX_LOGIN_SITES} login addresses`);
+  const list = raw.domains as unknown[];
+  if (list.length !== 1) throw err('domains', 'A login address has exactly one domain');
+  const host = normHost(list[0]);
+  if (!host) throw err('domains', 'Invalid domain');
+  const covers = coversOf(host);
+  if (!covers) throw err('domains', 'A login address needs a name below the domain, such as login.example.com');
+  // the browser sends the cookie of both addresses to the same app: the sign-in service refuses such a pair
+  if (loginAddresses(others).some((a) => isUnder(a.covers, covers) || isUnder(covers, a.covers))) throw err('domains', 'Another login address already covers this domain');
+  if (raw.upstream !== LOGIN_STORED_UPSTREAM && !isEmpty(raw.upstream)) throw err('upstream', 'A login address has no such setting');
+  for (const k of ['methods', 'hiddenPaths', 'special', 'ingest', 'login']) if (!isEmpty(raw[k])) throw err(k, 'A login address has no such setting');
+  if (isObj(raw.botCheck) && raw.botCheck.mode !== undefined && raw.botCheck.mode !== 'off') throw err('botCheck', 'A login address has no such setting');
+}
+
 export function checkSite(raw: unknown, others: Site[] = [], ctx: SiteCtx = {}): Site {
   if (!isObj(raw)) throw err('site', 'Site missing');
   if (typeof raw.id !== 'string' || !ID_RE.test(raw.id)) throw err('id', 'Id: lowercase letters, digits and "-", starting with a letter, at most 31 characters');
@@ -397,6 +445,13 @@ export function checkSite(raw: unknown, others: Site[] = [], ctx: SiteCtx = {}):
   if (others.some((o) => o.id === id)) throw err('id', 'Id already in use');
   if (typeof raw.enabled !== 'boolean') throw err('enabled', 'Invalid setting');
   if (!Array.isArray(raw.domains) || raw.domains.length < 1 || raw.domains.length > MAX_DOMAINS) throw err('domains', `1–${MAX_DOMAINS} domains`);
+  if (raw.kind !== undefined && raw.kind !== 'login') throw err('kind', 'Unknown site kind');
+  const isLogin = raw.kind === 'login';
+  if (isLogin) {
+    checkLoginAddress(raw, others);
+    raw = { ...raw, profile: 'generic', maxBodyMB: raw.maxBodyMB ?? 1 };
+  }
+  if (!isObj(raw) || !Array.isArray(raw.domains)) throw err('site', 'Site missing'); // for the type only
   const taken = new Set<string>();
   for (const o of others) { for (const d of o.domains) taken.add(d); if (o.ingest) taken.add(o.ingest.hostname); }
   const monitorHost = typeof ctx.monitorHostname === 'string' ? ctx.monitorHostname.toLowerCase() : '';
@@ -409,7 +464,7 @@ export function checkSite(raw: unknown, others: Site[] = [], ctx: SiteCtx = {}):
     if (taken.has(h)) throw err('domains', 'Domain already used elsewhere');
     domains.push(h);
   }
-  const upstream = normUpstream(raw.upstream, { ...ctx, monitorHostname: monitorHost, ownDomains: domains });
+  const upstream = isLogin ? '' : normUpstream(raw.upstream, { ...ctx, monitorHostname: monitorHost, ownDomains: domains });
   if (!(PROFILES as readonly unknown[]).includes(raw.profile)) throw err('profile', 'Unknown profile');
   if (!(WAF_MODES as readonly unknown[]).includes(raw.waf)) throw err('waf', 'Unknown WAF mode');
   if (!int(raw.maxBodyMB, 1, 1024)) throw err('maxBodyMB', 'Body size: 1–1024 MB');
@@ -418,6 +473,7 @@ export function checkSite(raw: unknown, others: Site[] = [], ctx: SiteCtx = {}):
   const authFail = checkAuthFail(raw.authFail);
   const wafX = checkWaf(raw);
   const wafExceptions = checkWafExceptions(raw.wafExceptions);
+  const methods = checkMethods(raw.methods);
   const headers = checkHeaders(raw.headers);
   const uaRules = raw.uaRules === undefined ? true : raw.uaRules;
   if (typeof uaRules !== 'boolean') throw err('uaRules', 'Invalid setting');
@@ -431,6 +487,7 @@ export function checkSite(raw: unknown, others: Site[] = [], ctx: SiteCtx = {}):
   const hiddenPaths = pathList(raw.hiddenPaths ?? [], 'hiddenPaths', MAX_HIDDEN_PATHS, true, raw.profile);
   const healthPath = checkHealthPath(raw.healthPath);
   const special = checkSpecial(raw.special ?? [], [...authPaths, ...hiddenPaths].map((p) => pathSegments(p) as string[]), raw.profile);
+  const login = checkLogin(raw.login, raw.profile);
   const ingest = checkIngest(raw.ingest);
   if (ingest && (taken.has(ingest.hostname) || domains.includes(ingest.hostname))) throw err('ingest.hostname', 'Host name already used elsewhere');
   const updated = raw.updated ?? null;
@@ -439,8 +496,9 @@ export function checkSite(raw: unknown, others: Site[] = [], ctx: SiteCtx = {}):
   if (updatedBy !== null && (typeof updatedBy !== 'string' || !updatedBy || updatedBy.length > 200 || BAD_CHARS.test(updatedBy)))
     throw err('updatedBy', 'Invalid user');
   return {
-    id, enabled: raw.enabled, domains, upstream, profile: raw.profile as SiteProfile, waf: raw.waf as SiteWaf, maxBodyMB: raw.maxBodyMB,
-    cert: raw.cert as SiteCert, authPaths, authFail, hiddenPaths, healthPath, special, ...wafX, wafExceptions, headers, uaRules, botCheck, lanOnly, htmlNoCache, ingest, updated: updated as string | null, updatedBy: updatedBy as string | null,
+    ...(isLogin ? { kind: 'login' as const } : {}),
+    id, enabled: raw.enabled as boolean, domains, upstream, profile: raw.profile as SiteProfile, waf: raw.waf as SiteWaf, maxBodyMB: raw.maxBodyMB,
+    cert: raw.cert as SiteCert, authPaths, authFail, hiddenPaths, healthPath, special, ...wafX, wafExceptions, methods, headers, uaRules, botCheck, lanOnly, htmlNoCache, login, ingest, updated: updated as string | null, updatedBy: updatedBy as string | null,
   };
 }
 
@@ -471,7 +529,7 @@ export const isIngestToken = (t: unknown): t is string => typeof t === 'string' 
 
 export type StackKey =
   | 'CORDON_IP' | 'LAN_PARENT' | 'LAN_SUBNET' | 'LAN_GATEWAY' | 'LAN_DNS_1' | 'LAN_DNS_2' | 'TZ' | 'MODSEC_RULE_ENGINE'
-  | 'MODSEC_PARANOIA' | 'MODSEC_ANOMALY_INBOUND' | 'MODSEC_ANOMALY_OUTBOUND' | 'F2B_IGNORE_IP' | 'GEO_FAIL_OPEN' | 'LOCAL_NETS' | 'DESEC_TOKEN'
+  | 'MODSEC_PARANOIA' | 'MODSEC_ANOMALY_INBOUND' | 'MODSEC_ANOMALY_OUTBOUND' | 'F2B_IGNORE_IP' | 'GEO_FAIL_OPEN' | 'LOCAL_NETS' | 'DESEC_TOKEN' | 'COMPOSE_PROFILES'
   | 'MONITOR_IP' | 'MONITOR_PARENT' | 'MONITOR_SUBNET' | 'MONITOR_GATEWAY' | 'MONITOR_HOSTNAME';
 export interface StackKeyDef { test: (v: string) => boolean; secret: boolean; file: 'edge' | 'monitor'; empty?: boolean }
 
@@ -510,6 +568,7 @@ export const STACK_KEYS: Readonly<Record<StackKey, StackKeyDef>> = Object.freeze
   GEO_FAIL_OPEN: { test: (v) => v === '0' || v === '1', secret: false, file: 'edge' },
   LOCAL_NETS: { test: localNets, secret: false, file: 'edge', empty: true },
   DESEC_TOKEN: { test: (v) => /^[A-Za-z0-9_-]{20,128}$/.test(v), secret: true, file: 'edge' },
+  COMPOSE_PROFILES: { test: (v) => v === 'login', secret: false, file: 'edge', empty: true }, // the app sign-in; the agent changes it only through /login/on
   MONITOR_IP: { test: hostIp4, secret: false, file: 'monitor' },
   MONITOR_PARENT: { test: iface, secret: false, file: 'monitor' },
   MONITOR_SUBNET: { test: subnet4, secret: false, file: 'monitor' },

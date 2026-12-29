@@ -224,3 +224,40 @@ test('readSitesFileStrict tells "no sites" (no file) from "not read" (broken fil
   assert.deepEqual(V.readSitesFileStrict(), []);
   fs.rmSync(file, { force: true });
 });
+
+test('set up with the assistant: the certificates of the enabled sites count instead of the main one', () => {
+  const base = { sites: [site() as never], cert: cert({ selfSigned: true }), engine: 'On' as const, countries: true };
+  assert.deepEqual(V.setupSteps(base), ['cert'], 'an installation from before: unchanged');
+  assert.deepEqual(V.setupSteps({ ...base, siteCerts: true }), []);
+  assert.deepEqual(V.setupSteps({ ...base, siteCerts: false }), ['siteCert']);
+  assert.deepEqual(V.stepsFor(['siteCert'], new Set(['sites'] as const)), ['siteCert']);
+  assert.equal(V.siteCertsReady(null), true, 'without a site nothing is missing yet');
+  assert.equal(V.siteCertsReady([site({ cert: 'own' }) as never]), false);
+  assert.equal(V.siteCertsReady([site({ cert: 'own', enabled: false }) as never]), true);
+});
+
+test('sites.json from the agent keeps its login addresses', async () => {
+  const { storedSites } = await import('../../control/sites.mjs');
+  const { demoSites } = await import('../lib/demo-data.ts');
+  const now = Date.now();
+  fs.writeFileSync(path.join(dir, 'sites.json'), JSON.stringify({ version: 1, sites: storedSites(demoSites(now)) }));
+  for (const read of [V.readSitesFile(), V.readSitesFileStrict()]) {
+    assert.deepEqual(read?.map((s) => s.id), demoSites(now).map((s) => s.id));
+    assert.equal(read?.find((s) => s.kind === 'login')?.upstream, '');
+  }
+  const { writeDemoFiles } = await import('../lib/demo.ts');
+  const demo = path.join(dir, 'demo');
+  writeDemoFiles(demo, now, { temporary: [], permanent: [], manual: [], bips: [] });
+  const raw = JSON.parse(fs.readFileSync(path.join(demo, 'control', 'sites.json'), 'utf8')) as { sites: { kind?: string; upstream: string }[] };
+  assert.equal(raw.sites.find((s) => s.kind === 'login')?.upstream, 'cordon-login:9091', 'the demo has the stored form');
+});
+
+test('the site from .env: shown while no site is managed, only with values nginx serves', () => {
+  const rep = (x: object) => ({ managed: false, sites: [], state: {}, error: null, sync: null, ...x }) as never;
+  assert.deepEqual(C.fallbackSite(rep({ fallback: { domains: ['app.example.com', 'www.example.com'], upstream: 'app:3000' } }), null), { domains: ['app.example.com', 'www.example.com'], upstream: 'app:3000' });
+  assert.equal(C.fallbackSite(rep({ fallback: null }), 'app.example.com'), null);
+  assert.equal(C.fallbackSite(rep({ managed: true, fallback: { domains: ['a.example.com'], upstream: 'a:1' } }), null), null);
+  // an agent from before v1.2.3 does not tell: the dashboard knows at least the domain
+  assert.deepEqual(C.fallbackSite(rep({}), 'app.example.com'), { domains: ['app.example.com'], upstream: null });
+  assert.equal(C.fallbackSite(rep({}), null), null);
+});

@@ -706,7 +706,7 @@ export const enC = {
   'updates.checking': 'Working …',
   'updates.install': 'Install {v}…',
   'updates.installTitle': 'Install {v}?',
-  'updates.installText': 'deploy.sh switches to {v}: it backs up the database, builds the new images and restarts what changed. The dashboard is away for a few minutes and reloads by itself.',
+  'updates.installText': 'deploy.sh switches to {v}: it downloads or builds the new images, backs up the database and restarts what changed. The dashboard is away for a few minutes and reloads by itself.',
   'updates.installNow': 'Install',
   'updates.pull': 'Update images…',
   'updates.pullTitle': 'Update the base images?',

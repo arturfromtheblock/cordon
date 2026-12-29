@@ -17,6 +17,7 @@ import crypto from 'node:crypto';
 import { UPDATER, TAG_RE, JOBS, REPLACES, hostPaths, helperSpec, newerThan, parseRef, parseTags, cleanLog as cleanUpdateLog } from './updates.mjs';
 import { backupDue, checkTarget, formatConf, parseConf, parseFailed, parseKeygen, parseOk } from './backup.mjs';
 import { EXIT_BUSY, checkWafConf, parseWafNote, wafConf, wafDue } from './waf-auto.mjs';
+import { autoCheckConf, autoCheckRuns, checkAutoCheck } from './update-check.mjs';
 import { recordRenewal, pruneRenewals, writeRenewals } from './renewals.mjs';
 import { probeArgs, parseProbe, probeFromError, PROBE_EXEC_MS, PROBE_MAX_BYTES, nextHealth, unknownHealth, writeHealth } from './health.mjs';
 import { readCapped } from './read-capped.mjs';
@@ -25,7 +26,11 @@ import { noRoutes, readRoutes } from './routes.mjs';
 import { checkUaRules, renderUaRules } from './ua-rules.mjs';
 import { checkBanPaths, defaultBanPaths, renderBanPaths, storedBanPaths } from './ban-paths.mjs';
 import { BOT_COUNTS, checkDetect, defaultDetect, renderBotList, siteDetect, storedDetect, withPaths } from './detect.mjs';
-import { checkSite, checkStack, checkStackMerged, checkStackValue, checkIngestToken, emailOk as emailRule, normHost, renderEnvAllow, renderIngest, renderSite, siteErr, STACK_KEYS } from './sites.mjs';
+import { appliedState, checkLocalNets, parseLocalNets, renderLocalNets } from './local-nets.mjs';
+import { HOOK_SCRIPT, SECURE_CMD, SYNC_SCRIPT, USE_CMD, dnsRefused, domainArgs, formatDns, isProvider, maskSecrets, nextDns, parseDns, parseUse, planOf, publicDns, secretsOf, syncEnv, withoutAccess } from './dns-providers.mjs';
+import { checkLoginSites, createLogin, loginErr } from './login.mjs';
+import { loginAddresses } from './site-login.mjs';
+import { storedSites, checkSite, checkStack, checkStackMerged, checkStackValue, checkIngestToken, emailOk as emailRule, normHost, normUpstream, renderEnvAllow, renderIngest, renderSite, siteErr, STACK_KEYS } from './sites.mjs';
 
 const PORT = Number(process.env.PORT || 7070);
 const TOKEN = process.env.CONTROL_TOKEN || '';
@@ -36,6 +41,9 @@ const NGINX = process.env.NGINX_CONTAINER || 'cordon-nginx';
 const F2B = process.env.F2B_CONTAINER || 'cordon-fail2ban';
 const ACME = process.env.ACME_CONTAINER || 'cordon-acme';
 const CONTAINERS = [NGINX, F2B, ACME];
+// sign-in in front of apps (login.mjs): only there while it is switched on
+const LOGIN = process.env.LOGIN_CONTAINER || 'cordon-login';
+const LOGIN_DIR = process.env.LOGIN_DIR || '/cordon/login';
 const MODES = ['normal', 'lockdown', 'maintenance', 'off'];
 const MODE_FILE = path.join(CONTROL_DIR, 'mode.conf');
 const STATE_FILE = path.join(CONTROL_DIR, 'state.json');
@@ -107,22 +115,26 @@ function demux(buf) {
 }
 
 /** `maxBytes` caps what is read of the command's output (the attach stream is closed at the cap); a capped output keeps its
- *  beginning (`maxOut` characters), an uncapped one its end */
-async function exec(container, cmd, timeout = 60000, maxOut = 8000, signal = undefined, maxBytes = Infinity) {
-  const { Id } = await docker('POST', `/containers/${container}/exec`, { AttachStdout: true, AttachStderr: true, Tty: false, Cmd: cmd }, { signal });
+ *  beginning (`maxOut` characters), an uncapped one its end. `env` = extra environment of this command (secrets go this way,
+ *  never into `cmd`), `mask` is applied to the output before anything is cut off */
+async function exec(container, cmd, timeout = 60000, maxOut = 8000, signal = undefined, maxBytes = Infinity, { env, mask } = {}) {
+  const Env = env && Object.keys(env).length ? Object.entries(env).map(([k, v]) => `${k}=${v}`) : undefined;
+  const { Id } = await docker('POST', `/containers/${container}/exec`, { AttachStdout: true, AttachStderr: true, Tty: false, Cmd: cmd, Env }, { signal });
   const raw = await docker('POST', `/exec/${Id}/start`, { Detach: false, Tty: false }, { raw: true, timeout, signal, maxBytes });
   const capped = raw.length >= maxBytes;
   const info = await docker('GET', `/exec/${Id}/json`);
-  const out = demux(raw).trim();
+  const out = (mask ? mask(demux(raw)) : demux(raw)).trim();
   return { exitCode: info?.ExitCode ?? null, output: capped ? out.slice(0, maxOut) : out.slice(-maxOut), truncated: capped || out.length > maxOut };
 }
 
 /** a command in the acme.sh container under its own `timeout` (GNU coreutils in the image): when the agent gives up
  *  waiting, acme.sh (and the curl/sleep it started – timeout signals its whole process group) is stopped too, so a
- *  timed-out job never keeps running behind a released lock. TERM a few seconds before the agent's limit, KILL at it. */
-function acmeExec(cmd, ms = 60000, maxOut = 8000, signal = undefined) {
+ *  timed-out job never keeps running behind a released lock. TERM a few seconds before the agent's limit, KILL at it.
+ *  The access to a DNS provider is taken out of the output here, so it reaches no log and no answer. */
+async function acmeExec(cmd, ms = 60000, maxOut = 8000, signal = undefined, env = undefined) {
   const secs = Math.max(1, Math.floor(ms / 1000) - 5);
-  return exec(ACME, ['timeout', '-k', '4', String(secs), ...cmd], ms, maxOut, signal);
+  const secrets = [...secretsOf(await readDns()), envOf(await inspectContainer(ACME)).DEDYN_TOKEN];
+  return exec(ACME, ['timeout', '-k', '4', String(secs), ...cmd], ms, maxOut, signal, Infinity, { env, mask: (out) => maskSecrets(out, secrets) });
 }
 
 function cpuPercent(s) {
@@ -144,7 +156,7 @@ async function sampleLoad() {
   if (sampling) return;
   sampling = true;
   try {
-    await Promise.all([...CONTAINERS, ...SELF].map(async (name) => {
+    await Promise.all([...CONTAINERS, LOGIN, ...SELF].map(async (name) => {
       try {
         const s = await docker('GET', `/containers/${name}/stats?stream=false`, undefined, { timeout: 8000 });
         const cache = s?.memory_stats?.stats?.inactive_file ?? s?.memory_stats?.stats?.cache ?? 0;
@@ -1106,6 +1118,7 @@ const AGENT_DIR = process.env.AGENT_DIR || '/cordon/agent';
 const STACK_FILE = path.join(AGENT_DIR, 'stack.env');
 const CERT_JOBS_FILE = path.join(AGENT_DIR, 'cert-jobs.json');
 const CERT_STATE_FILE = path.join(AGENT_DIR, 'cert-state.json');
+const DNS_FILE = path.join(AGENT_DIR, 'dns.json'); // DNS provider for certificates and its access (dns-providers.mjs), 0600
 // acme.sh state of each site lives in its own cert home inside the acme container – never in the default cert home
 // (/acme.sh), which belongs to cert.sh's main certificate and is renewed by the container's own cron
 const ACME_SITES_HOME = '/acme.sh/sites';
@@ -1128,9 +1141,6 @@ const FALLBACK_INGEST = '/etc/nginx/conf.d/ingest.conf';
 const SITES_TICK_MS = Math.min(60000, Math.max(1000, Number(process.env.SITES_TICK_MS) || 60000));
 // a certificate job may take 10 minutes (DNS propagation); tests may shorten it (never below 1 s)
 const CERT_JOB_TIMEOUT_MS = Math.min(600000, Math.max(1000, Number(process.env.CERT_JOB_TIMEOUT_MS) || 600000));
-// acme.sh waits this long after adding the TXT record at deSEC before Let's Encrypt checks it: a new record can take a
-// few minutes to reach every deSEC location, and Let's Encrypt checks from several places (60 s was too short)
-const ACME_DNS_WAIT_S = 300;
 // renewal check of the site certificates (acme.sh --cron per cert home): every 12 h; tests may shorten it (≥ 1 s)
 const CERT_RENEW_MS = Math.min(43200000, Math.max(1000, Number(process.env.CERT_RENEW_MS) || 43200000));
 const SITE_ID = /^[a-z][a-z0-9-]{0,30}$/;
@@ -1169,6 +1179,7 @@ const BACKUP_OK = path.join(AGENT_DIR, 'backup-ok.json');
 const BACKUP_FAILED = path.join(AGENT_DIR, 'backup-failed.json');
 const BACKUP_LOG = path.join(AGENT_DIR, 'backup.log');
 const WAF_CONF = path.join(AGENT_DIR, 'waf-auto.json');
+const AUTO_CHECK_CONF = path.join(AGENT_DIR, 'update-check.json');
 const WAF_NOTE = path.join(AGENT_DIR, 'waf-update.json'); // written by deploy.sh (waf_note)
 const WAF_RUN_LOG = path.join(AGENT_DIR, 'waf-run.log');
 const WAF_LOG = path.join(AGENT_DIR, 'waf-update.log');
@@ -1264,7 +1275,7 @@ async function startNginx() {
 async function recheckVersions() {
   const old = await readJson(UPDATE_VERSIONS);
   if (old) await writeAtomic(UPDATE_VERSIONS, JSON.stringify({ ...old, current: null, images: null, imageVersions: null, checkedAt: null, failedAt: null }, null, 2), 0o600);
-  setTimeout(() => { updateTick().catch((e) => log('update check failed:', e.message)); }, 5000).unref();
+  setTimeout(() => { updateTick(true).catch((e) => log('update check failed:', e.message)); }, 5000).unref();
 }
 
 /** images without a tag that no container uses (Docker never removes images in use) */
@@ -1297,7 +1308,7 @@ async function updateStatus() {
   // a running backup is not an update: the update card does not show it (GET /backup does)
   const own = st.job?.kind !== 'backup';
   const waf = { ...(await readWafConf()), result: parseWafNote(await readJson(WAF_NOTE)), log: cleanUpdateLog(await readRegular(WAF_LOG).catch(() => '')) };
-  return { waf, running: st.running && own, job: own ? st.job ?? null : null, last, versions, log: cleanUpdateLog(raw) };
+  return { waf, autoCheck: (await readAutoCheck()).enabled, running: st.running && own, job: own ? st.job ?? null : null, last, versions, log: cleanUpdateLog(raw) };
 }
 /** containers are being recreated right now (an unknown job counts as well) – not during a version check or a backup, so an
  *  emergency switch to lockdown never has to wait for those */
@@ -1356,13 +1367,27 @@ async function startUpdate(kind, tag, meta) {
   });
 }
 
-/** every UPDATE_CHECK_MS: fetch the version list when the last check is older than UPDATE_CHECK_MS and nothing runs */
-async function updateTick() {
+/** every UPDATE_CHECK_MS: fetch the version list when the last check is older than UPDATE_CHECK_MS and nothing runs.
+ *  Switched off (update-check.json), only after an update (`after`), whose result it completes */
+async function updateTick(after = false) {
   const v = await readJson(UPDATE_VERSIONS);
   const at = Math.max(Date.parse(v?.checkedAt ?? '') || 0, Date.parse(v?.failedAt ?? '') || 0) || NaN;
   const st = await updateSerial(reconcileUpdate);
   if (st.running || (Number.isFinite(at) && Date.now() - at < UPDATE_CHECK_MS)) return;
+  if (!after && !autoCheckRuns(await readAutoCheck(), await readWafConf())) return;
   await startUpdate('check', null, { by: 'automatic check' });
+}
+async function readAutoCheck() {
+  const raw = await readRegular(AUTO_CHECK_CONF).catch(() => '');
+  let j = null;
+  try { j = raw === null ? null : JSON.parse(raw); } catch { /* damaged = off */ }
+  return autoCheckConf(j, raw !== null);
+}
+async function saveAutoCheck(body, meta) {
+  const c = checkAutoCheck(body);
+  if (!c) throw Object.assign(new Error('invalid setting'), { status: 400 });
+  await writeAtomic(AUTO_CHECK_CONF, JSON.stringify(c), 0o600);
+  log(`regular check for new versions ${c.enabled ? 'on' : 'off'}`, by(meta));
 }
 
 // ── Nightly update of the nginx/WAF image (Settings › System): deploy.sh --waf-auto (waf-auto.mjs) ─────────────
@@ -1526,7 +1551,7 @@ function checkList(list, ctx) {
   }
   return out;
 }
-const sitesJson = (sites) => JSON.stringify({ version: 1, sites }, null, 2) + '\n';
+const sitesJson = (sites) => JSON.stringify({ version: 1, sites: storedSites(sites) }, null, 2) + '\n';
 async function loadSites(ctx) {
   const list = await readSitesRaw();
   return { managed: list !== null, sites: list === null ? [] : checkList(list, ctx) };
@@ -1611,9 +1636,10 @@ async function renderAll(sites, over = new Map(), detect = null) {
   const files = new Map();
   const active = new Set();
   const d = detect ?? await detectLenient(sites);
+  const logins = loginAddresses(sites);
   for (const s of sites) {
     if (!s.enabled) continue;
-    files.set(path.join(SITES_DIR, `${s.id}.conf`), renderSite(s, { ownCert: s.cert === 'own' && (await hasOwnCert(s)), detect: d && siteDetect(d, s.id) }));
+    files.set(path.join(SITES_DIR, `${s.id}.conf`), renderSite(s, { ownCert: s.cert === 'own' && (await hasOwnCert(s)), detect: d && siteDetect(d, s.id), logins }));
     if (s.ingest?.enabled) {
       const st = await ingestState(s.id, over);
       if (!st.complete) continue;
@@ -1844,11 +1870,20 @@ async function legacyHost(files, state) {
   const up = typeof env.UPSTREAM === 'string' ? env.UPSTREAM.toLowerCase() : '';
   return { hostname, upstream: /^[a-z0-9._-]{1,253}:\d{1,5}$/.test(up) ? up : null };
 }
+/** the site from .env (DOMAIN with up to 10 names, UPSTREAM) nginx serves while no site is managed – the same rules as in
+ *  nginx/entrypoint/90-cordon.sh; null when there is none or nginx refuses the values */
+async function fallbackSite(ctx) {
+  let env;
+  try { env = (await nginxNow()).env; } catch { return null; }
+  const names = (env.DOMAIN ?? '').split(' '), domains = names.map((d) => normHost(d));
+  if (names.length > 10 || domains.some((d) => !d)) return null;
+  try { return { domains, upstream: normUpstream((env.UPSTREAM ?? '').toLowerCase(), { ...ctx, ownDomains: domains }) }; } catch { return null; }
+}
 async function sitesReport() {
   const ctx = await siteCtx();
   const list = await readSitesRaw();
   const legacy = await legacyIngest();
-  if (list === null) return { managed: false, sites: [], state: {}, error: null, sync: lastSitesError, legacyIngest: legacy, legacyHost: await legacyHost(legacy, {}) };
+  if (list === null) return { managed: false, sites: [], state: {}, error: null, sync: lastSitesError, legacyIngest: legacy, legacyHost: await legacyHost(legacy, {}), fallback: await fallbackSite(ctx) };
   let sites, error = null;
   try { sites = checkList(list, ctx); } catch (e) {
     if (!e.field) throw e;
@@ -1876,6 +1911,7 @@ async function saveSite(raw, isNew, meta) {
   const next = [...list];
   if (idx >= 0) next[idx] = site; else next.push(site);
   const checked = checkList(next, ctx);
+  await loginGuard(list, checked);
   const i = idx >= 0 ? idx : checked.length - 1;
   // the same settings again: keep the stored date and author, so nothing changes on disk
   if (idx >= 0) { try { const old = checkSite(list[idx], [], ctx); if (sameSite(old, checked[i])) checked[i] = { ...checked[i], updated: old.updated, updatedBy: old.updatedBy }; } catch {} }
@@ -1884,6 +1920,7 @@ async function saveSite(raw, isNew, meta) {
   if (r.error && !r.error.applied) throw r.error;
   if (r.changed || r.error) log(`site ${id} saved`, by(meta)); else log(`site ${id} unchanged`, by(meta));
   await cleanupAcme(); // a domain change or a switch to the shared certificate ends the site's acme.sh state
+  await loginFollow(checked);
   if (r.error) throw r.error;
   return { changed: r.changed, site: checked[i], state: await siteState(checked[i]) };
 }
@@ -1900,11 +1937,13 @@ async function deleteSite(id, meta) {
   const list = await readSitesRaw();
   if (!list || !list.some((s) => s?.id === id)) throw pubErr(404, 'Unknown site');
   const checked = checkList(list.filter((s) => s?.id !== id), ctx);
+  await loginGuard(list, checked);
   const r = await applySites(checked, { extra: [{ file: SITES_FILE, content: sitesJson(checked) }], meta }).catch((e) => ({ error: e }));
   if (r.error && !r.error.applied) throw r.error;
   // the site's ingest key material goes with it (only after nginx no longer references it), and its acme.sh state
   await removeIngestFolder(id).catch((e) => log(`sites: ingest files of ${id} not removed – ${e.message}`));
   await cleanupAcme();
+  await loginFollow(checked);
   log(`site ${id} deleted`, by(meta));
   if (r.error) throw r.error;
   return { deleted: id };
@@ -1997,7 +2036,7 @@ function sitesSyncFailed(e) {
   console.error(new Date().toISOString(), '[cordon-control]', `ERROR sites not applied – ${msg}`);
 }
 
-// ── Certificates per site (Let's Encrypt via the acme container, DNS-01 at deSEC) ──
+// ── Certificates per site (Let's Encrypt via the acme container, DNS-01 at deSEC or another provider) ──
 const certJobs = [];   // newest first, at most 20 (also in cert-jobs.json, without secrets)
 let certRunning = null;
 let renewRunning = false;
@@ -2006,6 +2045,8 @@ let renewals = {};   // outcome of the last automatic renewal per site (renewals
 // acme.sh state per site (cert-state.json): the domains a job issued into the site's cert home and whether that
 // worked (ok). Renewed only while the site still uses its own certificate for exactly these domains; otherwise the
 // state is removed (cleanupAcme), so an old order never renews into the site's certificate folder again.
+// While a job runs, the state of the certificate in use waits next to it (prev: its domains); it comes back unless the
+// new certificate is installed, so a failed request – say with a new DNS provider – never ends the renewal of the old one.
 async function readCertState() {
   const raw = await readRegular(CERT_STATE_FILE).catch(() => null);
   let j = null;
@@ -2015,6 +2056,7 @@ async function readCertState() {
     if (!SITE_ID.test(id) || !isObj(v) || !Array.isArray(v.domains)) continue;
     const domains = v.domains.filter((d) => typeof d === 'string' && normHost(d) === d).slice(0, 10);
     if (domains.length && domains.length === v.domains.length) out[id] = { domains, ok: v.ok === true };
+    if (out[id] && !out[id].ok && Array.isArray(v.prev) && v.prev.length && v.prev.every((d) => typeof d === 'string' && normHost(d) === d)) out[id].prev = v.prev.slice(0, 10);
   }
   return out;
 }
@@ -2025,6 +2067,19 @@ const setCertState = (id, rec) => serial(async () => {
   if (rec) st[id] = rec; else delete st[id];
   await writeCertState(st);
 });
+const PREV_HOME = (id) => `${ACME_SITES_HOME}/.prev-${checkId(id)}`;
+const ASIDE = 'if [ -d "$1" ]; then rm -rf -- "$2" && mv -- "$1" "$2"; fi';
+const BACK = 'if [ -d "$2" ]; then rm -rf -- "$1" && mv -- "$2" "$1"; else [ -d "$1" ]; fi';
+/** the state put aside by a job that did not finish (failed, or the agent was stopped meanwhile) → back in its place */
+async function restoreCert(id) {
+  const rec = (await readCertState())[id];
+  if (!rec?.prev) return false;
+  const r = await acmeExec(['sh', '-c', BACK, 'sh', certHomeOf(id), PREV_HOME(id)], 20000).catch((e) => ({ exitCode: null, output: e.message }));
+  if (r.exitCode !== 0) { log(`certificates: earlier acme.sh state of ${id} not restored (exit ${r.exitCode}) – tried again later`); return false; }
+  await setCertState(id, { domains: rec.prev, ok: true });
+  log(`certificates: earlier acme.sh state of ${id} restored`);
+  return true;
+}
 const cleanupFailed = new Map(); // id → last error (logged once)
 /**
  * Removes the acme.sh state of every site that no longer wants it: site deleted, switched to the shared certificate or
@@ -2052,7 +2107,7 @@ async function cleanupAcmeNow() {
     // exit 1 = never issued in this home (a failed job) – the folder goes all the same
     const rm = await acmeExec(['--remove', '-d', rec.domains[0], '--ecc', '--cert-home', home]).catch((e) => ({ exitCode: null, output: e.message }));
     if (rm.exitCode !== 0 && rm.exitCode !== 1) { failedCleanup(id, `acme.sh --remove exit ${rm.exitCode}`); continue; }
-    const r = await acmeExec(['rm', '-rf', '--', home]).catch((e) => ({ exitCode: null, output: e.message }));
+    const r = await acmeExec(['rm', '-rf', '--', home, PREV_HOME(id)]).catch((e) => ({ exitCode: null, output: e.message }));
     if (r.exitCode !== 0) { failedCleanup(id, `rm exit ${r.exitCode}`); continue; }
     delete st[id];
     changed = true;
@@ -2071,6 +2126,8 @@ async function renewSiteCerts() {
   if (certRunning || renewRunning) return;
   renewRunning = true;
   try {
+    await netcupHook(await readDns());
+    for (const [id, rec] of Object.entries(await readCertState())) if (rec.prev) await restoreCert(id);
     const st = await readCertState();
     const { sites } = await loadSites(await siteCtx()).catch(() => ({ sites: [] }));
     for (const s of sites) {
@@ -2083,7 +2140,72 @@ async function renewSiteCerts() {
     }
     renewals = pruneRenewals(renewals, sites.filter((x) => x.cert === 'own').map((x) => x.id));
     await writeRenewals(CONTROL_DIR, renewals).catch((e) => log(`certificates: renewal outcome not saved – ${e.message}`));
-  } finally { renewRunning = false; }
+  } finally { renewRunning = false; await secureAcme(); }
+}
+// ── DNS provider for certificates (dns-providers.mjs) ──
+const readDns = async () => parseDns(await readRegular(DNS_FILE).catch(() => null));
+/** account.conf (acme.sh keeps the access there) is for root alone; acme.sh keeps the mode when it writes the file again */
+const secureAcme = () => acmeExec(SECURE_CMD, 20000).catch(() => {});
+/** acme.sh picks the wrong domain in a netcup account with several; dns_netcup.sh corrects that. Only while a netcup access is stored */
+async function netcupHook(d) {
+  if (!d.access.netcup) return true;
+  const env = { CORDON_HOOK: await fs.readFile(new URL('./dns_netcup.sh', import.meta.url), 'utf8') };
+  const r = await acmeExec(['sh', '-c', HOOK_SCRIPT], 20000, 500, undefined, env).catch((e) => ({ exitCode: null, output: e.message }));
+  if (r.exitCode !== 0) log(`certificates: script for netcup not placed (exit ${r.exitCode}) – ${cleanLog(r.output).replace(/\s+/g, ' ').slice(-200)}`);
+  return r.exitCode === 0;
+}
+/** the access of `ids` as the store has it → account.conf, so renewals (also of cert.sh's certificates) use it at once */
+async function syncAccount(d, ids) {
+  const r = await acmeExec(['sh', '-c', SYNC_SCRIPT], 20000, 500, undefined, syncEnv(d, ids)).catch((e) => ({ exitCode: null, output: e.message }));
+  if (r.exitCode === 0 && (!ids.includes('netcup') || await netcupHook(d))) return;
+  log(`certificates: access not handed to acme.sh (exit ${r.exitCode}) – ${cleanLog(r.output).replace(/\s+/g, ' ').slice(-200)}`);
+  throw pubErr(502, 'The certificate container did not take the settings – nothing changed');
+}
+/** { <provider>: certificates that renew with it } from acme.sh's own files; null = not known */
+async function certUse() {
+  const r = await acmeExec(USE_CMD, 20000, 200000).catch(() => null);
+  // find reports a certificate without these lines as exit 1; a real failure has no exit code or a higher one
+  return r && (r.exitCode === 0 || r.exitCode === 1) && !r.truncated ? parseUse(r.output) : null; // null too when a file could not be read
+}
+/** store and account.conf together: when acme.sh's side fails, the store goes back to what it was */
+async function saveDns(next, ids) {
+  const before = await readRegular(DNS_FILE).catch(() => null);
+  await writeAtomic(DNS_FILE, formatDns(next), 0o600);
+  try { await syncAccount(next, ids); } catch (e) {
+    if (before === null) await fs.rm(DNS_FILE, { force: true }); else await writeAtomic(DNS_FILE, before, 0o600);
+    throw e;
+  }
+}
+/** the access of a provider that was changed away from goes as soon as no certificate renews with it any more */
+async function dropUnusedAccess() {
+  const d = await readDns();
+  const old = Object.keys(d.access).filter((id) => id !== d.provider);
+  const use = old.length && !certRunning && !renewRunning ? await certUse() : null;
+  const gone = use ? old.filter((id) => !use[id]) : [];
+  if (!gone.length) return;
+  await saveDns(gone.reduce(withoutAccess, d), gone);
+  log(`certificates: access for ${gone.join(' ')} removed (no certificate uses it)`);
+}
+const dnsIdle = () => { if (certRunning || renewRunning) throw pubErr(409, 'A certificate job is already running'); };
+async function getDns() {
+  const d = await readDns();
+  return publicDns(d, Object.keys(d.access).length ? await certUse() : null);
+}
+async function setDns(body, meta) {
+  dnsIdle();
+  const cur = await readDns();
+  const next = nextDns(cur, body);
+  await saveDns(next, next.provider === 'desec' ? [] : [next.provider]);
+  log(`certificates: DNS provider ${next.provider}${next.provider === 'desec' ? '' : next.alias ? ', forwarding zone' : ', own zone of the domain'}${body.access === undefined ? '' : ', new access'}`, by(meta));
+  await dropUnusedAccess().catch((e) => log(`certificates: ${e.message}`));
+  return { dns: await getDns() };
+}
+async function removeDns(id, meta) {
+  if (!isProvider(id) || id === 'desec') throw siteErr('provider', 'Unknown DNS provider');
+  dnsIdle();
+  await saveDns(withoutAccess(await readDns(), id), [id]);
+  log(`certificates: access for ${id} removed`, by(meta));
+  return { dns: await getDns() };
 }
 async function readAcme() {
   const raw = await readRegular(ACME_FILE).catch(() => null);
@@ -2101,8 +2223,8 @@ async function acmeDefaults() {
   return { email: emailOk(env.LETSENCRYPT_EMAIL) ? env.LETSENCRYPT_EMAIL : null, alias: alias || null };
 }
 async function getAcme() {
-  const [a, d] = await Promise.all([readAcme(), acmeDefaults()]);
-  return { email: a.email, alias: a.alias, defaults: d };
+  const [a, d, dns] = await Promise.all([readAcme(), acmeDefaults(), getDns()]);
+  return { email: a.email, alias: a.alias, defaults: d, dns };
 }
 async function setAcme(body, meta) {
   const a = await readAcme();
@@ -2148,6 +2270,53 @@ async function setLogPolicy(raw, meta) {
   log(`log rotation: ${p.maxMB} MB, ${p.keep} old copies`, by(meta));
   return { policy: p };
 }
+// ── Local networks (control/local-nets.txt, read by nginx/scripts/local-nets.sh) ──
+// No file = never saved: nginx goes by the private networks and LOCAL_NETS. After a change the script runs in the nginx
+// container, the result is tested and reloaded; when nginx refuses, the file is put back (watch.sh would apply it too).
+const NETS_FILE = path.join(CONTROL_DIR, 'local-nets.txt');
+const NETS_RUN = ['sh', '/opt/cordon/local-nets.sh'];
+/** which list nginx has in force (appliedState); null when it cannot be asked or runs an older version */
+async function netsApplied() {
+  const r = await exec(NGINX, ['cat', '/etc/nginx/conf.d/cordon-internal-nets.inc'], 15000, 16000).catch(() => null);
+  return r?.exitCode === 0 ? appliedState(r.output) : null;
+}
+async function getLocalNets() {
+  let nets = null, damaged = false;
+  try { const t = await readRegular(NETS_FILE); nets = t === null ? null : parseLocalNets(t); } catch (e) { damaged = true; log(`local networks: ${e.message}`); }
+  return { saved: nets !== null || damaged, damaged, nets: nets ?? [], leftOut: (await netsApplied())?.leftOut ?? [] };
+}
+async function setLocalNets(raw, meta) {
+  const nets = raw === null ? null : checkLocalNets(raw); // null = back to the default
+  const text = nets === null ? null : renderLocalNets(nets);
+  const before = await readRegular(NETS_FILE).catch(() => null); // a damaged file is replaced
+  const put = async (t) => { if (t === null) await fs.rm(NETS_FILE, { force: true }); else await writeAtomic(NETS_FILE, t); };
+  const running = (await containerStatus(NGINX)).running === true;
+  // an nginx container from before v1.2.3 would never read the list: saying "saved" would be wrong
+  if (running && !(await netsApplied())) throw pubErr(409, 'The proxy runs an older version – finish the update first');
+  await put(text);
+  if (running) {
+    let why = null;
+    try {
+      const run = await exec(NGINX, NETS_RUN);
+      const now = await netsApplied();
+      if (run.exitCode !== 0 || (nets === null ? now?.list !== 'default' : now?.list !== 'saved' || now.count !== nets.length)) why = `not taken over (${run.output.slice(-200)})`;
+      else {
+        const t = await testNginx();
+        if (!t.ok) why = `nginx rejected it (${String(t.output ?? '').slice(-300)})`;
+        else if (!t.skipped && (await exec(NGINX, ['nginx', '-s', 'reload'])).exitCode !== 0) why = 'nginx did not reload';
+      }
+    } catch (e) { why = e.message; }
+    if (why) {
+      await put(before);
+      await exec(NGINX, NETS_RUN).catch(() => {});
+      await exec(NGINX, ['nginx', '-s', 'reload']).catch(() => {});
+      log(`local networks: put back – ${why}`, by(meta));
+      throw pubErr(502, 'The local networks could not be applied – nothing changed');
+    }
+  }
+  log(nets === null ? 'local networks: back to the default' : `local networks: ${nets.length} saved`, by(meta));
+  return { changed: before !== text, ...(await getLocalNets()) };
+}
 async function logsRun(what, meta) {
   if (what !== 'rotate' && what !== 'purge') throw pubErr(400, 'Unknown log action');
   const r = await exec(NGINX, ['sh', '/opt/cordon/logs.sh', what], 60000).catch((e) => ({ exitCode: null, output: e.message }));
@@ -2182,9 +2351,10 @@ async function startCertJob(body, meta) {
   const site = sites.find((s) => s.id === id);
   if (!site) throw pubErr(404, 'Unknown site');
   if (site.cert !== 'own') throw pubErr(409, 'The site uses the shared certificate');
-  const [a, d] = await Promise.all([readAcme(), acmeDefaults()]);
+  const [a, d, dns] = await Promise.all([readAcme(), acmeDefaults(), readDns()]);
   const acme = { email: a.email ?? d.email, alias: a.alias ?? d.alias, registered: a.registered };
-  if (!acme.email || !acme.alias) throw pubErr(409, 'Set the Let\'s Encrypt e-mail and the ACME alias first');
+  const plan = planOf(dns, acme);
+  if (plan.missing) throw pubErr(409, plan.missing);
   if (certRunning || renewRunning) throw pubErr(409, 'A certificate job is already running');
   const job = { id: crypto.randomBytes(8).toString('hex'), site: id, domains: site.domains, staging: body.staging === true, state: 'running',
     started: new Date().toISOString(), finished: null, by: meta.by || null, error: null, log: '' };
@@ -2192,22 +2362,23 @@ async function startCertJob(body, meta) {
   certJobs.unshift(job);
   certJobs.splice(20);
   await saveJobs();
-  log(`certificate job ${job.id} for ${id} started (${job.staging ? 'staging' : 'production'})`, by(meta));
-  runCertJob(job, acme).catch((e) => log(`certificates: job ${job.id} – ${e.message}`));
+  log(`certificate job ${job.id} for ${id} started (${job.staging ? 'staging' : 'production'}, ${dns.provider})`, by(meta));
+  runCertJob(job, acme, plan).catch((e) => log(`certificates: job ${job.id} – ${e.message}`));
   return { job: publicJob(job) };
 }
-async function runCertJob(job, acme) {
+async function runCertJob(job, acme, plan) {
   const ac = new AbortController();
   const deadline = Date.now() + CERT_JOB_TIMEOUT_MS;
   const timer = setTimeout(() => ac.abort(), CERT_JOB_TIMEOUT_MS);
   const server = job.staging ? 'letsencrypt_test' : 'letsencrypt';
   const dir = `/sitecerts/${job.site}`; // id checked: [a-z][a-z0-9-]
   const home = certHomeOf(job.site); // the site's own acme.sh state (never the default cert home of the main certificate)
-  const step = async (label, cmd, mayFail = false) => {
+  const step = async (label, cmd, mayFail = false, env = undefined) => {
     jobLog(job, `$ ${label}`);
     // each step may use what is left of the job's time; the container-side timeout ends it there
-    const r = await acmeExec(cmd, Math.max(1000, deadline - Date.now()), 65536, ac.signal);
+    const r = await acmeExec(cmd, Math.max(1000, deadline - Date.now()), 65536, ac.signal, env);
     jobLog(job, r.output);
+    if (r.exitCode !== 0 && dnsRefused(r.output)) throw pubErr(500, 'The DNS provider did not take the record – check the access and that the domain belongs to this account');
     if (r.exitCode !== 0 && !mayFail) throw pubErr(500, `${label} failed (exit ${r.exitCode})`);
     return r;
   };
@@ -2215,8 +2386,12 @@ async function runCertJob(job, acme) {
     await step('prepare folder', ['mkdir', '-p', dir]);
     // a new order starts clean: whatever an earlier job left in the site's cert home (another domain list, a failed
     // order) must never renew into its folder. Recorded first, so a failure below still leaves a record to clean up.
-    await setCertState(job.site, { domains: job.domains, ok: false });
-    await step('reset acme.sh state', ['rm', '-rf', '--', home]);
+    // The state of a working certificate is only put aside (see restoreCert).
+    await restoreCert(job.site);
+    const old = (await readCertState())[job.site];
+    await setCertState(job.site, { domains: job.domains, ok: false, ...(old?.ok ? { prev: old.domains } : {}) });
+    if (old?.ok) await step('put earlier acme.sh state aside', ['sh', '-c', ASIDE, 'sh', home, PREV_HOME(job.site)]);
+    else await step('reset acme.sh state', ['rm', '-rf', '--', home]);
     const reg = `${server} ${acme.email}`;
     if (!acme.registered.includes(reg)) {
       const r = await step('register account', ['--register-account', '-m', acme.email, '--server', server], true);
@@ -2227,13 +2402,13 @@ async function runCertJob(job, acme) {
         }).catch((e) => log(`certificates: account state not saved – ${e.message}`));
       }
     }
-    // one challenge alias per domain (acme.sh pairs them by position)
-    const doms = job.domains.flatMap((d) => ['-d', d, '--challenge-alias', acme.alias]);
-    await step('issue', ['--issue', '--cert-home', home, '--server', server, '--dns', 'dns_desec', '--dnssleep', String(ACME_DNS_WAIT_S), ...doms, '--force']);
+    if (!await netcupHook(await readDns())) throw pubErr(500, 'The certificate container did not take the script for netcup');
+    await step('issue', ['--issue', '--cert-home', home, '--server', server, '--dns', plan.hook, '--dnssleep', String(plan.wait), ...domainArgs(job.domains, plan.alias), '--force'], false, plan.env);
     await step('install', ['--install-cert', '--cert-home', home, '-d', job.domains[0], '--ecc', '--key-file', `${dir}/privkey.pem`, '--fullchain-file', `${dir}/fullchain.pem`,
       '--reloadcmd', `chown 101:101 ${dir}/privkey.pem ${dir}/fullchain.pem; chmod 600 ${dir}/privkey.pem; chmod 644 ${dir}/fullchain.pem`]);
     clearTimeout(timer);
     await setCertState(job.site, { domains: job.domains, ok: true }); // from now on renewed by renewSiteCerts
+    await acmeExec(['rm', '-rf', '--', PREV_HOME(job.site)], 20000).catch(() => {});
     jobLog(job, '$ apply sites');
     try {
       await serial(async () => { const { sites } = await loadSites(await siteCtx()); return applySites(sites, { meta: { by: job.by } }); });
@@ -2247,6 +2422,7 @@ async function runCertJob(job, acme) {
     job.error = ac.signal.aborted ? 'Timed out after 10 minutes – the request was stopped' : e.public ? e.message : 'Certificate job failed';
     if (!e.public) log(`certificates: job ${job.id} – ${e.message}`);
     jobLog(job, job.error);
+    if (await restoreCert(job.site).catch((x) => log(`certificates: ${x.message}`))) jobLog(job, 'The earlier certificate stays in use and keeps renewing.');
   } finally {
     clearTimeout(timer);
     job.finished = new Date().toISOString();
@@ -2254,6 +2430,8 @@ async function runCertJob(job, acme) {
     await saveJobs();
     // the site may have changed while the job ran (other domains, shared certificate, deleted)
     await serial(cleanupAcme);
+    await secureAcme();
+    await serial(dropUnusedAccess).catch((e) => log(`certificates: ${e.message}`));
     log(`certificate job ${job.id} for ${job.site}: ${job.state}`, by({ by: job.by }));
   }
 }
@@ -2284,6 +2462,7 @@ async function stackCurrent() {
     if (lan) Object.assign(cur, { MONITOR_IP: shown(lan.ip), MONITOR_SUBNET: shown(lan.subnet), MONITOR_GATEWAY: shown(lan.gateway), MONITOR_PARENT: shown(lan.parent) });
   }
   cur.DESEC_TOKEN = { set: !!envOf(acme).DEDYN_TOKEN };
+  cur.COMPOSE_PROFILES = (await login.exists()) ? 'login' : '';
   return cur;
 }
 async function readPending() {
@@ -2310,8 +2489,10 @@ async function sharedNetwork() {
 async function getStack() {
   return { current: await stackCurrent(), pending: masked(await readPending()), sharedNetwork: await sharedNetwork() };
 }
-async function setStack(values, meta) {
+async function setStack(values, meta, { switchLogin = false } = {}) {
   if (!isObj(values)) throw siteErr('stack', 'Values missing');
+  // has rules of its own (mail, login address, sites that need it): POST /login/on
+  if (Object.hasOwn(values, 'COMPOSE_PROFILES') && !switchLogin) throw siteErr('COMPOSE_PROFILES', 'The sign-in service is switched on its own page');
   const pending = await readPending();
   const drop = [], upd = {};
   for (const [k, v] of Object.entries(values)) {
@@ -2347,6 +2528,25 @@ async function discardStack(meta) {
   if (had) log('stack settings discarded', by(meta));
   return { changed: had };
 }
+
+// ── Sign-in in front of apps (login.mjs): the optional service "login", switched like the other stack settings ──
+const login = createLogin({
+  stateFile: path.join(AGENT_DIR, 'login.json'), dir: LOGIN_DIR, container: LOGIN, nginx: NGINX, docker, exec, readRegular, writeAtomic, log,
+  // only "no such container" means that it is off: with any other error nothing is decided on a guess
+  inspect: (name) => docker('GET', `/containers/${name}/json`, undefined, { timeout: 10000 }).catch((e) => { if (e.status === 404) return null; throw loginErr(502, 'docker', 'Docker not reachable'); }),
+  sites: siteList,
+  wanted: async () => { const p = await readPending(); return Object.hasOwn(p, 'COMPOSE_PROFILES') ? p.COMPOSE_PROFILES === 'login' : null; },
+  setWanted: (on, meta) => setStack({ COMPOSE_PROFILES: on === null ? null : on ? 'login' : '' }, meta, { switchLogin: true }),
+});
+let loginHealthy = null; // its answer in the last minute; null = off or not known
+/** may the sites change like this? Docker is only asked when a sign-in is involved at all */
+async function loginGuard(before, after) {
+  if (![...before, ...after].some((s) => s?.kind === 'login' || s?.login)) return;
+  checkLoginSites(before, after, { on: await login.active() });
+}
+/** after a change of the sites: addresses and host names of the people follow. The site is saved either way – what fails here is
+ *  shown on the page of the service and tried again every minute */
+const loginFollow = (sites) => login.sync(sites).catch(() => {});
 
 // ── HTTP ──────────────────────────────────────────────────────
 function authorized(req) {
@@ -2393,13 +2593,24 @@ const SITE_ROUTES = {
   'POST /sites/ingest-adopt': (b, m) => serial(() => adoptIngest(b, m)),
   'GET /acme': () => getAcme(),
   'POST /acme': (b, m) => serial(() => setAcme(b, m)),
+  'POST /acme/dns': (b, m) => serial(() => setDns(b, m)),
+  'POST /acme/dns/remove': (b, m) => serial(() => removeDns(b.provider, m)),
   'GET /stack': () => getStack(),
   'POST /stack': (b, m) => serial(() => setStack(b.values, m)),
   'POST /stack/discard': (b, m) => serial(() => discardStack(m)),
   'GET /logs': () => getLogPolicy(),
   'POST /logs/policy': (b, m) => serial(() => setLogPolicy(b.policy, m)),
+  'GET /local-nets': () => getLocalNets(),
+  'POST /local-nets': (b, m) => serial(() => { if (b.reset !== true && !Array.isArray(b.nets)) throw siteErr('nets', 'Networks are not a list'); return setLocalNets(b.reset === true ? null : b.nets, m); }),
   'POST /logs/rotate': (b, m) => serial(() => logsRun('rotate', m)),
   'POST /logs/purge': (b, m) => serial(() => logsRun('purge', m)),
+  'GET /login': () => login.view(),
+  'POST /login/on': (b, m) => serial(() => login.setOn(b.on, m)),
+  'POST /login/settings': (b, m) => serial(() => login.setSettings(b, m)),
+  'POST /login/mail': (b, m) => serial(() => login.setMail(b.smtp, m)),
+  'POST /login/person': (b, m) => serial(() => login.savePerson(b, m)),
+  'POST /login/person/delete': (b, m) => serial(() => login.deletePerson(b.id, m)),
+  'POST /login/person/reset': (b, m) => serial(() => login.resetPerson(b.id, m)),
 };
 
 const server = http.createServer(async (req, res) => {
@@ -2409,7 +2620,7 @@ const server = http.createServer(async (req, res) => {
   try {
     // larger bodies: the allowlist (up to 100 entries with notes), ingest PEM files (4 × 64 KB), one site, the user-agent
     // rules (up to 200 with notes)
-    const LIMITS = { '/allowlist': 262144, '/sites/ingest-files': 262144, '/sites/save': 65536, '/ua-rules': 131072, '/ban-paths': 131072, '/detect': 65536 };
+    const LIMITS = { '/allowlist': 262144, '/sites/ingest-files': 262144, '/sites/save': 65536, '/ua-rules': 131072, '/ban-paths': 131072, '/detect': 65536, '/local-nets': 65536 };
     const body = req.method === 'POST' ? await readBody(req, LIMITS[url.pathname] ?? 16384) : {};
     const src = body.meta && typeof body.meta === 'object' ? body.meta : body;
     // free text from the dashboard: control and format characters become spaces, so it cannot start a fake line in
@@ -2418,7 +2629,9 @@ const server = http.createServer(async (req, res) => {
     const meta = { by: text(src.by, 200), reason: text(src.reason, 500) };
 
     if (req.method === 'GET' && url.pathname === '/status') {
-      const [containers, self, state] = await Promise.all([Promise.all(CONTAINERS.map(containerStatus)), Promise.all(SELF.map(containerStatus)), readState()]);
+      const [containers, self, state, signIn] = await Promise.all([Promise.all(CONTAINERS.map(containerStatus)), Promise.all(SELF.map(containerStatus)), readState(), containerStatus(LOGIN)]);
+      // its image has no health check that works with a socket: the answer of the last minute stands in for it
+      if (signIn.exists) containers.push({ ...signIn, health: signIn.running && loginHealthy !== null ? (loginHealthy ? 'healthy' : 'unhealthy') : null });
       return send(res, 200, { containers, self, state });
     }
     if (req.method === 'GET' && url.pathname === '/update/status') return send(res, 200, await updateStatus());
@@ -2426,6 +2639,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/update/pull') return send(res, 202, { ok: true, job: await startUpdate('pull', null, meta) });
     if (req.method === 'POST' && url.pathname === '/update/install') return send(res, 202, { ok: true, job: await startUpdate('install', body.tag, meta) });
     if (req.method === 'POST' && url.pathname === '/update/waf-auto') { await serial(() => saveWafConf(body, meta)); return send(res, 200, { ok: true }); }
+    if (req.method === 'POST' && url.pathname === '/update/auto-check') { await serial(() => saveAutoCheck(body, meta)); return send(res, 200, { ok: true }); }
     if (req.method === 'GET' && url.pathname === '/backup') return send(res, 200, await backupStatus());
     if (req.method === 'POST' && url.pathname === '/backup/setup') return send(res, 200, { ok: true, ...(await serial(() => setupBackup(body, meta))) });
     if (req.method === 'POST' && url.pathname === '/backup/discard') { await serial(() => discardBackup(meta)); return send(res, 200, { ok: true }); }
@@ -2450,7 +2664,7 @@ const server = http.createServer(async (req, res) => {
     const m = url.pathname.match(/^\/containers\/([a-z0-9_.-]+)\/(start|stop|restart)$/);
     if (req.method === 'POST' && m) {
       const [, name, action] = m;
-      if (!CONTAINERS.includes(name)) return send(res, 403, { error: 'container not allowed' });
+      if (!CONTAINERS.includes(name) && !(name === LOGIN && await login.exists())) return send(res, 403, { error: 'container not allowed' });
       await docker('POST', `/containers/${name}/${action}${action === 'start' ? '' : '?t=10'}`).catch((e) => { if (e.status !== 304) throw e; });
       // nginx started by hand after mode "off": the state must not say "off" any more (deploy.sh relies on it)
       if (name === NGINX && action !== 'stop') {
@@ -2477,7 +2691,8 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: r.exitCode === 0, ...r });
     }
     if (req.method === 'POST' && url.pathname === '/cert/renew') {
-      // a due renewal waits ACME_DNS_WAIT_S for deSEC first – same limit as a certificate job
+      // a due renewal waits for the DNS provider first (dns-providers.mjs) – same limit as a certificate job
+      await netcupHook(await readDns());
       const r = await acmeExec(['--cron'], CERT_JOB_TIMEOUT_MS);
       log('certificate checked', by(meta));
       // the site certificates have their own cert homes (not covered by the plain --cron above)
@@ -2559,7 +2774,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { ok: true, ...(await SITE_ROUTES[`${req.method} ${url.pathname}`](body, meta)) });
       } catch (e) {
         if (e.field) { log(`${url.pathname}: ${e.field} – ${e.message}`, by(meta)); return send(res, 400, { error: e.message, field: e.field, ...(e.site ? { site: e.site } : {}) }); }
-        if (e.public) { log(`${url.pathname}: ${e.message}`, by(meta)); return send(res, e.status, { error: e.message }); }
+        if (e.public) { log(`${url.pathname}: ${e.message}`, by(meta)); return send(res, e.status, { error: e.message, ...(e.login ? { code: e.code } : {}) }); }
         log(`${url.pathname} error:`, e.message);
         return send(res, 500, { error: req.method === 'GET' ? 'Could not be read – check the agent log' : 'Not applied – check the agent log' });
       }
@@ -2615,10 +2830,20 @@ if (certJobs.some((j) => j.error === 'Interrupted (agent restarted)')) await sav
 serial(syncDetect).catch(detectSyncFailed);
 setTimeout(sitesTick, Math.min(3000, SITES_TICK_MS)).unref();
 setInterval(sitesTick, SITES_TICK_MS).unref();
+// app sign-in: a password somebody set through the service is taken over within seconds, everything else every minute
+const LOGIN_WATCH_MS = Math.min(10000, Math.max(200, Number(process.env.LOGIN_WATCH_MS) || 3000));
+const loginTick = async () => {
+  await serial(() => login.sync()).catch(() => {}); // logged there, once per reason
+  loginHealthy = (await login.exists().catch(() => false)) ? await login.health(20000) : null;
+};
+setTimeout(loginTick, Math.min(5000, SITES_TICK_MS)).unref();
+setInterval(loginTick, SITES_TICK_MS).unref();
+setInterval(async () => { if (await login.touched()) await serial(() => login.sync()).catch(() => {}); }, LOGIN_WATCH_MS).unref();
 // site certificates: renewal check 10 minutes after start, then every 12 hours (acme.sh renews ~30 days before expiry)
-const renewTick = () => renewSiteCerts().catch((e) => log(`certificates: renewal check – ${e.message}`));
+const renewTick = () => renewSiteCerts().then(() => serial(dropUnusedAccess)).catch((e) => log(`certificates: renewal check – ${e.message}`));
 setTimeout(renewTick, Math.min(600000, CERT_RENEW_MS)).unref();
 setInterval(renewTick, CERT_RENEW_MS).unref();
+setTimeout(secureAcme, 5000).unref(); // account.conf of an installation from before v1.2.3
 // target health: every minute one probe per enabled site from inside the nginx container (health.mjs), at most 5 at a time;
 // the result goes to control/health.json for the dashboard. A run that is still going when the next tick fires is skipped.
 // With the edge stopped (mode "off") nothing can be probed: every site is written as unknown. The state lives in memory –
@@ -2638,6 +2863,11 @@ async function healthRun() {
       const prev = healthMap[site.id];
       if (!probe) { next[site.id] = unknownHealth(prev, now); continue; }
       const t0 = Date.now();
+      if (site.kind === 'login') { // no target of its own: the sign-in service answers through its socket
+        const up = (await login.exists().catch(() => false)) ? await login.health(20000) : null;
+        next[site.id] = up === null ? unknownHealth(prev, now) : nextHealth(prev, { up, status: up ? 200 : null, ms: Date.now() - t0 }, Date.now());
+        continue;
+      }
       try {
         const r = await exec(NGINX, probeArgs(site), PROBE_EXEC_MS, 2000, undefined, PROBE_MAX_BYTES);
         next[site.id] = nextHealth(prev, parseProbe(r.exitCode, r.output, Date.now() - t0), Date.now());

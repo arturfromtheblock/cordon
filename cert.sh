@@ -6,7 +6,8 @@
 #                              (acme.sh daemon, checked daily); sites added in the dashboard: Sites › Request certificate
 #   sudo ./cert.sh --monitor   certificate for the dashboard (MONITOR_HOSTNAME from monitor/.env) – Cordon then
 #                              switches to HTTPS and passkeys become available; can be combined with --test
-# Requirements (README, certificate): deSEC zone ACME_ALIAS + token; at the domain's DNS provider an
+# DNS provider: deSEC (token in .env), or the one chosen in the dashboard (Settings › System › Certificates).
+# Requirements with deSEC (README, certificate): deSEC zone ACME_ALIAS + token; at the domain's DNS provider an
 #   NS delegation of the subzone to deSEC and CNAME  _acme-challenge.<name> → _acme-challenge.<ACME_ALIAS>
 #   (for --monitor the same CNAME for MONITOR_HOSTNAME)
 # ─────────────────────────────────────────────────────────────
@@ -27,7 +28,33 @@ need() { # name value
   [ -n "$2" ] || { echo "$1 is not set in .env – set it there, or request certificates per site in the dashboard (Sites › Request certificate)"; exit 1; }
 }
 need LETSENCRYPT_EMAIL "${LETSENCRYPT_EMAIL:-}"
-need ACME_ALIAS "${ACME_ALIAS:-}"
+DC="docker compose exec -T acme"
+# The dashboard leaves its choice (name and forwarding zone, no secret) next to acme.sh's own files, which also hold the
+# access. Both are read inside the container only: root opens nothing here in a folder a container can write to, and what
+# comes back counts only when it is a known name and a host name. No file = deSEC, as before v1.2.3.
+CHOICE=$($DC sh -c 'if [ -e /acme.sh/cordon-dns ]; then head -c 400 /acme.sh/cordon-dns; fi' </dev/null) || { echo "The container cordon-acme does not answer – is it running? (sudo ./cordon.sh status)"; exit 1; }
+PROVIDER=desec
+if [ -n "$CHOICE" ]; then PROVIDER=$(printf '%s\n' "$CHOICE" | sed -n 's/^provider=\([a-z0-9]\{1,20\}\)$/\1/p' | head -n 1); fi
+# hook and seconds between adding the record and the check, as in monitor/control/dns-providers.mjs. deSEC: 300 s – a new
+# record can take a few minutes to reach every deSEC location, and Let's Encrypt checks from several places
+case $PROVIDER in
+  desec) HOOK=dns_desec; WAIT=300 ;;
+  cloudflare) HOOK=dns_cf; WAIT=60 ;;
+  hetzner) HOOK=dns_hetznercloud; WAIT=120 ;;
+  ionos) HOOK=dns_ionos; WAIT=180 ;;
+  inwx) HOOK=dns_inwx; WAIT=180 ;;
+  netcup) HOOK=dns_netcup; WAIT=420 ;;
+  ovh) HOOK=dns_ovh; WAIT=120 ;;
+  route53) HOOK=dns_aws; WAIT=60 ;;
+  *) echo "The DNS provider chosen in the dashboard is not known here – save it again (Settings › System › Certificates)"; exit 1 ;;
+esac
+if [ "$PROVIDER" = desec ]; then
+  need ACME_ALIAS "${ACME_ALIAS:-}"; ALIAS=$ACME_ALIAS
+else
+  # no alias = the record is created in the domain's own zone
+  ALIAS=$(printf '%s\n' "$CHOICE" | sed -n 's/^alias=\([a-z0-9][a-z0-9.-]\{0,252\}\)$/\1/p' | head -n 1)
+  echo "DNS provider: $PROVIDER$([ -z "$ALIAS" ] || echo ", forwarding zone $ALIAS")"
+fi
 NAME="${DOMAIN:-}"
 if [ "$MONITOR" = 0 ]; then
   [ -n "$NAME" ] || { echo "DOMAIN is not set in .env – request certificates per site in the dashboard (Sites › Request certificate)"; exit 1; }
@@ -51,13 +78,26 @@ if [ "$MONITOR" = 1 ]; then
   fi
   chmod 700 data/certs/monitor || { echo "data/certs/monitor could not be prepared"; exit 1; }
 fi
-DC="docker compose exec -T acme"
+# acme.sh picks the wrong domain in a netcup account with several; the script is explained in its first lines
+if [ "$PROVIDER" = netcup ]; then
+  $DC sh -c 'cat > /acmebin/dnsapi/dns_netcup' < monitor/control/dns_netcup.sh || { echo "The certificate container did not take the script for netcup"; exit 1; }
+fi
 $DC --set-default-ca --server "$SERVER" >/dev/null
 $DC --register-account -m "$LETSENCRYPT_EMAIL" --server "$SERVER" >/dev/null 2>&1 || true
-# wait 300 s after adding the TXT record: a new record can take a few minutes to reach every deSEC location,
-# and Let's Encrypt checks from several places
-$DC --issue --server "$SERVER" --dns dns_desec --dnssleep 300 \
-  -d "$NAME" --challenge-alias "$ACME_ALIAS" --force
+# acme.sh notes the provider before it knows whether the request works: after a failure the note about the certificate in
+# use comes back, so that one keeps renewing the way it was issued
+CONF="/acme.sh/${NAME}_ecc/$NAME.conf"
+keep() { $DC sh -c "$1" sh "$CONF" </dev/null; }
+back() { keep 'if [ -f "$1.before" ]; then mv -f "$1.before" "$1"; fi' || true; }
+keep 'if [ -f "$1" ]; then cp -p "$1" "$1.before"; fi'
+trap 'back; exit 1' INT TERM HUP
+if ! $DC --issue --server "$SERVER" --dns "$HOOK" --dnssleep "$WAIT" -d "$NAME" ${ALIAS:+--challenge-alias "$ALIAS"} --force; then
+  back; $DC chmod 600 /acme.sh/account.conf || true
+  echo "No new certificate. A certificate that is already in use stays and keeps renewing."; exit 1
+fi
+trap - INT TERM HUP
+# acme.sh keeps the access of the provider in this file; inside the container, so no link leads elsewhere on the host
+$DC chmod 600 /acme.sh/account.conf
 if [ "$MONITOR" = 1 ]; then
   # for Cordon (runs as root, reads the key read-only); it picks up renewals within 10 minutes
   $DC --install-cert -d "$NAME" --ecc \

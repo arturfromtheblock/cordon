@@ -27,6 +27,8 @@ export interface UpdatesView {
   agentDown: boolean;
   /** nightly update of the nginx/WAF image (Settings › System); null with an agent before 1.1.3 */
   waf: WafAutoView | null;
+  /** the regular check is switched off (Settings › System) */
+  autoOff: boolean;
   /** per base image: label + state (new | current | error), empty before the first check */
   images: { key: string; label: string; state: 'new' | 'current' | 'error'; version: string | null; rebuild: boolean }[];
 }
@@ -99,6 +101,7 @@ export function UpdatesCard({ v, children }: { v: UpdatesView; /** shown above t
             <div className="fig"><span className="v mono">{v.version}</span><span className="l">{t('updates.running')}</span></div>
             <div className="fig"><span className="v mono">{v.tags[0] ?? '–'}</span><span className="l">{t('updates.newest')} · {v.checkedText}</span></div>
           </div>
+          {v.autoOff ? <p className="note"><span>{t('updates.autoOff')} <Link href="/settings?tab=system#checks">{t('checks.title')}</Link></span></p> : null}
           {v.checkFailed ? <p className="note">{t('updates.checkFailed')}</p> : null}
           {v.unsigned ? <p className="note bad">{t('updates.unsigned', { v: v.unsigned })}</p> : null}
           {v.images.length ? (

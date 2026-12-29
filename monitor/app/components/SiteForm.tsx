@@ -18,14 +18,14 @@ import { SoftwareInfo } from './SoftwareInfo';
 import type { SoftwareView } from '@/lib/vulns-view';
 import {
   AuthFailField, AuthPathsField, BotIntro, BotModeField, BotSkipField, BotTtlField, CertField, DomainsField, EnabledSwitch, FrameField, HeaderToggles,
-  HeadersIntro, HealthPathField, HiddenPathsField, IdField, LanOnlyField, MaxBodyField, ProfileField, SpecialTable, UaRulesField, UpstreamField,
-  WafExceptionsField, WafField, WafRawBodyField, WafSetsField, WafTextArgsField, type FP,
+  HeadersIntro, HealthPathField, HiddenPathsField, IdField, LanOnlyField, LoginField, MaxBodyField, MethodsField, ProfileField, SpecialTable, UaRulesField, UpstreamField,
+  WafExceptionsField, WafField, WafRawBodyField, WafSetsField, WafTextArgsField, type FP, type LoginHint,
 } from './site-form/fields';
 
 /** fields whose error text is shown next to them – any other field's message goes into the line above "Save" */
 const SHOWN = [...SITE_FIELDS, 'ingest.hostname', 'ingest.bodyMB', 'ingest.rate', 'ingest.paths', 'ingest.allow'];
 
-export function SiteForm({ initial, state, legacyIngest, wafTrial = false, botState = 'unknown', software, onDone }: { initial: Site; state: SiteState | null; legacyIngest: boolean; wafTrial?: boolean; botState?: BotState; software?: SoftwareView; onDone: () => void }) {
+export function SiteForm({ initial, state, legacyIngest, wafTrial = false, botState = 'unknown', software, methodsRefused = null, login = null, onDone }: { initial: Site; state: SiteState | null; legacyIngest: boolean; wafTrial?: boolean; botState?: BotState; software?: SoftwareView; methodsRefused?: string | null; login?: LoginHint | null; onDone: () => void }) {
   const router = useRouter();
   const { t } = useT();
   const uid = useId();
@@ -92,6 +92,7 @@ export function SiteForm({ initial, state, legacyIngest, wafTrial = false, botSt
         <HealthPathField {...fp} />
       </div>
       <AuthFailField {...fp} />
+      <LoginField {...fp} login={login} />
 
       <HeadersIntro f={f} />
       <div className="form-grid">
@@ -99,6 +100,7 @@ export function SiteForm({ initial, state, legacyIngest, wafTrial = false, botSt
         <HeaderToggles {...fp} />
       </div>
 
+      <MethodsField {...fp} refused={methodsRefused} />
       <WafSetsField {...fp} />
       <div className="form-grid">
         <WafTextArgsField {...fp} />

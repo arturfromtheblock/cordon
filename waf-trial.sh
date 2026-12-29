@@ -11,7 +11,8 @@
 #   2. a page of its own with the full rule set at its normal strictness: every attack below → 403, every normal request → 200
 #   3. every site: the same requests against the image that runs now and the new one. What was refused must still be
 #      refused, what came through must still come through – so sites with a WAF in "detect" or with
-#      exceptions are judged by how they behave today.
+#      exceptions are judged by how they behave today. A site behind the sign-in is asked twice: signed in (the small answer
+#      also stands in for the sign-in service, which is never asked) and without, which must stay closed.
 # Nothing of the running stack is changed; the copy is deleted at the end.
 # ─────────────────────────────────────────────────────────────
 set -eu
@@ -42,12 +43,18 @@ docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$LIVE" | grep . |
 docker inspect -f '{{range .Mounts}}{{if eq .Type "bind"}}{{.Destination}}|{{.Source}}{{println}}{{end}}{{end}}' "$LIVE" | grep . > "$T/mounts" || cant "no settings found"
 
 # the page of its own (full rules; the limits of the server's settings do not count here: set in phase 2, after the setup of the
-# rule set and before it adds up the points) and the answer in place of the applications
+# rule set and before it adds up the points; additional methods allowed like a site can do, see METHODS_ID in
+# monitor/control/sites.mjs) and the answer in place of the applications
 cat > "$T/trial.conf" <<'CONF'
 server {
     listen 127.0.0.1:8099;
     modsecurity off;
     access_log off;
+    # the sign-in service: only the cookie of the requests below is a session
+    location = /api/authz/auth-request {
+        if ($cookie_cordon_login = trial) { return 200 "ok\n"; }
+        return 401;
+    }
     location / { return 200 "ok\n"; }
 }
 server {
@@ -56,7 +63,8 @@ server {
     access_log off;
     modsecurity on;
     modsecurity_rules 'SecRuleEngine On
-      SecAction "id:9999001,phase:2,pass,nolog,setvar:tx.inbound_anomaly_score_threshold=5,setvar:tx.blocking_paranoia_level=1"';
+      SecAction "id:9999001,phase:2,pass,nolog,setvar:tx.inbound_anomaly_score_threshold=5,setvar:tx.blocking_paranoia_level=1"
+      SecRule REQUEST_METHOD "@rx ^(?:PUT|PATCH|DELETE)$" "id:9999002,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=911100"';
     location / { proxy_pass http://127.0.0.1:8099; }
 }
 CONF
@@ -79,11 +87,14 @@ fresh_copy() {
         [ "${size:-0}" -le 204800 ] || cant "$src is larger than 200 MB"
         cp -a "$src" "$1/$n" || cant "$src could not be copied"
         echo "$1/$n:$dest" >> "$1.args" ;;
+      # the socket of the sign-in service: a trial must not ask it
+      /run/cordon-login) ;;
       *) echo "$src:$dest:ro" >> "$1.args" ;;
     esac
   done < "$T/mounts"
   # the applications: answered inside the container (only regular files, links are left alone)
-  find "$1" -type f \( -name '*.conf' -o -name '*.template' \) -exec sed -i 's#^\([[:space:]]*set \$app_up \)http://[^;]*;#\1http://127.0.0.1:8099;#' {} +
+  find "$1" -type f \( -name '*.conf' -o -name '*.template' \) -exec sed -i -e 's#^\([[:space:]]*set \$app_up \)http://[^;]*;#\1http://127.0.0.1:8099;#' \
+    -e 's#^\([[:space:]]*set \$cordon_login_up \)http://[^;]*;#\1http://127.0.0.1:8099/api/authz/auth-request;#' {} +
   # A NAS grants the rights with access lists of its own (Synology ACLs). A copy in /tmp has only the plain mode, which can lock
   # nginx out ("Permission denied"). The copies are for the trial alone and lie in a folder only root can open.
   chmod -R a+rwX "$1" || cant "the rights of the copies could not be set"
@@ -100,16 +111,22 @@ hosts() {
 # runs inside the container: "<page> <kind> <name> <status>" per request
 cat > "$T/requests.sh" <<'REQ'
 UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0 Safari/537.36'
+S=cordon_login=trial
 req() { # kind name path curl-options…
   k=$1 n=$2 u=$3; shift 3
   if [ "$P" = - ]; then u=http://127.0.0.1:8098$u; set -- -H 'Host: trial.example' "$@"; else u=https://$P$u; set -- --resolve "$P:443:127.0.0.1" "$@"; fi
-  echo "$P $k $n $(curl -sk -o /dev/null -m 10 -A "$UA" -H 'Accept: text/html,*/*' -w '%{http_code}' "$@" "$u")"
+  echo "$P $k $n $(curl -sk -o /dev/null -m 10 -A "$UA" -H 'Accept: text/html,*/*' -b "$S" -w '%{http_code}' "$@" "$u")"
 }
 for P in - $HOSTS; do
+  S=''; req closed start /; req closed post /contact -d 'name=Anna'; S=cordon_login=trial
   req normal start /
   req normal search '/search?q=red+shoes+size+42&page=2'
   req normal form /contact -d 'name=Anna+Berg&city=Oslo&note=Thank+you'
   req normal json /items -H 'Content-Type: application/json' -d '{"title":"Spring sale","count":3}'
+  for m in PUT PATCH DELETE; do req normal "method-$m" /items/1 -X "$m" -H 'Content-Type: application/json' -d '{"title":"Spring sale"}'; done
+  # a method no installation allows (ALLOWED_METHODS may have been widened in docker-compose.override.yml)
+  req attack method-other /items/1 -X CORDONTRIAL
+  req attack sql-injection-put /items/1 -X PUT -d 'id=1%27%20UNION%20SELECT%20name,password%20FROM%20users--%20'
   req attack sql-injection '/?id=1%27%20UNION%20SELECT%20name,password%20FROM%20users--%20'
   req attack script '/?q=%3Cscript%3Ealert(document.cookie)%3C/script%3E'
   req attack file-access '/?file=../../../../etc/passwd'
@@ -149,7 +166,7 @@ run "$OLD" before || cant "the image in use does not start in the trial either"
 run "$IMAGE" after || bad "nginx does not start with the new image"
 
 N=$(grep -c . "$T/before.txt" || true)
-[ "$N" -ge 11 ] || cant "the requests could not be sent"
+[ "$N" -ge 13 ] || cant "the requests could not be sent"
 [ "$(grep -c . "$T/after.txt" || true)" = "$N" ] || bad "not every request was answered"
 # no answer at all (a busy server) is no verdict on the rules
 awk 'NR == FNR { was[$1 " " $2 " " $3] = $4; next } $4 == "000" && ($1 == "-" || was[$1 " " $2 " " $3] != "000") { bad = 1 } END { exit bad }' "$T/before.txt" "$T/after.txt" \
@@ -157,6 +174,8 @@ awk 'NR == FNR { was[$1 " " $2 " " $3] = $4; next } $4 == "000" && ($1 == "-" ||
 WRONG=$(awk '
   NR == FNR { was[$1 " " $2 " " $3] = $4; next }
   { old = was[$1 " " $2 " " $3]; where = $1 == "-" ? "full rules" : $1
+    # without a session: exactly as before (a page behind the sign-in must not open)
+    if ($2 == "closed") { if ($1 != "-" && $4 != old) print "  " where ": without a sign-in, " $3 " answered with " $4 " instead of " old; next }
     if ($1 == "-") { if ($4 != ($2 == "attack" ? 403 : 200)) print "  " where ": " $2 " " $3 " answered with " $4; next }
     if ($2 == "attack" && old == 403 && $4 != 403) print "  " where ": attack " $3 " is no longer refused (" $4 ")"
     if ($2 == "normal" && $4 != old) print "  " where ": normal request " $3 " answered with " $4 " instead of " old

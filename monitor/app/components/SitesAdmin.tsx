@@ -7,10 +7,13 @@ import { useRouter } from 'next/navigation';
 import type { Site } from '@/lib/sites';
 import type { JobView, SiteState } from '@/lib/sites-client';
 import type { BotState } from '@/lib/ua-rules-run';
+import { coversOf } from '@/lib/site-login';
 import { useT } from '@/lib/i18n/client';
 import { StepUpButton, send } from './StepUp';
 import { SiteForm } from './SiteForm';
 import { SiteWizard } from './SiteWizard';
+import { LoginAddressForm } from './LoginAddressForm';
+import type { LoginHint } from './site-form/fields';
 import { SoftwareHead, SoftwareInfo } from './SoftwareInfo';
 import type { SoftwareView } from '@/lib/vulns-view';
 
@@ -31,6 +34,8 @@ export interface SiteCardView {
   certDaysLeft: number | null;
   /** bot check of the last 24 hours, numbers formatted on the server; null = the site has no bot check */
   bot: { checked: string; passed: string; notSolved: string } | null;
+  /** PUT, PATCH, DELETE requests the firewall refused lately (text formatted on the server); null = none */
+  methodsRefused: string | null;
   /** known vulnerabilities in the app behind the site (texts formatted on the server) */
   software: SoftwareView;
 }
@@ -47,6 +52,8 @@ interface Props {
   certWarnDays: number;
   /** can nginx run the bot check (script module and signing key)? */
   botState: BotState;
+  /** app sign-in (Settings › App sign-in): what the site form offers; null = not available */
+  login?: LoginHint | null;
 }
 
 const WAF_TONE = { on: 'ok', detect: 'warn', off: 'bad' } as const;
@@ -61,7 +68,7 @@ export function ingestStatus(s: Site, st: SiteState | null): 'off' | 'active' | 
   return 'incomplete';
 }
 
-function CertRequest({ id, disabled }: { id: string; disabled: boolean }) {
+export function CertRequest({ id, disabled }: { id: string; disabled: boolean }) {
   const router = useRouter();
   const { t } = useT();
   const [staging, setStaging] = useState(false);
@@ -111,6 +118,7 @@ function SiteCard({ v, canEdit, agentOk, acmeReady, wafTrial, certWarnDays, onEd
   const router = useRouter();
   const { t } = useT();
   const s = v.site;
+  const isLogin = s.kind === 'login';
   const ing = ingestStatus(s, v.state);
   const applied = v.state ? (s.enabled ? v.state.rendered : !v.state.rendered) : null;
   const del = async (password: string) => {
@@ -130,8 +138,10 @@ function SiteCard({ v, canEdit, agentOk, acmeReady, wafTrial, certWarnDays, onEd
       <div className="card-head">
         <h2 id={`site-${s.id}`} className="ellipsis" style={{ maxWidth: '100%' }}>{s.domains[0]}</h2>
         <span className="site-badges">
-          {v.software.badge ? <span className={`badge ${v.software.badge.tone}`} title={v.software.badge.title}>{v.software.badge.text}</span> : null}
+          {v.software.badge && !isLogin ? <span className={`badge ${v.software.badge.tone}`} title={v.software.badge.title}>{v.software.badge.text}</span> : null}
           {!s.enabled ? <span className="badge neutral">{t('sites.disabled')}</span> : null}
+          {s.kind === 'login' ? <span className="badge info">{t('sites.loginAddressBadge')}</span> : null}
+          {s.login ? <span className="badge ok">{t('sites.loginBadge')}</span> : null}
           {s.enabled && s.lanOnly ? <span className="badge info">{t('sites.lanOnlyBadge')}</span> : null}
           {applied === null ? null : applied ? <span className="badge ok">{t('sites.applied')}</span> : <span className="badge warn">{t('sites.pending')}</span>}
           <span className={`badge ${s.waf === 'on' && wafTrial ? 'warn' : WAF_TONE[s.waf]}`}>{t(`sites.waf.${s.waf}`)}</span>
@@ -141,8 +151,12 @@ function SiteCard({ v, canEdit, agentOk, acmeReady, wafTrial, certWarnDays, onEd
       <div className="list site-facts">
         <div className="li"><span className="muted">{t('sites.id')}</span><span className="mono">{s.id}</span></div>
         <div className="li"><span className="muted">{t('sites.domains')}</span><span className="site-val">{s.domains.join(', ')}</span></div>
-        <div className="li"><span className="muted">{t('sites.upstream')}</span><span className="mono site-val">{s.upstream}</span></div>
-        <div className="li"><span className="muted">{t('sites.profile')}</span><span>{t(`sites.profile.${s.profile}`)} · {t('sites.maxBodyShort', { n: s.maxBodyMB })}</span></div>
+        {isLogin ? (
+          <div className="li"><span className="muted">{t('appLogin.forDomain')}</span><span className="site-val">{coversOf(s.domains[0])}</span></div>
+        ) : <>
+          <div className="li"><span className="muted">{t('sites.upstream')}</span><span className="mono site-val">{s.upstream}</span></div>
+          <div className="li"><span className="muted">{t('sites.profile')}</span><span>{t(`sites.profile.${s.profile}`)} · {t('sites.maxBodyShort', { n: s.maxBodyMB })}</span></div>
+        </>}
         {s.waf === 'on' && wafTrial ? (
           <div className="li"><span className="muted">{t('sites.wafMode')}</span><span className="site-val small c-warn">{t('sites.wafTrial')}</span></div>
         ) : null}
@@ -152,7 +166,11 @@ function SiteCard({ v, canEdit, agentOk, acmeReady, wafTrial, certWarnDays, onEd
           <div className="li"><span className="muted">{t('sites.renew')}</span>
             <span className={`site-val small ${RENEW_TONE[v.renewal.tone]}`}>{v.renewal.text}</span></div>
         ) : null}
-        <div className="li"><span className="muted">{t('sites.paths')}</span>
+        {s.login ? (
+          <div className="li"><span className="muted">{t('sites.login')}</span>
+            <span className="site-val">{t(`sites.login.${s.login.mode}`)}</span></div>
+        ) : null}
+        {isLogin ? null : <><div className="li"><span className="muted">{t('sites.paths')}</span>
           <span className="site-val">{t('sites.pathsSummary', { auth: s.authPaths.length, hidden: s.hiddenPaths.length, special: s.special.length })}</span></div>
         {v.bot ? (
           <div className="li"><span className="muted">{t('sites.botLine')}</span>
@@ -170,18 +188,20 @@ function SiteCard({ v, canEdit, agentOk, acmeReady, wafTrial, certWarnDays, onEd
               {v.ingestCert ? <span className={`small ${RENEW_TONE[v.ingestCert.tone]}`} style={{ display: 'block' }}>{v.ingestCert.text}</span> : null}
               {v.legacyIngest ? <span className="small faint" style={{ display: 'block' }}>{t('sites.ingestLegacyStill', { host: v.legacyIngest })}</span> : null}
             </>}
-          </span></div>
+          </span></div></>}
       </div>
-      <details className="vl-card">
-        <summary><span className="muted">{t('vuln.title')}</span><SoftwareHead v={v.software} short /></summary>
-        <SoftwareInfo v={v.software} inCard onEdit={canEdit && agentOk ? onEdit : undefined} />
-      </details>
+      {isLogin ? null : (
+        <details className="vl-card">
+          <summary><span className="muted">{t('vuln.title')}</span><SoftwareHead v={v.software} short /></summary>
+          <SoftwareInfo v={v.software} inCard onEdit={canEdit && agentOk ? onEdit : undefined} />
+        </details>
+      )}
       {canEdit && agentOk ? (
         <div className="site-acts">
           <button type="button" className="btn sm" onClick={onEdit}>{t('sites.edit')}</button>
           {s.cert === 'own' ? <CertRequest id={s.id} disabled={acmeReady === false} /> : null}
           <StepUpButton area="sites" label={t('sites.delete')} buttonClass="btn sm danger" title={t('sites.deleteTitle', { domain: s.domains[0] })}
-            description={t('sites.deleteDesc')} confirmLabel={t('sites.delete')} variant="danger" onConfirm={del} />
+            description={t(isLogin ? 'appLogin.deleteAddressDesc' : 'sites.deleteDesc')} confirmLabel={t('sites.delete')} variant="danger" onConfirm={del} />
         </div>
       ) : null}
       <p className="card-foot">{v.updated ?? t('sites.notSaved')}</p>
@@ -189,7 +209,7 @@ function SiteCard({ v, canEdit, agentOk, acmeReady, wafTrial, certWarnDays, onEd
   );
 }
 
-function Jobs({ initial, initialRunning }: { initial: JobView[]; initialRunning: boolean }) {
+export function Jobs({ initial, initialRunning }: { initial: JobView[]; initialRunning: boolean }) {
   const router = useRouter();
   const { t } = useT();
   const [jobs, setJobs] = useState(initial);
@@ -238,7 +258,7 @@ function Jobs({ initial, initialRunning }: { initial: JobView[]; initialRunning:
   );
 }
 
-export function SitesAdmin({ sites, jobs, jobsRunning, canEdit, agentOk, managed, acmeReady, legacyIngest, wafTrial, certWarnDays, botState }: Props) {
+export function SitesAdmin({ sites, jobs, jobsRunning, canEdit, agentOk, managed, acmeReady, legacyIngest, wafTrial, certWarnDays, botState, login = null }: Props) {
   const { t } = useT();
   const [editing, setEditing] = useState<string | null>(null);
   const formRef = useRef<HTMLDivElement>(null);
@@ -256,11 +276,13 @@ export function SitesAdmin({ sites, jobs, jobsRunning, canEdit, agentOk, managed
       {editing ? (
         <div ref={formRef}>
           {/* new sites: the wizard; existing ones: the form with every setting at once */}
-          {current ? (
-            <SiteForm key={editing} initial={current.site} state={current.state ?? null}
-              legacyIngest={legacyIngest} wafTrial={wafTrial} botState={botState} software={current.software} onDone={() => setEditing(null)} />
+          {current?.site.kind === 'login' ? (
+            <section className="card site-form"><LoginAddressForm key={editing} initial={current.site} ids={[]} acmeReady={acmeReady} wafTrial={wafTrial} onDone={() => setEditing(null)} /></section>
+          ) : current ? (
+            <SiteForm login={login} key={editing} initial={current.site} state={current.state ?? null}
+              legacyIngest={legacyIngest} wafTrial={wafTrial} botState={botState} software={current.software} methodsRefused={current.methodsRefused} onDone={() => setEditing(null)} />
           ) : (
-            <SiteWizard key={editing} ids={sites.map((x) => x.site.id)} wafTrial={wafTrial} botState={botState} acmeReady={acmeReady} onDone={() => setEditing(null)} />
+            <SiteWizard login={login} key={editing} ids={sites.map((x) => x.site.id)} wafTrial={wafTrial} botState={botState} acmeReady={acmeReady} onDone={() => setEditing(null)} />
           )}
         </div>
       ) : null}

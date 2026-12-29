@@ -9,7 +9,7 @@ export interface VulnGroup { key: string; package: string; installed: string; fi
   /** one badge per severity that occurs, worst first */
   badges: { severity: Severity; text: string }[]; items: VulnItem[] }
 export interface SoftwareView {
-  state: 'found' | 'none' | 'pending' | 'unknown';
+  state: 'found' | 'none' | 'pending' | 'unknown' | 'off';
   /** headline: number of findings, nothing found, not compared yet, not checkable */
   title: string;
   /** the same for one short line on the card */
@@ -29,11 +29,12 @@ const KEV_OLD = 3 * DAY;
 const RESULT_OLD = DAY / 2;
 const NOT_FOUND_KEY = { not_found: 'notFound', not_node: 'notNode', unreadable: 'unreadable', timeout: 'timeout', docker: 'docker' } as const;
 
-export function softwareView(a: AppRow | undefined, s: CheckState, kevAt: number | null, { t, f }: T, now: number): SoftwareView {
+export function softwareView(a: AppRow | undefined, s: CheckState, kevAt: number | null, { t, f }: T, now: number, on = true): SoftwareView {
   const counts = countFindings(a?.findings ?? []);
   const base = { counts, groups: [] as VulnGroup[], badge: null, scope: null, notes: [] as string[] };
   const at = a?.checkedAt ?? null;
-  const notes: string[] = [];
+  const notes: string[] = on ? [] : [t('vuln.offHelp')];
+  if (!on && (at === null || !a?.findings.length)) return { ...base, state: 'off', title: t('vuln.off'), short: t('vuln.off'), notes };
   // the attempt after the last result failed: the reason, and how old the result is
   const failed = s.error === 'agent' ? 'agentFailed' : s.error === 'source' && (at === null || at < (s.triedAt ?? 0)) ? 'sourceFailed' : null;
   if (a?.status === 'unknown') {

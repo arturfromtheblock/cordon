@@ -41,6 +41,8 @@ export interface UpdateStatus {
   log: string;
   /** nightly update of the nginx/WAF image, unchecked (parseWafAuto); missing before 1.1.3 */
   waf?: unknown;
+  /** does the agent look for new versions by itself; missing before 1.2.3 (it did) */
+  autoCheck?: boolean;
 }
 
 /** "v0.8.0", "v0.8.0-3-gabc", "0.8.0-demo" → [0, 8, 0]; anything else → null */

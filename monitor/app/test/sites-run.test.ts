@@ -54,7 +54,7 @@ test('every rule message the validators can produce has a translation', () => {
     if (!r.ok) seen.add(r.message);
   }
   // literal messages in both validators (monitor and agent), so a new rule cannot slip through untranslated
-  for (const file of ['../lib/sites.ts', '../../control/sites.mjs', '../../control/server.mjs']) {
+  for (const file of ['../lib/sites.ts', '../../control/sites.mjs', '../../control/dns-providers.mjs', '../../control/server.mjs', '../../control/local-nets.mjs']) {
     const src = readFileSync(new URL(file, import.meta.url), 'utf8');
     for (const m of src.matchAll(/(?:err|siteErr|pubErr)\(\s*(?:'[^']*'|\d{3}|[a-zA-Z.[\]0-9]+)\s*,\s*'((?:[^'\\]|\\.)+)'/g)) seen.add(m[1].replace(/\\'/g, "'"));
   }
@@ -401,6 +401,29 @@ test('system: acme e-mail and alias checked; monitor settings checked and saved 
   assert.deepEqual(saved, { vpnPrefixes: '10.8.0.,fd00:8::', keepEventsDays: '120' });
 });
 
+test('system: DNS provider – rules first, then password and admin; the action log and errors hold names, never a value', async () => {
+  const token = 'cf-secret-token-0123456789-0123456789';
+  const bad = mk();
+  const field = async (b: Record<string, unknown>) => (await runSystemAction({ action: 'dns', password: 'right', ...b }, U, bad.deps)).json.field;
+  assert.equal(await field({ provider: 'nope' }), 'provider');
+  assert.equal(await field({ provider: 'cloudflare', alias: 'Acme.Example.net' }), 'alias');
+  assert.equal(await field({ provider: 'cloudflare', access: { CF_Token: "x';id;'" } }), 'CF_Token');
+  assert.equal(await field({ provider: 'ovh', access: { OVH_AK: 'abcdefgh12345678' } }), 'OVH_END_POINT');
+  assert.equal((await runSystemAction({ action: 'dnsRemove', provider: 'desec', password: 'right' }, U, bad.deps)).json.field, 'provider');
+  assert.equal((await runSystemAction({ action: 'dns', provider: 'cloudflare', access: { CF_Token: token }, password: 'wrong' }, U, bad.deps)).status, 403);
+  assert.equal((await runSystemAction({ action: 'dnsRemove', provider: 'cloudflare', password: 'wrong' }, U, bad.deps)).status, 403);
+  bad.deps.requireActiveAdmin = () => { throw new Error('not_admin'); };
+  assert.equal((await runSystemAction({ action: 'dns', provider: 'desec', password: 'right' }, U, bad.deps)).status, 403);
+  assert.equal(bad.posts().length, 0, 'nothing reaches the agent');
+  const m = mk();
+  const r = await runSystemAction({ action: 'dns', provider: 'cloudflare', alias: null, access: { CF_Token: token }, password: 'right' }, U, m.deps);
+  assert.equal(r.status, 200);
+  assert.equal((await runSystemAction({ action: 'dnsRemove', provider: 'cloudflare', password: 'right' }, U, m.deps)).status, 200);
+  assert.deepEqual(m.posts().map((c) => [c.p, c.body]), [['/acme/dns', { provider: 'cloudflare', alias: null, access: { CF_Token: token }, by: U.email }], ['/acme/dns/remove', { provider: 'cloudflare', by: U.email }]]);
+  assert.ok(m.audits.some((x) => x.includes('alias CF_Token')));
+  assert.equal(JSON.stringify([m.audits, bad.audits, r.json]).includes(token), false);
+});
+
 test('system: a failing saveMonitor (actor demoted inside the transaction) → 403', async () => {
   const m = mk();
   m.deps.saveMonitor = () => { throw new Error('not_admin'); };
@@ -433,4 +456,30 @@ test('the agent messages for Docker down and a failed restart are translated (fx
   assert.ok(!down.ok && down.json.error === 'Docker ist nicht erreichbar – nichts geändert.');
   const nr = mapAnswer({ ok: false, status: 500, data: { error: 'Saved, but nginx did not restart – restart nginx under Services' } }, en);
   assert.ok(!nr.ok && nr.status === 502 && nr.json.error === 'Saved, but nginx did not restart – restart nginx under Control › Services.');
+});
+
+test('system: local networks – checked, password, admin right now, change in the action log', async () => {
+  const run = (x: Record<string, unknown>, d: SystemDeps) => runSystemAction({ action: 'localNets', password: 'right', ...x }, U, d);
+  const m = mk({ answer: (p, body) => (p === '/local-nets' && !body ? { ok: true, status: 200, data: { ok: true, saved: true, damaged: false, nets: [{ net: '10.0.0.0/8', name: '', kind: 'lan' }], leftOut: [] } } : null) });
+  const bad = await run({ nets: [{ net: '10.0.0.0/8', kind: 'lan' }, { net: '10.0.0.0/4', kind: 'lan' }] }, m.deps);
+  assert.deepEqual([bad.status, bad.json.field], [400, 'nets.1']);
+  assert.equal((await run({}, m.deps)).status, 400);
+  assert.equal((await run({ nets: [], password: 'wrong' }, m.deps)).status, 403);
+  assert.equal(m.posts().length, 0);
+  const demoted = mk(); demoted.deps.requireActiveAdmin = () => { throw new Error('not_admin'); };
+  assert.equal((await run({ nets: [] }, demoted.deps)).status, 403);
+  assert.equal(demoted.calls.length, 0);
+  m.audits.length = 0;
+  assert.equal((await run({ nets: [{ net: '10.8.0.7/24', name: ' WireGuard ', kind: 'vpn', extra: 1 }] }, m.deps)).status, 200);
+  assert.deepEqual(m.posts()[0].body, { nets: [{ net: '10.8.0.0/24', name: 'WireGuard', kind: 'vpn' }], by: U.email });
+  assert.deepEqual(m.audits, [[U.email, 'Local networks saved', null, null, true, '+ 10.8.0.0/24 (VPN), − 10.0.0.0/8 (LAN)']]);
+  assert.equal((await run({ reset: true, nets: 'x' }, m.deps)).status, 200);
+  assert.deepEqual(m.posts()[1].body, { reset: true, by: U.email });
+  // VPN prefixes saved by an earlier version go with the reset, never with a save
+  const kept: unknown[] = []; const w = mk(); w.deps.saveMonitor = (_, x) => { kept.push(x); return true; };
+  await run({ nets: [] }, w.deps); assert.deepEqual(kept, []);
+  await run({ reset: true }, w.deps); assert.deepEqual(kept, [{ vpnPrefixes: null }]);
+  const refused = mk({ answer: (p, body) => (p === '/local-nets' && body ? { ok: false, status: 409, data: { error: 'The proxy runs an older version – finish the update first' } } : null) });
+  assert.deepEqual((await run({ nets: [] }, refused.deps)).json, { ok: false, error: en('nets.err.old') });
+  assert.equal(refused.audits.at(-1)![4], false);
 });

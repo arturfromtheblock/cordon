@@ -9,6 +9,8 @@
 #   sudo ./setup.sh --defaults    first install without questions – values from environment variables of the same
 #                                 names, e.g.  sudo CORDON_IP=… LAN_PARENT=… LAN_SUBNET=… LAN_GATEWAY=… MONITOR_IP=…
 #                                 ADMIN_EMAIL=… ./setup.sh --defaults
+#                                 LANG_UI=en|de sets the language of this script and the first language of the
+#                                 dashboard (the wizard asks for it; default: the language of the terminal, else en)
 #   sudo ./setup.sh --apply [--yes]
 #                                 apply the system settings saved in the dashboard (Settings › System), which wait in
 #                                 data/agent/stack.env: shows old → new, asks (unless --yes), writes .env/monitor/.env
@@ -69,6 +71,17 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 die() { echo "$*" >&2; exit 1; }
 test_hook() { [ "${SETUP_TEST:-0}" = 1 ] && [ -n "${1:-}" ]; }
+# language of the questions and of a first install: LANG_UI=en|de, else (wizard, --defaults) the terminal's language;
+# later runs keep what the first install wrote to monitor/.env (--apply speaks English)
+UI=
+L() { if [ "$UI" = de ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }   # English German
+lang_ok() { [ "$1" = en ] || [ "$1" = de ]; }
+lang_init() {
+  if [ -n "${LANG_UI:-}" ]; then lang_ok "$LANG_UI" || die "LANG_UI: en / de"; UI=$LANG_UI; return 0; fi
+  UI=$(env_get monitor/.env LANG_UI); if lang_ok "$UI"; then return 0; fi
+  UI=en
+  if [ "$1" = new ]; then case ${LC_ALL:-${LC_MESSAGES:-${LANG:-}}} in de|de[_.@-]*) UI=de ;; esac; fi
+}
 answers_ok() { [ -t 0 ] || { test_hook "${SETUP_ANSWERS_FROM_STDIN:-}" && [ "$SETUP_ANSWERS_FROM_STDIN" = 1 ]; }; }
 # the address arithmetic needs 64-bit shell math (dash, bash, busybox with SH_MATH_64)
 [ "$(( 0x100000000 >> 1 ))" = 2147483648 ] || die "This shell has no 64-bit arithmetic – run:  sudo bash ./setup.sh $*"
@@ -171,13 +184,14 @@ v_upstream() {
 }
 v_countries() { re '^[A-Z]{2}( [A-Z]{2}){0,49}$' "$1"; }
 
-CORDON_KEYS="CORDON_IP LAN_PARENT LAN_SUBNET LAN_GATEWAY LAN_DNS_1 LAN_DNS_2 TZ MODSEC_RULE_ENGINE MODSEC_PARANOIA MODSEC_ANOMALY_INBOUND MODSEC_ANOMALY_OUTBOUND F2B_IGNORE_IP GEO_FAIL_OPEN LOCAL_NETS DESEC_TOKEN"
+CORDON_KEYS="CORDON_IP LAN_PARENT LAN_SUBNET LAN_GATEWAY LAN_DNS_1 LAN_DNS_2 TZ MODSEC_RULE_ENGINE MODSEC_PARANOIA MODSEC_ANOMALY_INBOUND MODSEC_ANOMALY_OUTBOUND F2B_IGNORE_IP GEO_FAIL_OPEN LOCAL_NETS DESEC_TOKEN COMPOSE_PROFILES"
 MON_KEYS="MONITOR_IP MONITOR_PARENT MONITOR_SUBNET MONITOR_GATEWAY MONITOR_HOSTNAME"
 is_stack_key() { case " $CORDON_KEYS $MON_KEYS " in *" $1 "*) return 0 ;; esac; return 1; }
 is_edge_key() { case " $CORDON_KEYS " in *" $1 "*) return 0 ;; esac; return 1; }
 # one stack value (fixed key list; "" only where the dashboard allows it)
 check_stack() {
-  if [ -z "$2" ]; then [ "$1" = MONITOR_HOSTNAME ] || [ "$1" = LOCAL_NETS ]; return; fi   # "" only for the dashboard host name and the extra local networks
+  # "" only for the dashboard host name, the extra local networks and the switch of the sign-in service
+  if [ -z "$2" ]; then case $1 in MONITOR_HOSTNAME|LOCAL_NETS|COMPOSE_PROFILES) return 0 ;; esac; return 1; fi
   case $1 in
     CORDON_IP|LAN_GATEWAY|MONITOR_IP|MONITOR_GATEWAY) v_hostip4 "$2" ;;
     LAN_PARENT|MONITOR_PARENT) v_iface "$2" ;;
@@ -191,6 +205,7 @@ check_stack() {
     LOCAL_NETS) v_localnets "$2" ;;
     GEO_FAIL_OPEN) [ "$2" = 0 ] || [ "$2" = 1 ] ;;
     DESEC_TOKEN) v_desec "$2" ;;
+    COMPOSE_PROFILES) [ "$2" = login ] ;;
     MONITOR_HOSTNAME) v_host "$2" ;;
     *) return 1 ;;
   esac
@@ -198,20 +213,20 @@ check_stack() {
 # cross-field rules (as stackCross in sites.mjs): address and gateway inside the subnet, neither the network nor the
 # broadcast address, address ≠ gateway; edge and dashboard differ. Prints the problem and returns 1.
 cross_pair() { # names: ip gateway subnet, values: ip gateway subnet
-  if [ -n "$4" ] && [ "$4" = "$5" ]; then echo "$1 equals the gateway"; return 1; fi
+  if [ -n "$4" ] && [ "$4" = "$5" ]; then L "$1 equals the gateway" "$1 ist dasselbe wie das Gateway"; return 1; fi
   [ -n "$6" ] || return 0
   for _xk in "$1=$4" "$2=$5"; do
     _xv=${_xk#*=}; [ -n "$_xv" ] || continue
     _xr=0; in_net "$_xv" "$6" || _xr=$?
-    [ "$_xr" = 1 ] && { echo "${_xk%%=*} is not inside $3"; return 1; }
-    [ "$_xr" = 2 ] && { echo "${_xk%%=*} is the network or broadcast address"; return 1; }
+    [ "$_xr" = 1 ] && { L "${_xk%%=*} is not inside $3" "${_xk%%=*} liegt nicht in $3"; return 1; }
+    [ "$_xr" = 2 ] && { L "${_xk%%=*} is the network or broadcast address" "${_xk%%=*} ist die Netz- oder Broadcast-Adresse"; return 1; }
   done
   return 0
 }
 cross_check() { # CORDON_IP LAN_GATEWAY LAN_SUBNET MONITOR_IP MONITOR_GATEWAY MONITOR_SUBNET
   cross_pair CORDON_IP LAN_GATEWAY LAN_SUBNET "$1" "$2" "$3" || return 1
   cross_pair MONITOR_IP MONITOR_GATEWAY MONITOR_SUBNET "$4" "$5" "$6" || return 1
-  if [ -n "$1" ] && [ "$1" = "$4" ]; then echo "Edge and dashboard need different addresses"; return 1; fi
+  if [ -n "$1" ] && [ "$1" = "$4" ]; then L "Edge and dashboard need different addresses" "nginx und Dashboard brauchen verschiedene Adressen"; return 1; fi
   return 0
 }
 
@@ -267,6 +282,34 @@ lan_is() { # name subnet gateway ip-range parent
 }
 shared_lan() { [ "$(env_get monitor/.env MONITOR_LAN_NETWORK)" = cordon-lan ]; }
 
+# ── a new installation starts with every optional feature off (the assistant in the dashboard offers them) ──
+# Without these files the control agent and geo-update.sh switch their defaults on, as they always did – so they are
+# written only where neither data/control nor the dashboard's database exists. data/control is filled aside and renamed
+# into place as a whole: a run that stops before that is a new installation again next time. A file that exists is kept.
+first_start_off() {
+  for _n in data/control monitor/data/monitor.db; do if [ -e "$_n" ] || [ -L "$_n" ]; then return 0; fi; done
+  mkdir -p data
+  safe_dir data/.cordon-work; chmod 700 data/.cordon-work
+  safe_dir data/agent; chown -h root:root data/agent && chmod 700 data/agent || die "data/agent: could not set owner root and mode 700 – please check it"
+  # nightly firewall update, regular check for new versions
+  for spec in 'waf-auto.json|{"enabled":false,"hour":4}' 'update-check.json|{"enabled":false}'; do
+    _n=data/agent/${spec%%|*}; if [ -e "$_n" ] || [ -L "$_n" ]; then continue; fi
+    t=$(mktemp data/.cordon-work/new.XXXXXX); printf '%s\n' "${spec#*|}" > "$t"; chmod 600 "$t"; mv -fT "$t" "$_n"
+  done
+  _cd=$(mktemp -d data/.cordon-work/control.XXXXXX)
+  # detection (Bans › Detection) and ban paths
+  printf '%s\n' '{' '  "version": 1,' '  "bots": { "attack": false, "scraper": false, "seo": false, "ai": false },' '  "decoyPath": false,' \
+    '  "decoyNames": [],' '  "tripwires": [],' '  "watch": false,' '  "updated": null,' '  "updatedBy": null,' '  "paths": {}' '}' > "$_cd/detect.json"
+  printf '%s\n' '{ "version": 1, "rules": [], "savedAt": null, "by": null }' > "$_cd/ban-paths.json"
+  # country filter: countries given in .env are a choice and stay in force
+  if [ -z "${GEO_ALLOW:-}" ]; then
+    printf '%s\n' '# Country filter – written by Cordon (Settings → Countries). Changes here are overwritten.' 'mode=block' 'countries=' > "$_cd/geo.policy"
+  fi
+  chmod 644 "$_cd"/*; chmod 755 "$_cd"
+  mv -T "$_cd" data/control
+  L "== Optional features are off – the dashboard offers them after the first sign-in" "== Optionale Funktionen sind aus – das Dashboard bietet sie nach der ersten Anmeldung an"; echo
+}
+
 # ── existing behaviour: folders, files, networks from .env ──
 stack_setup() {
 . ./.env
@@ -277,17 +320,24 @@ if ! grep -q '^UPSTREAM=' .env && grep -q '^[A-Z]*_UPSTREAM=' .env; then
   echo "== .env: UPSTREAM added"
 fi
 if [ -z "${DESEC_TOKEN:-}" ]; then
-  echo "NOTE: DESEC_TOKEN is empty – no Let's Encrypt certificates until it is set (Settings › System in the dashboard,"
-  echo "      then sudo ./setup.sh --apply); nginx uses a self-signed certificate meanwhile"
+  L "NOTE: DESEC_TOKEN is empty – no Let's Encrypt certificates until it is set (Settings › System in the dashboard,
+      then sudo ./setup.sh --apply) or another DNS provider is chosen there; nginx uses a self-signed certificate meanwhile
+" "HINWEIS: DESEC_TOKEN ist leer – keine Zertifikate von Let's Encrypt, bis er gesetzt ist (Einstellungen › System im
+      Dashboard, dann sudo ./setup.sh --apply) oder dort ein anderer DNS-Anbieter gewählt wird; bis dahin nutzt nginx ein
+      selbst signiertes Zertifikat
+"
 fi
 
 chmod 600 .env   # contains DESEC_TOKEN
-echo "== Creating folders"
+L "== Creating folders" "== Ordner anlegen"; echo
 # scripts that run inside the containers need their execute bit – some NAS shares drop it on checkout (nginx then skips
 # its start script "not executable" and stops on missing files)
 exec_bits() { chmod 755 nginx/entrypoint/90-cordon.sh nginx/scripts/logs.sh nginx/scripts/watch.sh cordon.sh cert.sh backup.sh restore.sh 2>/dev/null || true; }
 exec_bits
+first_start_off
 mkdir -p data/certs data/acme data/logs data/geo data/blocklist data/fail2ban data/control
+# acme.sh keeps account keys and the access to the DNS provider there and creates its files readable for everybody
+[ -L data/acme ] || { chown -h root:root data/acme && chmod 700 data/acme; } || { echo "data/acme: could not set owner root:root and mode 700 – please check it"; exit 1; }
 # create log files up front – otherwise Fail2Ban does not start while nginx has not written anything yet.
 # data/logs and data/fail2ban are writable by the nginx and Fail2Ban containers, so nothing there is opened by path
 # (touch would follow a planted link): a missing file is created in the root-only data/.cordon-work and renamed into
@@ -346,10 +396,12 @@ chmod 755 data/control
 # own certificates into data/sitecerts/<id>/ – both root's, readable for nginx. data/ingest (ingest hosts, per site
 # in data/ingest/<id>/) holds private keys and proxy tokens: root and group nginx (101) only; setgid, so folders the
 # control agent creates there get group nginx too. data/agent holds what only the control agent and this script
-# read (pending stack settings, stack.env): root only. Only the folders themselves are changed, never their
+# read (pending stack settings, stack.env): root only. data/login is the optional sign-in service (user 8201, group nginx):
+# settings root's, database and socket its own. Only the folders themselves are changed, never their
 # contents (existing files stay as they are).
 for spec in "data/control/sites|root:root|755" "data/sitecerts|root:root|755" "data/ingest|root:101|2750" \
-            "data/agent|root:root|700"; do
+            "data/agent|root:root|700" "data/login|root:root|755" "data/login/config|root:101|750" \
+            "data/login/state|8201:101|700" "data/login/run|8201:101|750"; do
   d=${spec%%|*}; rest=${spec#*|}; own=${rest%%|*}; mode=${rest#*|}
   if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then echo "$d is not a plain folder – please check it"; exit 1; fi
   mkdir -p "$d"
@@ -371,13 +423,13 @@ for spec in "data/control/allowlist.conf|# no allowlist entries (managed by Cord
 done
 chmod +x nginx/entrypoint/90-cordon.sh nginx/scripts/*.sh ./*.sh
 
-echo "== Fail2Ban exceptions from .env"
+echo "$(L "== Fail2Ban exceptions from .env" "== Fail2Ban-Ausnahmen aus .env")"
 write_ignore "${F2B_IGNORE_IP:-127.0.0.1/8 ::1}"
 
-echo "== Docker network \"cordon\" (nginx ↔ application)"
+L "== Docker network \"cordon\" (nginx ↔ application)" "== Docker-Netz \"cordon\" (nginx ↔ Anwendung)"; echo
 docker network inspect cordon >/dev/null 2>&1 || docker network create cordon
 
-echo "== Own LAN IP for nginx: ${CORDON_IP} on ${LAN_PARENT} (macvlan \"cordon-lan\")"
+L "== Own LAN IP for nginx: ${CORDON_IP} on ${LAN_PARENT} (macvlan \"cordon-lan\")" "== Eigene LAN-IP für nginx: ${CORDON_IP} an ${LAN_PARENT} (macvlan \"cordon-lan\")"; echo
 if ! docker network inspect cordon-lan >/dev/null 2>&1; then
   # shared with the dashboard: no ip-range (both containers have fixed addresses); alone: only CORDON_IP
   if shared_lan; then lan_create cordon-lan "${LAN_SUBNET}" "${LAN_GATEWAY}" "" "${LAN_PARENT}"
@@ -396,21 +448,21 @@ ask() { # var label default check hint [optional|secret]
     _qa=; _qe=0
     read -r _qa || _qe=1
     if [ "$STTY_OFF" = 1 ]; then stty echo 2>/dev/null || true; STTY_OFF=0; echo; fi
-    if [ "$_qe" = 1 ] && [ -z "$_qa" ]; then echo; die "Input ended – nothing written."; fi
+    if [ "$_qe" = 1 ] && [ -z "$_qa" ]; then echo; die "$(L "Input ended – nothing written." "Eingabe beendet – nichts geschrieben.")"; fi
     [ -n "$_qa" ] || _qa=$3
     if [ -z "$_qa" ]; then
       case $_qo in optional|secret) break ;; esac
-      echo "  An answer is needed. $5"; continue
+      echo "  $(L "An answer is needed." "Hier wird eine Angabe gebraucht.") $5"; continue
     fi
     if $4 "$_qa"; then break; fi
-    echo "  Invalid value. $5"
+    echo "  $(L "Invalid value." "Ungültiger Wert.") $5"
   done
   eval "$1=\$_qa"
 }
 yes_no() { # question → 0 for yes (default no)
-  printf '%s [y/N]: ' "$1"
+  printf '%s %s: ' "$1" "$(L "[y/N]" "[j/N]")"
   _yn=; read -r _yn || true
-  case $_yn in y|Y|yes|Yes|YES) return 0 ;; esac
+  case $_yn in y|Y|yes|Yes|YES) return 0 ;; j|J|ja|Ja|JA) [ "$UI" != de ] || return 0 ;; esac
   return 1
 }
 pinged() { command -v ping >/dev/null 2>&1 && ping -c1 -W1 "$1" >/dev/null 2>&1; }
@@ -451,11 +503,11 @@ w_mon_ip() { w_edge_ip "$1" && [ "$1" != "$W_CORDON_IP" ]; }
 w_upstream() { v_upstream "$1" && [ "${1%:*}" != "$W_CORDON_IP" ] && [ "${1%:*}" != "$W_MONITOR_IP" ] && [ "${1%:*}" != "$W_DOMAIN" ]; }
 ask_free_ip() { # var label default check hint-suffix
   while :; do
-    ask "$1" "$2" "$3" "$4" "A free address inside $W_LAN_SUBNET – not the gateway, not this host's own address$5."
+    ask "$1" "$2" "$3" "$4" "$(L "A free address inside $W_LAN_SUBNET – not the gateway, not this host's own address$5." "Eine freie Adresse in $W_LAN_SUBNET – nicht das Gateway, nicht die Adresse dieses Rechners$5.")"
     eval "_fv=\$$1"
     if pinged "$_fv"; then
-      echo "  $_fv answers to ping – it seems to be in use."
-      yes_no "  Use it anyway?" && break
+      echo "$(L "  $_fv answers to ping – it seems to be in use." "  $_fv antwortet auf Ping – sie ist wohl schon vergeben.")"
+      yes_no "$(L "  Use it anyway?" "  Trotzdem verwenden?")" && break
       continue
     fi
     break
@@ -463,50 +515,68 @@ ask_free_ip() { # var label default check hint-suffix
 }
 
 wizard() {
-  answers_ok || die "The questions need a terminal – run  sudo ./setup.sh  in a terminal, or use --defaults (see --help)."
-  echo "Cordon setup – answer the questions, [value] is the default (Enter takes it)."
-  echo "Everything except the network can be changed later in the dashboard."
+  answers_ok || die "$(L "The questions need a terminal – run  sudo ./setup.sh  in a terminal, or use --defaults (see --help)." \
+    "Die Fragen brauchen ein Terminal –  sudo ./setup.sh  in einem Terminal starten oder --defaults verwenden (siehe --help).")"
+  # the first question is in both languages; an explicit LANG_UI answers it
+  if [ -z "${LANG_UI:-}" ]; then ask UI "Language / Sprache (en, de)" "$UI" lang_ok "en / de"; echo; fi
+  L "Cordon setup – answer the questions, [value] is the default (Enter takes it).
+This script asks only what the server needs to start. An assistant in the dashboard leads through the rest.
+" "Cordon einrichten – [Wert] ist die Vorgabe, Enter übernimmt sie.
+Hier kommt nur, was der Server zum Start braucht. Durch alles Weitere führt ein Assistent im Dashboard.
+"
   echo
   _wr=$(ip -4 route show default 2>/dev/null | head -1) || _wr=
   DET_GW=$(printf '%s\n' "$_wr" | awk '{ for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')
   DET_IF=$(printf '%s\n' "$_wr" | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
   v_iface "${DET_IF:-}" || DET_IF=
   v_hostip4 "${DET_GW:-}" || DET_GW=
-  echo "Network – nginx and the dashboard get their own addresses in your LAN (macvlan)."
-  ask W_LAN_PARENT "  Network interface of this host" "$DET_IF" w_iface "Name of an existing interface, e.g. eth0 (see: ip -4 addr)."
+  echo "$(L "Network – nginx and the dashboard get their own addresses in your LAN (macvlan)." "Netzwerk – nginx und das Dashboard bekommen je eine eigene Adresse im LAN (macvlan).")"
+  ask W_LAN_PARENT "$(L "  Network interface of this host" "  Netzwerkschnittstelle dieses Rechners")" "$DET_IF" w_iface "$(L "Name of an existing interface, e.g. eth0 (see: ip -4 addr)." "Name einer vorhandenen Schnittstelle, z. B. eth0 (siehe: ip -4 addr).")"
   detect_addr "$W_LAN_PARENT"
-  ask W_LAN_SUBNET "  LAN subnet" "$DET_SUBNET" v_subnet4 "IPv4 network /8–/30 with the host part zero, e.g. 192.0.2.0/24."
+  ask W_LAN_SUBNET "$(L "  LAN subnet" "  Subnetz im LAN")" "$DET_SUBNET" v_subnet4 "$(L "IPv4 network /8–/30 with the host part zero, e.g. 192.0.2.0/24." "IPv4-Netz /8–/30, Rechnerteil null, z. B. 192.0.2.0/24.")"
   _wg=$DET_GW; { [ -n "$_wg" ] && in_net "$_wg" "$W_LAN_SUBNET"; } || _wg=
-  ask W_LAN_GATEWAY "  Gateway (router)" "$_wg" w_subnet_ip "An address inside $W_LAN_SUBNET."
-  _wh=$( [ -n "$DET_HOSTIP" ] && in_net "$DET_HOSTIP" "$W_LAN_SUBNET" && echo " (this host: $DET_HOSTIP)" ) || true
-  echo "  Looking for free addresses …$_wh"
+  ask W_LAN_GATEWAY "$(L "  Gateway (router)" "  Gateway (Router)")" "$_wg" w_subnet_ip "$(L "An address inside $W_LAN_SUBNET." "Eine Adresse in $W_LAN_SUBNET.")"
+  _wh=$( [ -n "$DET_HOSTIP" ] && in_net "$DET_HOSTIP" "$W_LAN_SUBNET" && L " (this host: $DET_HOSTIP)" " (dieser Rechner: $DET_HOSTIP)" ) || true
+  echo "$(L "  Looking for free addresses …$_wh" "  Suche nach freien Adressen …$_wh")"
   _we=$(propose_free "$W_LAN_SUBNET" "$W_LAN_GATEWAY" "${DET_HOSTIP:-}")
   W_CORDON_IP=
-  ask_free_ip W_CORDON_IP "  Address for nginx (edge) – outside the DHCP range" "$_we" w_edge_ip ""
+  ask_free_ip W_CORDON_IP "$(L "  Address for nginx (edge) – outside the DHCP range" "  Adresse für nginx (Eingang) – außerhalb des DHCP-Bereichs")" "$_we" w_edge_ip ""
   _wm=$(propose_free "$W_LAN_SUBNET" "$W_LAN_GATEWAY" "${DET_HOSTIP:-}" "$W_CORDON_IP")
-  ask_free_ip W_MONITOR_IP "  Address for the dashboard – outside the DHCP range" "$_wm" w_mon_ip ", not the nginx address"
-  ask W_LAN_DNS_1 "  DNS server 1" "$W_LAN_GATEWAY" v_dns "IPv4 or IPv6 address."
-  ask W_LAN_DNS_2 "  DNS server 2" "9.9.9.9" v_dns "IPv4 or IPv6 address."
+  ask_free_ip W_MONITOR_IP "$(L "  Address for the dashboard – outside the DHCP range" "  Adresse für das Dashboard – außerhalb des DHCP-Bereichs")" "$_wm" w_mon_ip "$(L ", not the nginx address" ", nicht die Adresse von nginx")"
+  ask W_LAN_DNS_1 "$(L "  DNS server 1" "  DNS-Server 1")" "$W_LAN_GATEWAY" v_dns "$(L "IPv4 or IPv6 address." "IPv4- oder IPv6-Adresse.")"
+  ask W_LAN_DNS_2 "$(L "  DNS server 2" "  DNS-Server 2")" "9.9.9.9" v_dns "$(L "IPv4 or IPv6 address." "IPv4- oder IPv6-Adresse.")"
   echo
-  ask W_TZ "Time zone" "$(detect_tz)" v_tz "e.g. Europe/Berlin or UTC."
-  ask W_GEO_ALLOW "Countries allowed to reach your sites (ISO codes, space separated; LAN/VPN always allowed)" "DE" v_countries "Two capital letters each, e.g. DE AT CH."
-  ask W_ADMIN_EMAIL "E-mail address of the first dashboard account" "" v_email "A plain address such as admin@example.com."
+  ask W_TZ "$(L "Time zone" "Zeitzone")" "$(detect_tz)" v_tz "$(L "e.g. Europe/Berlin or UTC." "z. B. Europe/Berlin oder UTC.")"
+  ask W_ADMIN_EMAIL "$(L "E-mail address of the first dashboard account" "E-Mail-Adresse des ersten Dashboard-Kontos")" "" v_email "$(L "A plain address such as admin@example.com." "Eine einfache Adresse wie admin@example.com.")"
   echo
-  echo "Certificates (Let's Encrypt via DNS at deSEC, desec.io) – optional, can be added later in the dashboard."
-  ask W_DESEC_TOKEN "  deSEC token (input hidden, Enter = skip)" "" v_desec "20–128 characters A–Z, a–z, 0–9, _ or -." secret
+  L "Certificates (Let's Encrypt via DNS at deSEC, desec.io) – optional, can be added later in the dashboard.
+Other DNS providers (Cloudflare, Hetzner, IONOS …): press Enter here, the assistant in the dashboard asks for them.
+" "Zertifikate (Let's Encrypt über DNS bei deSEC, desec.io) – optional, geht auch später im Dashboard.
+Andere DNS-Anbieter (Cloudflare, Hetzner, IONOS …): hier Enter drücken, der Assistent im Dashboard fragt danach.
+"
+  ask W_DESEC_TOKEN "$(L "  deSEC token (input hidden, Enter = skip)" "  deSEC-Token (Eingabe unsichtbar, Enter = überspringen)")" "" v_desec "$(L "20–128 characters A–Z, a–z, 0–9, _ or -." "20–128 Zeichen A–Z, a–z, 0–9, _ oder -.")" secret
   W_ACME_ALIAS=; W_LETSENCRYPT_EMAIL=
   if [ -n "$W_DESEC_TOKEN" ]; then
-    ask W_ACME_ALIAS "  ACME alias (deSEC subzone for the challenge records)" "" v_host "Host name such as acme.example.com."
-    ask W_LETSENCRYPT_EMAIL "  E-mail for Let's Encrypt (expiry notices)" "$W_ADMIN_EMAIL" v_email "A plain address such as admin@example.com."
+    ask W_ACME_ALIAS "$(L "  ACME alias (deSEC subzone for the challenge records)" "  ACME-Alias (Zone bei deSEC für die Prüfeinträge)")" "" v_host "$(L "Host name such as acme.example.com." "Hostname wie acme.example.com.")"
+    ask W_LETSENCRYPT_EMAIL "$(L "  E-mail for Let's Encrypt (expiry notices)" "  E-Mail für Let's Encrypt (Hinweise zum Ablauf)")" "$W_ADMIN_EMAIL" v_email "$(L "A plain address such as admin@example.com." "Eine einfache Adresse wie admin@example.com.")"
   fi
   echo
-  echo "First site – optional; more sites (and changes) in the dashboard under Sites."
+  echo "$(L "First site – optional; more sites (and changes) in the dashboard under Sites." "Erste Site – optional; weitere Sites und Änderungen im Dashboard unter Sites.")"
   W_DOMAIN=; W_UPSTREAM=
-  ask W_DOMAIN "  Domain (Enter = skip)" "" v_host "Host name such as app.example.com." optional
+  ask W_DOMAIN "$(L "  Domain (Enter = skip)" "  Domain (Enter = überspringen)")" "" v_host "$(L "Host name such as app.example.com." "Hostname wie app.example.com.")" optional
   if [ -n "$W_DOMAIN" ]; then
-    ask W_UPSTREAM "  Target in the Docker network \"cordon\" (name:port or IPv4:port)" "" w_upstream "e.g. app:3000 – not loopback, not the stack itself."
+    ask W_UPSTREAM "$(L "  Target in the Docker network \"cordon\" (name:port or IPv4:port)" "  Ziel im Docker-Netz \"cordon\" (Name:Port oder IPv4:Port)")" "" w_upstream "$(L "e.g. app:3000 – not loopback, not the stack itself." "z. B. app:3000 – nicht loopback, nicht Cordon selbst.")"
   fi
-  W_MONITOR_HOSTNAME=
+  W_MONITOR_HOSTNAME=; W_GEO_ALLOW=   # country filter: off, chosen in the dashboard
+  echo
+  L "Updates – this server can build the images of the dashboard itself or download them ready-made from GitHub.
+  Downloading is faster and needs less memory, but trusts GitHub's build: somebody who takes over Cordon's GitHub
+  account could then deliver a manipulated image.
+" "Updates – dieser Server kann die Images des Dashboards selbst bauen oder fertig von GitHub laden.
+  Laden geht schneller und braucht weniger Arbeitsspeicher, setzt aber Vertrauen in den Bau bei GitHub voraus: Über ein
+  übernommenes GitHub-Konto von Cordon könnte dann ein manipuliertes Image kommen.
+"
+  W_READY_IMAGES=0; if yes_no "$(L "  Download them?" "  Fertig laden?")"; then W_READY_IMAGES=1; fi
 }
 
 # --defaults: values from environment variables of the same names
@@ -520,11 +590,11 @@ from_env() {
   fi
   if [ -n "${DOMAIN:-}" ] && [ -z "${UPSTREAM:-}" ]; then _miss="$_miss UPSTREAM"; fi
   if [ -n "${UPSTREAM:-}" ] && [ -z "${DOMAIN:-}" ]; then _miss="$_miss DOMAIN"; fi
-  [ -z "$_miss" ] || die "Missing required values:$_miss  (set them as environment variables, see --help) – nothing written."
+  [ -z "$_miss" ] || die "$(L "Missing required values:$_miss  (set them as environment variables, see --help) – nothing written." "Es fehlen Werte:$_miss  (als Umgebungsvariablen setzen, siehe --help) – nichts geschrieben.")"
   W_CORDON_IP=$CORDON_IP; W_LAN_PARENT=$LAN_PARENT; W_LAN_SUBNET=$LAN_SUBNET; W_LAN_GATEWAY=$LAN_GATEWAY
   W_MONITOR_IP=$MONITOR_IP; W_ADMIN_EMAIL=$ADMIN_EMAIL
   W_LAN_DNS_1=${LAN_DNS_1:-$LAN_GATEWAY}; W_LAN_DNS_2=${LAN_DNS_2:-9.9.9.9}
-  W_TZ=${TZ:-$(detect_tz)}; W_GEO_ALLOW=${GEO_ALLOW:-DE}
+  W_TZ=${TZ:-$(detect_tz)}; W_GEO_ALLOW=${GEO_ALLOW:-}
   W_DESEC_TOKEN=${DESEC_TOKEN:-}; W_ACME_ALIAS=${ACME_ALIAS:-}; W_LETSENCRYPT_EMAIL=${LETSENCRYPT_EMAIL:-}
   W_DOMAIN=${DOMAIN:-}; W_UPSTREAM=${UPSTREAM:-}; W_MONITOR_HOSTNAME=${MONITOR_HOSTNAME:-}
   DET_HOSTIP=
@@ -539,48 +609,67 @@ check_new() {
   check_stack MONITOR_IP "$W_MONITOR_IP" || _bad="$_bad MONITOR_IP"
   [ -z "$W_DESEC_TOKEN" ] || check_stack DESEC_TOKEN "$W_DESEC_TOKEN" || _bad="$_bad DESEC_TOKEN"
   v_email "$W_ADMIN_EMAIL" || _bad="$_bad ADMIN_EMAIL"
-  iface_exists "$W_LAN_PARENT" || _bad="$_bad LAN_PARENT(no such interface)"
-  v_countries "$W_GEO_ALLOW" || _bad="$_bad GEO_ALLOW"
+  iface_exists "$W_LAN_PARENT" || _bad="$_bad LAN_PARENT($(L "no such interface" "Schnittstelle fehlt"))"
+  [ -z "$W_GEO_ALLOW" ] || v_countries "$W_GEO_ALLOW" || _bad="$_bad GEO_ALLOW"
   [ -z "$W_ACME_ALIAS" ] || v_host "$W_ACME_ALIAS" || _bad="$_bad ACME_ALIAS"
   [ -z "$W_LETSENCRYPT_EMAIL" ] || v_email "$W_LETSENCRYPT_EMAIL" || _bad="$_bad LETSENCRYPT_EMAIL"
   [ -z "$W_DOMAIN" ] || v_host "$W_DOMAIN" || _bad="$_bad DOMAIN"
   [ -z "$W_UPSTREAM" ] || v_upstream "$W_UPSTREAM" || _bad="$_bad UPSTREAM"
-  [ -z "$_bad" ] || die "Invalid values:$_bad – nothing written."
-  _cx=$(cross_check "$W_CORDON_IP" "$W_LAN_GATEWAY" "$W_LAN_SUBNET" "$W_MONITOR_IP" "$W_LAN_GATEWAY" "$W_LAN_SUBNET") || die "$_cx – nothing written."
+  [ -z "$_bad" ] || die "$(L "Invalid values:$_bad – nothing written." "Ungültige Werte:$_bad – nichts geschrieben.")"
+  _cx=$(cross_check "$W_CORDON_IP" "$W_LAN_GATEWAY" "$W_LAN_SUBNET" "$W_MONITOR_IP" "$W_LAN_GATEWAY" "$W_LAN_SUBNET") || die "$_cx – $(L "nothing written." "nichts geschrieben.")"
   if [ -n "$W_UPSTREAM" ] && { [ "${W_UPSTREAM%:*}" = "$W_CORDON_IP" ] || [ "${W_UPSTREAM%:*}" = "$W_MONITOR_IP" ] || [ "${W_UPSTREAM%:*}" = "$W_DOMAIN" ]; }; then
-    die "UPSTREAM cannot be the edge, the dashboard or the site's own domain – nothing written."
+    die "$(L "UPSTREAM cannot be the edge, the dashboard or the site's own domain – nothing written." "UPSTREAM darf nicht nginx, das Dashboard oder die eigene Domain der Site sein – nichts geschrieben.")"
   fi
 }
 
+# label (padded by characters, printf counts bytes) and value
+row() {
+  _rl=$(printf '%s' "$1" | LC_ALL=C tr -d '\200-\277' | wc -c); printf '  %s' "$1"
+  while [ "$_rl" -lt 27 ]; do printf ' '; _rl=$((_rl + 1)); done
+  printf '%s\n' "$2"
+}
 summary_new() {
   echo
-  echo "Summary"
-  printf '  %-26s %s\n' "Interface" "$W_LAN_PARENT" "Subnet" "$W_LAN_SUBNET" "Gateway" "$W_LAN_GATEWAY" \
-    "nginx (edge) address" "$W_CORDON_IP" "Dashboard address" "$W_MONITOR_IP" "DNS" "$W_LAN_DNS_1 $W_LAN_DNS_2" \
-    "Time zone" "$W_TZ" "Allowed countries" "$W_GEO_ALLOW" "Dashboard account" "$W_ADMIN_EMAIL"
+  L "Summary" "Zusammenfassung"; echo
+  row "$(L "Interface" "Schnittstelle")" "$W_LAN_PARENT"
+  row "$(L "Subnet" "Subnetz")" "$W_LAN_SUBNET"
+  row "Gateway" "$W_LAN_GATEWAY"
+  row "$(L "nginx (edge) address" "Adresse von nginx")" "$W_CORDON_IP"
+  row "$(L "Dashboard address" "Adresse des Dashboards")" "$W_MONITOR_IP"
+  row "DNS" "$W_LAN_DNS_1 $W_LAN_DNS_2"
+  row "$(L "Time zone" "Zeitzone")" "$W_TZ"
+  if [ -n "$W_GEO_ALLOW" ]; then row "$(L "Allowed countries" "Erlaubte Länder")" "$W_GEO_ALLOW"; fi
+  row "$(L "Dashboard account" "Dashboard-Konto")" "$W_ADMIN_EMAIL"
+  row "$(L "Dashboard language" "Sprache des Dashboards")" "$(L "English" "Deutsch")"
   if [ -n "$W_DESEC_TOKEN" ]; then
-    printf '  %-26s %s\n' "deSEC token" "set (hidden)" "ACME alias" "$W_ACME_ALIAS" "Let's Encrypt e-mail" "$W_LETSENCRYPT_EMAIL"
+    row "$(L "deSEC token" "deSEC-Token")" "$(L "set (hidden)" "gesetzt (verborgen)")"
+    row "$(L "ACME alias" "ACME-Alias")" "$W_ACME_ALIAS"
+    row "$(L "Let's Encrypt e-mail" "E-Mail für Let's Encrypt")" "$W_LETSENCRYPT_EMAIL"
   else
-    printf '  %-26s %s\n' "deSEC token" "not set – self-signed certificate until it is added"
+    row "$(L "deSEC token" "deSEC-Token")" "$(L "not set – self-signed certificate until it is added" "nicht gesetzt – bis dahin ein selbst signiertes Zertifikat")"
   fi
-  if [ -n "$W_DOMAIN" ]; then printf '  %-26s %s\n' "First site" "$W_DOMAIN → $W_UPSTREAM"
-  else printf '  %-26s %s\n' "First site" "none – add sites in the dashboard"; fi
+  if [ -n "$W_DOMAIN" ]; then row "$(L "First site" "Erste Site")" "$W_DOMAIN → $W_UPSTREAM"
+  else row "$(L "First site" "Erste Site")" "$(L "none – add sites in the dashboard" "keine – Sites im Dashboard anlegen")"; fi
+  if [ "${W_READY_IMAGES:-0}" = 1 ]; then row "$(L "Images for updates" "Images für Updates")" "$(L "downloaded from GitHub" "fertig von GitHub")"
+  else row "$(L "Images for updates" "Images für Updates")" "$(L "built on this server" "auf diesem Server gebaut")"; fi
   echo
 }
 
 write_new() {
-  [ -f .env.example ] || die ".env.example is missing – is this the cordon-monitor folder?"
-  [ -f monitor/.env.example ] || die "monitor/.env.example is missing – is this the cordon-monitor folder?"
+  [ -f .env.example ] || die "$(L ".env.example is missing – is this the cordon-monitor folder?" ".env.example fehlt – ist das der Ordner von Cordon?")"
+  [ -f monitor/.env.example ] || die "$(L "monitor/.env.example is missing – is this the cordon-monitor folder?" "monitor/.env.example fehlt – ist das der Ordner von Cordon?")"
   work
   _e=$WORK/edge; _m=$WORK/monitor; : > "$_e"; : > "$_m"
   for k in CORDON_IP LAN_PARENT LAN_SUBNET LAN_GATEWAY LAN_DNS_1 LAN_DNS_2 TZ GEO_ALLOW DESEC_TOKEN ACME_ALIAS LETSENCRYPT_EMAIL DOMAIN UPSTREAM; do
     eval "upd \"\$_e\" $k \"\$W_$k\""
   done
+  # only the wizard asks; --defaults leaves it out (built on this server)
+  if [ "$MODE" = wizard ]; then upd "$_e" READY_IMAGES "$W_READY_IMAGES"; fi
   # optional stack values for --defaults (the wizard keeps the example's values)
   if [ "$MODE" = defaults ]; then
     for k in MODSEC_RULE_ENGINE MODSEC_PARANOIA MODSEC_ANOMALY_INBOUND MODSEC_ANOMALY_OUTBOUND F2B_IGNORE_IP GEO_FAIL_OPEN; do
       eval "_v=\${$k:-}"; [ -n "$_v" ] || continue
-      check_stack "$k" "$_v" || die "Invalid value for $k – nothing written."
+      check_stack "$k" "$_v" || die "$(L "Invalid value for $k – nothing written." "Ungültiger Wert für $k – nichts geschrieben.")"
       upd "$_e" "$k" "$_v"
     done
   fi
@@ -589,25 +678,31 @@ write_new() {
   upd "$_m" MONITOR_SUBNET "$W_LAN_SUBNET"; upd "$_m" MONITOR_GATEWAY "$W_LAN_GATEWAY"
   upd "$_m" MONITOR_LAN_NETWORK cordon-lan; upd "$_m" TZ "$W_TZ"
   upd "$_m" ADMIN_EMAIL "$W_ADMIN_EMAIL"; upd "$_m" MONITOR_HOSTNAME "$W_MONITOR_HOSTNAME"
+  upd "$_m" LANG_UI "$UI"   # first language of the dashboard
   env_write .env.example .env "$_e"
   # an existing monitor/.env keeps its secrets – only these keys are replaced
   if [ -f monitor/.env ]; then env_write monitor/.env monitor/.env "$_m"; else env_write monitor/.env.example monitor/.env "$_m"; fi
-  echo "== .env and monitor/.env written (readable for root only)"
+  echo "$(L "== .env and monitor/.env written (readable for root only)" "== .env und monitor/.env geschrieben (nur für root lesbar)")"
 }
 
 finish_new() {
   echo
   echo "== Cordon (monitor/setup.sh)"
-  SETUP_FROM_WIZARD=1 sh monitor/setup.sh
+  SETUP_FROM_WIZARD=1 LANG_UI=$UI sh monitor/setup.sh
   _pw=$(env_get monitor/.env ADMIN_INITIAL_PASSWORD)
   echo
-  echo "Setup done."
-  echo "  1. Start everything:   sudo ./deploy.sh --rebuild"
-  if [ -n "$W_DESEC_TOKEN" ] && [ -n "$W_DOMAIN" ]; then echo "  2. Certificate:        sudo ./cert.sh --test   then   sudo ./cert.sh"
-  else echo "  2. Sites and their certificates: in the dashboard under Sites"; fi
-  echo "  Dashboard:  http://$W_MONITOR_IP/   (LAN only)"
-  echo "  Sign in:    $W_ADMIN_EMAIL  with the initial password  $_pw"
-  echo "              (you choose your own password at the first sign-in)"
+  L "Setup done." "Einrichtung fertig."; echo
+  L "  1. Start everything:   sudo ./deploy.sh --rebuild" "  1. Alles starten:      sudo ./deploy.sh --rebuild"; echo
+  if [ -n "$W_DESEC_TOKEN" ] && [ -n "$W_DOMAIN" ]; then L "  2. Certificate:        sudo ./cert.sh --test   then   sudo ./cert.sh" "  2. Zertifikat:         sudo ./cert.sh --test   dann   sudo ./cert.sh"
+  else L "  2. Sign in – an assistant leads through certificates, sites and features" "  2. Anmelden – ein Assistent führt durch Zertifikate, Sites und Funktionen"; fi
+  echo
+  L "  Dashboard:  http://$W_MONITOR_IP/   (LAN only)
+  Sign in:    $W_ADMIN_EMAIL  with the initial password  $_pw
+              (you choose your own password at the first sign-in)
+" "  Dashboard:  http://$W_MONITOR_IP/   (nur im LAN)
+  Anmeldung:  $W_ADMIN_EMAIL  mit dem Startpasswort  $_pw
+              (bei der ersten Anmeldung wird ein eigenes Passwort gesetzt)
+"
 }
 
 # ── --apply: pending system settings from the dashboard ──
@@ -629,6 +724,34 @@ state_dir() {
   chown -h root:root "$STATE" && chmod 700 "$STATE" || die "$STATE: could not make it root-only – nothing applied."
 }
 key_in() { case " $2 " in *" $1 "*) return 0 ;; esac; return 1; }
+# COMPOSE_PROFILES in .env: only "login" is switched from the dashboard, profiles of an own docker-compose.override.yml stay
+has_login() { case ",$(env_get .env COMPOSE_PROFILES | tr -d ' ')," in *,login,*) return 0 ;; esac; return 1; }
+with_profiles() { # login|"" → the value for .env
+  printf '%s,%s\n' "$(env_get .env COMPOSE_PROFILES | tr -d ' ')" "$1" | awk -F, -v on="$1" '{ for (i = 1; i <= NF; i++)
+    if ($i != "" && ($i != "login" || on != "") && !seen[$i]++) printf "%s%s", (n++ ? "," : ""), $i }'
+}
+# before anything is written: the settings of the sign-in service are there, its image too, and it accepts them
+login_ready() {
+  _li=$(sed -n 's/^    image: \(authelia\/[A-Za-z0-9._:@/-]*\)$/\1/p' docker-compose.yml | head -n 1)
+  [ -n "$_li" ] || die "docker-compose.yml names no image for the sign-in service – nothing applied."
+  { [ -f data/login/config/configuration.yml ] && [ -f data/login/config/users.yml ]; } \
+    || die "The settings of the sign-in service are missing – switch it on again in the dashboard (Settings › App sign-in) – nothing applied."
+  docker image inspect "$_li" >/dev/null 2>&1 || { echo "== Fetching the image of the sign-in service"; docker pull "$_li" || die "The image could not be fetched – nothing applied."; }
+  if ! docker run --rm --network none --user 8201:101 --read-only --cap-drop ALL --security-opt no-new-privileges \
+       -v "$(pwd -P)/data/login/config:/config:ro" --entrypoint authelia "$_li" config validate --config /config/configuration.yml > "$WORK/login.check" 2>&1; then
+    sed -n '/^Configuration parsed/,$p' "$WORK/login.check" | grep -E 'domain|server|address' | cut -c1-300 >&2 || true
+    die "The sign-in service does not accept its settings – change them in the dashboard (Settings › App sign-in) – nothing applied."
+  fi
+}
+# up to 30 seconds after the start; asked through nginx, which is the only one that reaches it
+login_answers() {
+  _lw=0
+  while [ "$_lw" -lt 15 ]; do
+    docker exec cordon-nginx curl -sf -o /dev/null -m 3 --unix-socket /run/cordon-login/authelia.sock http://localhost/api/health 2>/dev/null && return 0
+    _lw=$((_lw + 1)); sleep 2
+  done
+  return 1
+}
 apply() {
   [ -f .env ] || die "No .env – set up first:  sudo ./setup.sh"
   _d=data/agent; _f=$_d/stack.env
@@ -678,6 +801,7 @@ apply() {
   # 2. merged values: new, else the current one – a current value that is not valid stops here
   for k in $CORDON_KEYS $MON_KEYS; do
     if is_edge_key "$k"; then _o=$(env_get .env "$k"); _src=.env; else _o=$(env_get monitor/.env "$k"); _src=monitor/.env; fi
+    [ "$k" != COMPOSE_PROFILES ] || { if has_login; then _o=login; else _o=; fi; }
     eval "OLD_$k=\$_o"
     eval "_s=\${NEW_$k+x}"
     if [ -n "$_s" ]; then eval "M_$k=\$NEW_$k"; continue; fi
@@ -741,10 +865,13 @@ apply() {
     yes_no "Apply these settings?" || { echo "Nothing applied – the settings keep waiting."; exit 1; }
   fi
 
+  _login=; if key_in COMPOSE_PROFILES "$_keys"; then _login=off; [ -z "$M_COMPOSE_PROFILES" ] || { _login=on; login_ready; }; fi
+
   # 4. write .env / monitor/.env (the previous ones stay in .setup-state/, only the last copy is kept)
   : > "$WORK/edge"; : > "$WORK/monitor"
   for k in $_keys $_follow; do
     eval "_val=\$M_$k"
+    [ "$k" != COMPOSE_PROFILES ] || _val=$(with_profiles "$_val")
     if is_edge_key "$k"; then upd "$WORK/edge" "$k" "$_val"; else upd "$WORK/monitor" "$k" "$_val"; fi
   done
   if key_in TZ "$_keys" && [ "$_mfile" = 1 ]; then upd "$WORK/monitor" TZ "$NEW_TZ"; fi
@@ -785,7 +912,15 @@ apply() {
     swap_network "$_net" "$_want" "$_shared"
     if [ "$_net" = cordon-monitor-lan ] || [ "$_shared" = 1 ]; then _downmon=1; fi
   done
+  # "up" starts a service whose profile was added, but never stops one whose profile is gone
+  if [ "$_login" = off ] && docker container inspect cordon-login >/dev/null 2>&1; then
+    echo "== Stopping the sign-in service"; docker stop -t 10 cordon-login >/dev/null; docker rm cordon-login >/dev/null
+  fi
   if [ "$_edge" = 1 ]; then echo "== Proxy stack: recreating changed containers"; $DC up -d --no-build; fi
+  if [ "$_login" = on ]; then
+    if login_answers; then echo "The sign-in service is running."
+    else echo "WARNING: the sign-in service does not answer yet – sites that ask for it stay closed. Its messages:  sudo docker logs cordon-login"; fi
+  fi
   if [ "$_mon" = 1 ] || [ "$_downmon" = 1 ]; then echo "== Dashboard: recreating changed containers"; (cd monitor && $DC up -d --no-build); fi
 
   # 6. done
@@ -872,24 +1007,29 @@ finish_pending() {
 case $MODE in
   apply) apply ;;
   wizard|defaults)
-    [ ! -f .env ] || die ".env exists already – change values in the dashboard (Settings › System, Sites) and apply them with  sudo ./setup.sh --apply"
+    lang_init new
+    [ ! -f .env ] || die "$(L ".env exists already – change values in the dashboard (Settings › System, Sites) and apply them with  sudo ./setup.sh --apply" \
+      ".env gibt es schon – Werte im Dashboard ändern (Einstellungen › System, Sites) und mit  sudo ./setup.sh --apply  übernehmen")"
     if [ "$MODE" = wizard ]; then wizard; else from_env; fi
     check_new
     summary_new
-    if [ "$MODE" = wizard ]; then yes_no "Write these settings?" || { echo "Nothing written."; exit 1; }; fi
+    if [ "$MODE" = wizard ]; then yes_no "$(L "Write these settings?" "Diese Angaben schreiben?")" || { L "Nothing written." "Nichts geschrieben."; echo; exit 1; }; fi
     write_new
     stack_setup
     finish_new ;;
   setup)
     if [ ! -f .env ]; then
+      lang_init new
       if [ -t 0 ]; then
         MODE=wizard; wizard; check_new; summary_new
-        yes_no "Write these settings?" || { echo "Nothing written."; exit 1; }
+        yes_no "$(L "Write these settings?" "Diese Angaben schreiben?")" || { L "Nothing written." "Nichts geschrieben."; echo; exit 1; }
         write_new; stack_setup; finish_new; exit 0
       fi
-      die "No .env yet – run  sudo ./setup.sh  in a terminal (it asks for the values), or  sudo ./setup.sh --defaults  (see --help)."
+      die "$(L "No .env yet – run  sudo ./setup.sh  in a terminal (it asks for the values), or  sudo ./setup.sh --defaults  (see --help)." \
+        "Noch keine .env –  sudo ./setup.sh  in einem Terminal starten (es fragt die Werte ab) oder  sudo ./setup.sh --defaults  (siehe --help).")"
     fi
+    lang_init again
     stack_setup
     echo
-    echo "Done. Next:  sudo ./deploy.sh --rebuild   then   sudo ./cert.sh --test   or   sudo ./cert.sh" ;;
+    L "Done. Next:  sudo ./deploy.sh --rebuild   then   sudo ./cert.sh --test   or   sudo ./cert.sh" "Fertig. Weiter mit:  sudo ./deploy.sh --rebuild   dann   sudo ./cert.sh --test   oder   sudo ./cert.sh"; echo ;;
 esac

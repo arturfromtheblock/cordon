@@ -133,8 +133,9 @@
     "htmlNoCache",
     "id",
     "ingest",
-    "lanOnly",
+    "lanOnly", "login",
     "maxBodyMB",
+    "methods",
     "profile",
     "special",
     "uaRules",
@@ -7614,6 +7615,174 @@
     }
    },
    "ok": true
+  },
+  {
+   "name": "methods missing: only the usual ones",
+   "patch": {},
+   "ok": true,
+   "expect": {
+    "methods": []
+   }
+  },
+  {
+   "name": "methods empty",
+   "patch": {
+    "methods": []
+   },
+   "ok": true,
+   "expect": {
+    "methods": []
+   }
+  },
+  {
+   "name": "methods all, any order → fixed order",
+   "patch": {
+    "methods": [
+     "DELETE",
+     "PUT",
+     "PATCH"
+    ]
+   },
+   "ok": true,
+   "expect": {
+    "methods": [
+     "PUT",
+     "PATCH",
+     "DELETE"
+    ]
+   }
+  },
+  {
+   "name": "methods one",
+   "patch": {
+    "methods": [
+     "PATCH"
+    ]
+   },
+   "ok": true,
+   "expect": {
+    "methods": [
+     "PATCH"
+    ]
+   }
+  },
+  {
+   "name": "methods duplicate",
+   "patch": {
+    "methods": [
+     "PUT",
+     "PUT"
+    ]
+   },
+   "ok": false,
+   "field": "methods"
+  },
+  {
+   "name": "methods unknown",
+   "patch": {
+    "methods": [
+     "PUT",
+     "TRACE"
+    ]
+   },
+   "ok": false,
+   "field": "methods"
+  },
+  {
+   "name": "methods GET is always allowed",
+   "patch": {
+    "methods": [
+     "GET"
+    ]
+   },
+   "ok": false,
+   "field": "methods"
+  },
+  {
+   "name": "methods lower case",
+   "patch": {
+    "methods": [
+     "put"
+    ]
+   },
+   "ok": false,
+   "field": "methods"
+  },
+  {
+   "name": "methods with regex characters",
+   "patch": {
+    "methods": [
+     "PUT|TRACE"
+    ]
+   },
+   "ok": false,
+   "field": "methods"
+  },
+  {
+   "name": "methods with a quote",
+   "patch": {
+    "methods": [
+     "PUT\""
+    ]
+   },
+   "ok": false,
+   "field": "methods"
+  },
+  {
+   "name": "methods with a line break",
+   "patch": {
+    "methods": [
+     "PUT\n"
+    ]
+   },
+   "ok": false,
+   "field": "methods"
+  },
+  {
+   "name": "methods nested",
+   "patch": {
+    "methods": [
+     [
+      "PUT"
+     ]
+    ]
+   },
+   "ok": false,
+   "field": "methods"
+  },
+  {
+   "name": "methods as text",
+   "patch": {
+    "methods": "PUT"
+   },
+   "ok": false,
+   "field": "methods"
+  },
+  {
+   "name": "methods null",
+   "patch": {
+    "methods": null
+   },
+   "ok": false,
+   "field": "methods"
+  },
+  {
+   "name": "methods true",
+   "patch": {
+    "methods": true
+   },
+   "ok": false,
+   "field": "methods"
+  },
+  {
+   "name": "methods an object",
+   "patch": {
+    "methods": {
+     "PUT": true
+    }
+   },
+   "ok": false,
+   "field": "methods"
   }
  ],
  "lists": [

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
-import { DEMO_DEFAULT_PASSWORD, demoPassword, demoRefuses, isDemo } from '../lib/demo-flag.ts';
+import { DEMO_DEFAULT_PASSWORD, demoPassword, demoRefuses, isDemo, isDemoSetup } from '../lib/demo-flag.ts';
 import { demoAllowlist, demoCountry, demoPool, demoSites, seedConfig, seedDb } from '../lib/demo-data.ts';
 import { demoAgent, DEMO_REFUSED } from '../lib/demo-agent.ts';
 import { demoCertificate } from '../lib/demo-cert.ts';
@@ -153,7 +153,9 @@ test('a full-scale day has 20–45 k requests', () => {
 test('the sample sites pass the site rules (the dashboard skips invalid ones)', () => {
   const out: Site[] = [];
   for (const s of demoSites(NOW)) out.push(checkSite(s, out));
-  assert.deepEqual(out.map((s) => s.id), ['app', 'shop', 'api']);
+  assert.deepEqual(out.map((s) => s.id), ['app', 'shop', 'api', 'login']);
+  assert.deepEqual(out[1].login, { mode: 'all', free: ['/feed.xml'] });
+  assert.equal(out[3].kind, 'login');
   assert.equal(out[0].cert, 'own');
   assert.equal(out[1].waf, 'detect');
   assert.equal(out[2].ingest?.enabled, true);
@@ -175,6 +177,24 @@ test('the agent is simulated: reads answer, every change is refused', () => {
   assert.deepEqual(en, { ok: false, status: 403, json: { ok: false, error: 'Not available in the demo' } });
   const de = mapAnswer(demoAgent('POST', '/stack', NOW), makeT('de').t);
   assert.equal(!de.ok && de.json.error, 'In der Demo nicht verfügbar');
+});
+
+test('demo --setup: optional features off, the normal demo unchanged', () => {
+  const get = (p: string) => demoAgent('GET', p, NOW).data as Record<string, any>;
+  assert.equal(isDemoSetup({ DEMO_SETUP: '1' }), false, 'only together with DEMO_MODE');
+  assert.equal(get('/update/status').autoCheck, true);
+  const was = { mode: process.env.DEMO_MODE, setup: process.env.DEMO_SETUP };
+  process.env.DEMO_MODE = '1'; process.env.DEMO_SETUP = '1';
+  try {
+    assert.deepEqual([get('/update/status').autoCheck, get('/update/status').waf.enabled], [false, false]);
+    assert.deepEqual(get('/ban-paths').rules, []);
+    assert.deepEqual([get('/detect').bots.attack, get('/detect').decoyPath, get('/detect').watch], [false, false, false]);
+    assert.ok((get('/sites').sites as { botCheck: { mode: string } }[]).every((s) => s.botCheck.mode === 'off'));
+    assert.equal(demoAgent('POST', '/detect', NOW).status, 403);
+  } finally {
+    if (was.mode === undefined) delete process.env.DEMO_MODE; else process.env.DEMO_MODE = was.mode;
+    if (was.setup === undefined) delete process.env.DEMO_SETUP; else process.env.DEMO_SETUP = was.setup;
+  }
 });
 
 // every API handler that changes something passes stillAllowed (refused in the demo) or is one of the known exceptions

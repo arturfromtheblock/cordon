@@ -6,6 +6,7 @@ import net from 'node:net';
 import { Reader, type CountryResponse } from 'maxmind';
 import { DATA_DIR } from './db';
 import { isPrivate } from './ip-private';
+import { savedLabel } from './local-nets-file.ts';
 import { monitorSettings } from './settings-store';
 import { isDemo } from './demo-flag.ts';
 import { demoCountry } from './demo-data.ts';
@@ -29,8 +30,11 @@ export { isPrivate };
 export function country(ip: string): string | null {
   if (!ip || !net.isIP(ip)) return null;
   if (isDemo()) return demoCountry(ip); // invented addresses carry their invented country
-  // VPN prefixes: Settings › System › Monitor (default VPN_PREFIXES), read at use time
-  if (isPrivate(ip)) return monitorSettings().vpnPrefixes.some((p) => ip.startsWith(p)) ? 'VPN' : 'LAN';
+  // the saved list of local networks decides alone (public addresses in it too; a private one it leaves out has no country)
+  const local = savedLabel();
+  if (local) { const l = local(ip); if (l || isPrivate(ip)) return l; }
+  // no list saved: private = LAN, or VPN by the VPN prefixes (default VPN_PREFIXES), read at use time
+  else if (isPrivate(ip)) return monitorSettings().vpnPrefixes.some((p) => ip.startsWith(p)) ? 'VPN' : 'LAN';
   const cache = (g.__cordonGeoCache ??= new Map());
   if (cache.has(ip)) return cache.get(ip)!;
   if (g.__cordonGeo === undefined) load();

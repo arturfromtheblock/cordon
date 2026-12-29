@@ -7,9 +7,11 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { BotState } from '@/lib/ua-rules-run';
-import { clean, isDirty, newDraft, toSite, type Draft } from '@/lib/site-draft';
+import { clean, isDirty, newDraft, siteIdFrom, toSite, type Draft } from '@/lib/site-draft';
 import { STEPS, advancedOpen, fieldStep, upToStep, type StepKey } from '@/lib/site-steps';
+import { EXTRA_METHODS } from '@/lib/site-methods';
 import { WAF_SETS } from '@/lib/waf-sets';
+import type { FallbackSite } from '@/lib/sites-client';
 import { useT } from '@/lib/i18n/client';
 import { StepUpButton, send } from './StepUp';
 import { IngestFields } from './IngestForm';
@@ -18,17 +20,21 @@ import { Portal } from './Portal';
 import type { FieldError } from './FormBits';
 import {
   AuthFailField, AuthPathsField, BotIntro, BotModeField, BotSkipField, BotTtlField, CertField, DomainsField, EnabledSwitch, FrameField, HeaderToggles,
-  HeadersIntro, HealthPathField, HiddenPathsField, IdField, LanOnlyField, MaxBodyField, ProfileField, SpecialTable, UaRulesField, UpstreamField,
-  WafField, WafRawBodyField, WafSetsField, WafTextArgsField, type FP,
+  HeadersIntro, HealthPathField, HiddenPathsField, IdField, LanOnlyField, LoginField, MaxBodyField, MethodsField, ProfileField, SpecialTable, UaRulesField, UpstreamField,
+  WafField, WafRawBodyField, WafSetsField, WafTextArgsField, type FP, type LoginHint,
 } from './site-form/fields';
 
-interface Props { ids: string[]; wafTrial: boolean; botState: BotState; acmeReady: boolean | null; onDone: () => void }
+interface Props { ids: string[]; wafTrial: boolean; botState: BotState; acmeReady: boolean | null; login?: LoginHint | null; onDone: () => void;
+  /** start with a certificate of its own (setup assistant: the shared one is self-signed) */
+  ownCert?: boolean;
+  /** filled in at the start: the site from .env that is taken over */
+  from?: FallbackSite | null }
 
-export function SiteWizard({ ids, wafTrial, botState, acmeReady, onDone }: Props) {
+export function SiteWizard({ ids, wafTrial, botState, acmeReady, login = null, onDone, ownCert, from = null }: Props) {
   const router = useRouter();
   const { t } = useT();
   const uid = useId();
-  const [start] = useState<Draft>(() => newDraft(ids.includes('main') ? '' : 'main'));
+  const [start] = useState<Draft>(() => ({ ...newDraft(siteIdFrom(from?.domains ?? [], ids)), ...(from ? { domains: [...from.domains], upstream: from.upstream ?? '' } : {}), ...(ownCert ? { cert: 'own' as const } : {}) }));
   const [d, setD] = useState<Draft>(start);
   const [err, setErr] = useState<FieldError>(null);
   const [general, setGeneral] = useState<string | null>(null);
@@ -40,7 +46,12 @@ export function SiteWizard({ ids, wafTrial, botState, acmeReady, onDone }: Props
   const headRef = useRef<HTMLHeadingElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const moved = useRef(false);
-  const set = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }));
+  const ownId = useRef(false); // the id follows the first domain until somebody types one
+  const set = (p: Partial<Draft>) => {
+    if (p.id !== undefined) ownId.current = p.id !== '';
+    else if (p.domains && !ownId.current) p = { ...p, id: siteIdFrom(p.domains, ids) };
+    setD((x) => ({ ...x, ...p }));
+  };
   const f = (k: string) => `${uid}-${k}`;
   const fp: FP = { d, set, err, f };
   const step = STEPS[at];
@@ -148,11 +159,11 @@ export function SiteWizard({ ids, wafTrial, botState, acmeReady, onDone }: Props
 
         {step === 'basics' ? (
           <>
-            <div className="form-grid">
-              <IdField {...fp} isNew />
-              <UpstreamField {...fp} />
-            </div>
             <DomainsField {...fp} />
+            <div className="form-grid">
+              <UpstreamField {...fp} />
+              <IdField {...fp} isNew />
+            </div>
             <LanOnlyField {...fp} />
           </>
         ) : null}
@@ -163,6 +174,7 @@ export function SiteWizard({ ids, wafTrial, botState, acmeReady, onDone }: Props
               <ProfileField {...fp} isNew />
               <WafField {...fp} wafTrial={wafTrial} />
             </div>
+            <MethodsField {...fp} />
             <WafSetsField {...fp} />
             {more('app', <div className="form-grid"><WafTextArgsField {...fp} /><WafRawBodyField {...fp} /></div>)}
           </>
@@ -170,6 +182,7 @@ export function SiteWizard({ ids, wafTrial, botState, acmeReady, onDone }: Props
 
         {step === 'login' ? (
           <>
+            <LoginField {...fp} login={login} />
             <AuthPathsField {...fp} />
             <AuthFailField {...fp} />
             <BotIntro {...fp} botState={botState} />
@@ -262,14 +275,18 @@ function Review({ d, fp, botState, acmeReady, onEdit }: { d: Draft; fp: FP; botS
   const onOff = (b: boolean) => t(b ? 'wizard.on' : 'wizard.off');
   const special = d.special.filter((x) => x.path.trim());
   const groups: { k: StepKey; rows: [string, string, boolean?][] }[] = [
-    { k: 'basics', rows: [[t('sites.id'), d.id || '–', true], [t('sites.upstream'), d.upstream || '–', true], [t('sites.domains'), list(d.domains), true], [t('sites.lanOnly'), onOff(d.lanOnly)]] },
+    { k: 'basics', rows: [[t('sites.domains'), list(d.domains), true], [t('sites.upstream'), d.upstream || '–', true], [t('sites.id'), d.id || '–', true], [t('sites.lanOnly'), onOff(d.lanOnly)]] },
     { k: 'app', rows: [
       [t('sites.profile'), t(`sites.profile.${d.profile}`)], [t('sites.wafMode'), t(`sites.waf.${d.waf}`)],
+      [t('sites.methods'), EXTRA_METHODS.filter((m) => d.methods.includes(m)).join(', ') || t('wizard.none')],
       [t('sites.wafX'), WAF_SETS.filter((x) => d.wafSets.includes(x)).map((x) => t(x === 'nextjs' ? 'sites.wafSet.nextjs' : 'sites.wafSet.betterAuth')).join(', ') || t('wizard.none')],
       ...(clean(d.wafTextArgs).length ? [[t('sites.wafTextArgs'), list(d.wafTextArgs), true] as [string, string, boolean]] : []),
       ...(clean(d.wafRawBodyPaths).length ? [[t('sites.wafRawBody'), list(d.wafRawBodyPaths), true] as [string, string, boolean]] : []),
     ] },
     { k: 'login', rows: [
+      [t('sites.login'), t(`sites.login.${d.loginMode}`)],
+      ...(d.loginMode === 'all' && clean(d.loginFree).length ? [[t('sites.loginFree'), list(d.loginFree), true] as [string, string, boolean]] : []),
+      ...(d.loginMode === 'paths' ? [[t('sites.loginPaths'), list(d.loginPaths), true] as [string, string, boolean]] : []),
       [t('sites.authPaths'), list(d.authPaths), true], [t('sites.authFail'), clean(d.authPaths).length && d.authFail.length ? [...d.authFail].sort((a, b) => a - b).join(', ') : t('wizard.none'), true],
       [t('sites.botMode'), d.botMode === 'off' ? t('wizard.off') : `${t(`sites.botMode.${d.botMode}`)} · ${t('wizard.botTtl', { n: d.botTtlH })}`],
       ...(d.botMode !== 'off' && clean(d.botSkip).length ? [[t('sites.botSkip'), list(d.botSkip), true] as [string, string, boolean]] : []),

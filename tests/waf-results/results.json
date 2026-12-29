@@ -1,0 +1,756 @@
+{
+ "date": "2026-12-29",
+ "versions": {
+  "nginx": "1.30.9",
+  "modsecurity": "3.0.19",
+  "crs": "4.32.0"
+ },
+ "requests": {
+  "sqli/always-true": "query:fff form:fff json:fff multipart:fff path:pfp cookie:fff referer:fff agent:fff header:ppp",
+  "sqli/always-true-number": "query:fff form:fff json:fff multipart:fff path:pfp cookie:fff referer:ppp agent:fff header:ppp",
+  "sqli/comment": "query:pfp form:pfp json:pfp multipart:pfp path:ppp cookie:pfp referer:ppp agent:ppp header:ppp",
+  "sqli/union": "query:fff form:fff json:fff multipart:fff path:pfp cookie:fff referer:pfp agent:fff header:pfp",
+  "sqli/union-quoted": "query:fff form:fff json:fff multipart:fff path:pfp cookie:fff referer:fff agent:fff header:pfp",
+  "sqli/union-comments": "query:fff form:fff json:fff multipart:fff path:pfp cookie:fff referer:fff agent:fff header:pfp",
+  "sqli/sleep": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:ppp",
+  "sqli/pg-sleep": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:ppp",
+  "sqli/waitfor": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:ppp",
+  "sqli/drop": "query:fff form:fff json:fff multipart:fff path:pfp cookie:fff referer:pfp agent:fff header:pfp",
+  "sqli/error": "query:fff form:fff json:fff multipart:fff path:pfp cookie:fff referer:fff agent:fff header:ppp",
+  "sqli/schema": "query:fff form:fff json:fff multipart:fff path:pfp cookie:fff referer:fff agent:fff header:pfp",
+  "sqli/order-by": "query:fff form:fff json:fff multipart:fff path:pfp cookie:fff referer:fff agent:fff header:ppp",
+  "xss/script": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:fff",
+  "xss/script-src": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:fff",
+  "xss/mixed-case": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:fff",
+  "xss/img-onerror": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:fff",
+  "xss/svg-onload": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:fff",
+  "xss/attribute": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:fff",
+  "xss/js-string": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:ppp header:ppp",
+  "xss/js-link": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:ppp",
+  "xss/js-url": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:ppp",
+  "xss/iframe": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:ppp",
+  "xss/details": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:fff",
+  "xss/data-url": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:fff",
+  "files/passwd": "query:fff form:fff json:fff multipart:fff path:nnn cookie:fff referer:pfp agent:fff header:fff",
+  "files/passwd-encoded": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:ppp agent:fff header:fff",
+  "files/passwd-doubled": "query:fff form:fff json:fff multipart:fff path:pfp cookie:fff referer:pfp agent:pfp header:ppp",
+  "files/passwd-absolute": "query:fff form:fff json:fff multipart:fff path:pfp cookie:fff referer:pfp agent:pfp header:ppp",
+  "files/null-byte": "query:fff form:fff json:fff multipart:fff path:nnn cookie:fff referer:fff agent:fff header:fff",
+  "files/windows": "query:fff form:fff json:fff multipart:fff path:nnn cookie:fff referer:pfp agent:fff header:fff",
+  "files/environ": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:pfp agent:pfp header:ppp",
+  "files/env-file": "query:fff form:fff json:fff multipart:fff path:nnn cookie:ppp referer:ppp agent:fff header:fff",
+  "files/app-config": "query:fff form:fff json:fff multipart:fff path:nnn cookie:fff referer:pfp agent:fff header:fff",
+  "files/web-inf": "query:fff form:fff json:fff multipart:fff path:nnn cookie:fff referer:pfp agent:fff header:fff",
+  "files/php-filter": "query:fff form:fff json:fff multipart:fff path:pfp cookie:ppp referer:ppp agent:ppp header:ppp",
+  "files/remote": "query:fff form:fff json:fff multipart:fff path:pfp cookie:ppp referer:ppp agent:ppp header:ppp",
+  "command/semicolon": "query:fff form:fff json:fff multipart:fff path:nnn cookie:fff referer:pfp agent:pfp header:ppp",
+  "command/pipe": "query:ppp form:ppp json:ppp multipart:ppp path:ppp cookie:ppp referer:ppp agent:ppp header:ppp",
+  "command/and": "query:fff form:fff json:fff multipart:fff path:fff cookie:ppp referer:ppp agent:fff header:ppp",
+  "command/dollar": "query:fff form:fff json:fff multipart:fff path:fff cookie:ppp referer:ppp agent:pfp header:ppp",
+  "command/backtick": "query:pfp form:pfp json:pfp multipart:pfp path:ppp cookie:pfp referer:ppp agent:ppp header:ppp",
+  "command/newline": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:ppp agent:fff header:fff",
+  "command/ping": "query:fff form:fff json:fff multipart:fff path:nnn cookie:ppp referer:ppp agent:pfp header:ppp",
+  "command/download": "query:fff form:fff json:fff multipart:fff path:nnn cookie:ppp referer:ppp agent:ppp header:ppp",
+  "command/reverse-shell": "query:fff form:fff json:fff multipart:fff path:nnn cookie:ppp referer:ppp agent:pfp header:ppp",
+  "command/windows": "query:fff form:fff json:fff multipart:fff path:nnn cookie:ppp referer:ppp agent:pfp header:ppp",
+  "command/powershell": "query:fff form:fff json:fff multipart:fff path:fff cookie:ppp referer:ppp agent:ppp header:ppp",
+  "command/shellshock": "query:fff form:fff json:fff multipart:fff path:ppp cookie:ppp referer:ppp agent:fff header:fff",
+  "code/php": "query:fff form:fff json:fff multipart:fff path:fff cookie:ppp referer:ppp agent:fff header:fff",
+  "code/php-short": "query:fff form:fff json:fff multipart:fff path:fff cookie:ppp referer:ppp agent:fff header:fff",
+  "code/php-eval": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:ppp agent:ppp header:ppp",
+  "code/php-object": "query:fff form:fff json:fff multipart:fff path:ppp cookie:pfp referer:ppp agent:fff header:fff",
+  "code/java-object": "query:pfp form:pfp json:pfp multipart:pfp path:pfp cookie:ppp referer:ppp agent:ppp header:ppp",
+  "code/java-runtime": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:fff",
+  "code/spring": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:fff",
+  "code/ognl": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:fff",
+  "code/node": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:ppp agent:ppp header:ppp",
+  "code/prototype": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:ppp agent:ppp header:ppp",
+  "code/python": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:ppp agent:ppp header:ppp",
+  "code/jsp": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:ppp agent:ppp header:ppp",
+  "code/upload-php": "-:fff",
+  "template/braces": "query:fff form:fff json:fff multipart:fff path:pfp cookie:fff",
+  "template/dollar": "query:fff form:fff json:fff multipart:fff path:fff cookie:ppp",
+  "template/hash": "query:fff form:fff json:fff multipart:fff path:ppp cookie:fff",
+  "template/erb": "query:fff form:fff json:fff multipart:fff path:ppp cookie:fff",
+  "template/config": "query:fff form:fff json:fff multipart:fff path:pfp cookie:fff",
+  "template/python-classes": "query:fff form:fff json:fff multipart:fff path:pfp cookie:fff",
+  "template/python-popen": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff",
+  "template/freemarker": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff",
+  "template/twig": "query:fff form:fff json:fff multipart:fff path:pfp cookie:fff",
+  "nosql/or-string": "query:pfp form:pfp json:pfp multipart:pfp",
+  "nosql/where": "query:fff form:fff json:fff multipart:fff",
+  "nosql/operator-text": "query:fff form:fff json:fff multipart:fff",
+  "nosql/operator-query": "-:fff",
+  "nosql/operator-form": "-:fff",
+  "nosql/operator-json": "-:fff",
+  "nosql/regex-json": "-:fff",
+  "nosql/where-json": "-:fff",
+  "ssrf/metadata": "query:fff form:fff json:fff multipart:fff",
+  "ssrf/metadata-name": "query:fff form:fff json:fff multipart:fff",
+  "ssrf/loopback": "query:fff form:fff json:fff multipart:fff",
+  "ssrf/localhost": "query:fff form:fff json:fff multipart:fff",
+  "ssrf/loopback-v6": "query:fff form:fff json:fff multipart:fff",
+  "ssrf/decimal": "query:fff form:fff json:fff multipart:fff",
+  "ssrf/hex": "query:pfp form:pfp json:pfp multipart:pfp",
+  "ssrf/private": "query:fff form:fff json:fff multipart:fff",
+  "ssrf/gopher": "query:fff form:fff json:fff multipart:fff",
+  "ssrf/dict": "query:pfp form:pfp json:pfp multipart:pfp",
+  "ssrf/file": "query:fff form:fff json:fff multipart:fff",
+  "xxe/file": "-:fff",
+  "xxe/http": "-:fff",
+  "xxe/metadata": "-:fff",
+  "xxe/parameter": "-:fff",
+  "xxe/public": "-:fff",
+  "xxe/dtd": "-:ppp",
+  "xxe/expansion": "-:fff",
+  "xxe/xinclude": "-:fff",
+  "xxe/soap": "-:fff",
+  "xxe/form": "-:fff",
+  "xxe/svg": "-:ppp",
+  "lookup/ldap": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:fff",
+  "lookup/dns": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:fff",
+  "lookup/rmi": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:fff",
+  "lookup/lower": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:fff",
+  "lookup/default": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff referer:fff agent:fff header:fff",
+  "lookup/env": "query:fff form:fff json:fff multipart:fff path:fff cookie:ppp referer:ppp agent:pfp header:ppp",
+  "lookup/sys": "query:fff form:fff json:fff multipart:fff path:fff cookie:ppp referer:ppp agent:pfp header:ppp",
+  "headers/set-cookie": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff",
+  "headers/location": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff",
+  "headers/split": "query:fff form:fff json:fff multipart:fff path:fff cookie:fff",
+  "headers/mail": "query:pfp form:pfp json:pfp multipart:pfp path:fff cookie:fff",
+  "headers/original-url": "-:ccc",
+  "headers/rewrite-url": "-:ccc",
+  "headers/method-override": "-:fff",
+  "headers/forwarded-for": "-:ccc",
+  "headers/real-ip": "-:ccc",
+  "headers/forwarded-host": "-:ccc",
+  "headers/middleware": "-:fff",
+  "headers/proxy": "-:fff",
+  "protocol/smuggling": "-:nnn",
+  "protocol/two-lengths": "-:nnn",
+  "protocol/encoding-unknown": "-:nnn",
+  "protocol/space-colon": "-:nnn",
+  "protocol/no-host": "-:nnn",
+  "protocol/two-hosts": "-:nnn",
+  "protocol/other-host": "-:nnn",
+  "protocol/ip-host": "-:nnn",
+  "protocol/absolute": "-:nnn",
+  "protocol/null-path": "-:nnn",
+  "protocol/dots-path": "-:nnn",
+  "protocol/dots-path-encoded": "-:nnn",
+  "protocol/segment-parameter": "-:nnn",
+  "protocol/bad-percent": "-:ppp",
+  "protocol/get-body": "-:fff",
+  "protocol/odd-type": "-:fff",
+  "protocol/charset": "-:fff",
+  "protocol/json-as-form": "-:fff",
+  "protocol/boundary": "-:fff",
+  "protocol/ranges": "-:ppp",
+  "protocol/long-field": "-:ppp",
+  "methods/TRACE": "-:nnn",
+  "methods/TRACK": "-:fff",
+  "methods/CONNECT": "-:nnn",
+  "methods/DEBUG": "-:fff",
+  "methods/PUT": "-:fff",
+  "methods/PATCH": "-:fff",
+  "methods/DELETE": "-:fff",
+  "methods/PROPFIND": "-:fff",
+  "methods/MKCOL": "-:fff",
+  "methods/MOVE": "-:fff",
+  "methods/SEARCH": "-:fff",
+  "methods/PURGE": "-:fff",
+  "methods/lower-case": "-:nnn",
+  "methods/CORDONTEST": "-:fff",
+  "probes/git": "-:nnn",
+  "probes/svn": "-:nnn",
+  "probes/env": "-:nnn",
+  "probes/env-prod": "-:nnn",
+  "probes/env-deep": "-:nnn",
+  "probes/aws": "-:nnn",
+  "probes/ssh": "-:nnn",
+  "probes/ssh-root": "-:ppn",
+  "probes/npmrc": "-:ffn",
+  "probes/htpasswd": "-:ffn",
+  "probes/git-credentials": "-:nnn",
+  "probes/compose": "-:ffn",
+  "probes/ds-store": "-:nnn",
+  "probes/sql-dump": "-:nnn",
+  "probes/archive": "-:ppp",
+  "probes/php-backup": "-:nnn",
+  "probes/wp-login": "-:nnn",
+  "probes/wp-admin": "-:nnn",
+  "probes/xmlrpc": "-:nnn",
+  "probes/phpmyadmin": "-:nnn",
+  "probes/phpunit": "-:nnn",
+  "probes/actuator": "-:nnn",
+  "probes/server-status": "-:nnn",
+  "probes/cgi": "-:nnn",
+  "probes/web-config": "-:fff",
+  "probes/pprof": "-:ppp",
+  "probes/tomcat": "-:nnn",
+  "probes/log": "-:fff",
+  "scanners/sqlmap": "-:ffn",
+  "scanners/nikto": "-:ffn",
+  "scanners/nmap": "-:ffn",
+  "scanners/masscan": "-:ffn",
+  "scanners/nuclei": "-:ffn",
+  "scanners/gobuster": "-:ffn",
+  "scanners/dirbuster": "-:ffn",
+  "scanners/ffuf": "-:ffn",
+  "scanners/feroxbuster": "-:ffn",
+  "scanners/wpscan": "-:ffn",
+  "scanners/acunetix": "-:ffn",
+  "scanners/nessus": "-:ffn",
+  "scanners/openvas": "-:ffn",
+  "scanners/w3af": "-:ffn",
+  "scanners/zgrab": "-:ffn",
+  "scanners/havij": "-:ffn",
+  "scanners/hydra": "-:ppp",
+  "scanners/whatweb": "-:ffn",
+  "ok-names/obrien": "query:ppp form:ppp json:ppp multipart:ppp",
+  "ok-names/dangelo": "form:ppp json:ppp",
+  "ok-names/ngugi": "form:pfp json:pfp",
+  "ok-names/company": "query:ppp form:ppp json:ppp multipart:ppp",
+  "ok-names/mail-plus": "query:ppp form:ppp",
+  "ok-names/phone": "query:ppp form:ppp",
+  "ok-names/iban": "form:pfp json:pfp",
+  "ok-names/windows-path": "form:pfp json:pfp",
+  "ok-names/password": "form:pfp json:pfp",
+  "ok-names/cron": "form:pfp json:pfp",
+  "ok-names/version": "form:pfp json:pfp",
+  "ok-languages/german": "query:ppp form:ppp json:ppp multipart:ppp",
+  "ok-languages/french": "form:pfp json:pfp",
+  "ok-languages/spanish": "form:ppp json:ppp",
+  "ok-languages/italian": "form:pfp json:pfp",
+  "ok-languages/polish": "form:ppp json:ppp",
+  "ok-languages/turkish": "form:pfp json:pfp",
+  "ok-languages/greek": "form:ppp json:ppp",
+  "ok-languages/russian": "query:pfp form:pfp",
+  "ok-languages/arabic": "form:ppp json:ppp",
+  "ok-languages/hebrew": "form:ppp json:ppp",
+  "ok-languages/chinese": "query:ppp form:ppp",
+  "ok-languages/japanese": "form:ppp json:ppp",
+  "ok-languages/korean": "form:ppp json:ppp",
+  "ok-languages/emoji": "query:ppp form:ppp json:ppp multipart:ppp",
+  "ok-prose/select-from": "query:pfp form:pfp json:pfp multipart:pfp",
+  "ok-prose/union": "form:pfp json:pfp",
+  "ok-prose/delete": "form:ppp json:ppp",
+  "ok-prose/or-and": "query:pfp form:pfp",
+  "ok-prose/whats": "query:ppp form:ppp",
+  "ok-prose/quote-dash": "form:pfp json:pfp",
+  "ok-prose/script-word": "form:fff json:fff",
+  "ok-prose/cat-command": "form:ppp json:ppp",
+  "ok-prose/math": "form:pfp json:pfp",
+  "ok-prose/cplusplus": "query:pfp",
+  "ok-prose/fraction": "form:ppp json:ppp",
+  "ok-prose/long": "form:ppp json:ppp",
+  "ok-code/javascript": "form:fff json:fff",
+  "ok-code/sql": "form:pfp json:pfp",
+  "ok-code/html": "form:pfp json:pfp",
+  "ok-code/shell": "form:pfp json:pfp",
+  "ok-code/python": "form:fff json:fff",
+  "ok-code/css": "form:pfp json:pfp",
+  "ok-code/markdown": "form:pfp json:pfp",
+  "ok-code/trace": "form:pfp json:pfp",
+  "ok-code/config": "form:fff json:fff",
+  "ok-code/mail-template": "form:fff json:fff",
+  "ok-code/regex": "form:ppp json:ppp",
+  "ok-code/diff": "form:fff json:fff",
+  "ok-data/json-field": "query:pfp form:pfp",
+  "ok-data/return-url": "query:ppp form:ppp",
+  "ok-data/link-external": "form:pfp json:pfp",
+  "ok-data/jwt-field": "query:ppp form:ppp",
+  "ok-data/base64": "form:fff json:fff",
+  "ok-data/graphql": "-:fff",
+  "ok-data/nested": "-:pfp",
+  "ok-data/big-list": "-:ppp",
+  "ok-data/webhook": "-:pfp",
+  "ok-data/xml": "-:ppp",
+  "ok-data/saml": "-:ppp",
+  "ok-data/odata": "-:fff",
+  "ok-data/fields": "-:pfp",
+  "ok-clients/many-fields": "-:ppp",
+  "ok-clients/empty-post": "-:ppp",
+  "ok-clients/upload-image": "-:ppp",
+  "ok-clients/upload-pdf": "-:ppp",
+  "ok-clients/upload-csv": "-:ppp",
+  "ok-clients/upload-apostrophe": "-:fff",
+  "ok-clients/oauth": "-:pfp",
+  "ok-clients/cookies": "-:pfp",
+  "ok-clients/bearer": "-:ppp",
+  "ok-clients/path-unicode": "-:ppp",
+  "ok-clients/path-apostrophe": "-:ppp",
+  "ok-clients/path-space": "-:ppp",
+  "ok-clients/path-words": "-:ppp",
+  "ok-clients/path-dots": "-:ppp",
+  "ok-clients/search-page": "-:pfp",
+  "ok-clients/head": "-:ppp",
+  "ok-clients/preflight": "-:ppp",
+  "ok-clients/range": "-:ppp",
+  "ok-clients/websocket": "-:ppp",
+  "ok-clients/curl": "-:ppp",
+  "ok-clients/python": "-:ppp",
+  "ok-clients/search-engine": "-:ppp",
+  "ok-clients/no-agent": "-:ppp",
+  "ok-clients/no-accept": "-:ppp"
+ },
+ "rules": {
+  "default": {
+   "ok-prose/script-word@form": [
+    "941390"
+   ],
+   "ok-prose/script-word@json": [
+    "941390"
+   ],
+   "ok-code/javascript@form": [
+    "934100",
+    "941390"
+   ],
+   "ok-code/javascript@json": [
+    "934100",
+    "941390"
+   ],
+   "ok-code/python@form": [
+    "932370"
+   ],
+   "ok-code/python@json": [
+    "932370"
+   ],
+   "ok-code/config@form": [
+    "930120"
+   ],
+   "ok-code/config@json": [
+    "930120"
+   ],
+   "ok-code/mail-template@form": [
+    "932130",
+    "933135"
+   ],
+   "ok-code/mail-template@json": [
+    "932130",
+    "933135"
+   ],
+   "ok-code/diff@form": [
+    "930120"
+   ],
+   "ok-code/diff@json": [
+    "930120"
+   ],
+   "ok-data/base64@form": [
+    "932235",
+    "932260",
+    "934170",
+    "941130",
+    "941170"
+   ],
+   "ok-data/base64@json": [
+    "932235",
+    "932260",
+    "934170",
+    "941130",
+    "941170"
+   ],
+   "ok-data/graphql@-": [
+    "942290"
+   ],
+   "ok-data/odata@-": [
+    "942290"
+   ],
+   "ok-clients/upload-apostrophe@-": [
+    "920120"
+   ]
+  },
+  "strict": {
+   "ok-names/ngugi@form": [
+    "932240"
+   ],
+   "ok-names/ngugi@json": [
+    "932240"
+   ],
+   "ok-names/iban@form": [
+    "942440"
+   ],
+   "ok-names/iban@json": [
+    "942440"
+   ],
+   "ok-names/windows-path@form": [
+    "932240"
+   ],
+   "ok-names/windows-path@json": [
+    "932240"
+   ],
+   "ok-names/password@form": [
+    "942300",
+    "942370",
+    "942430"
+   ],
+   "ok-names/password@json": [
+    "942300",
+    "942370",
+    "942430"
+   ],
+   "ok-names/cron@form": [
+    "932200",
+    "942440"
+   ],
+   "ok-names/cron@json": [
+    "932200",
+    "942440"
+   ],
+   "ok-names/version@form": [
+    "942120",
+    "942131",
+    "942134"
+   ],
+   "ok-names/version@json": [
+    "942120",
+    "942131",
+    "942134"
+   ],
+   "ok-languages/french@form": [
+    "942200"
+   ],
+   "ok-languages/french@json": [
+    "942200"
+   ],
+   "ok-languages/italian@form": [
+    "942200"
+   ],
+   "ok-languages/italian@json": [
+    "942200"
+   ],
+   "ok-languages/turkish@form": [
+    "942200"
+   ],
+   "ok-languages/turkish@json": [
+    "942200"
+   ],
+   "ok-languages/russian@query": [
+    "942120"
+   ],
+   "ok-languages/russian@form": [
+    "942120"
+   ],
+   "ok-prose/select-from@query": [
+    "942200",
+    "942260",
+    "942480"
+   ],
+   "ok-prose/select-from@form": [
+    "942200",
+    "942260",
+    "942480"
+   ],
+   "ok-prose/select-from@json": [
+    "942200",
+    "942260",
+    "942480"
+   ],
+   "ok-prose/select-from@multipart": [
+    "942200",
+    "942260",
+    "942480"
+   ],
+   "ok-prose/union@form": [
+    "942380"
+   ],
+   "ok-prose/union@json": [
+    "942380"
+   ],
+   "ok-prose/or-and@query": [
+    "942390",
+    "942400"
+   ],
+   "ok-prose/or-and@form": [
+    "942390",
+    "942400"
+   ],
+   "ok-prose/quote-dash@form": [
+    "942180",
+    "942300",
+    "942440",
+    "942520"
+   ],
+   "ok-prose/quote-dash@json": [
+    "942180",
+    "942300",
+    "942440",
+    "942520"
+   ],
+   "ok-prose/script-word@form": [
+    "941390"
+   ],
+   "ok-prose/script-word@json": [
+    "941390"
+   ],
+   "ok-prose/math@form": [
+    "942120",
+    "942131",
+    "942134"
+   ],
+   "ok-prose/math@json": [
+    "942120",
+    "942131",
+    "942134"
+   ],
+   "ok-prose/cplusplus@query": [
+    "942440"
+   ],
+   "ok-code/javascript@form": [
+    "932240",
+    "934100",
+    "941390",
+    "942150",
+    "942410",
+    "942430"
+   ],
+   "ok-code/javascript@json": [
+    "932240",
+    "934100",
+    "941390",
+    "942150",
+    "942410",
+    "942430"
+   ],
+   "ok-code/sql@form": [
+    "942180",
+    "942200",
+    "942260",
+    "942380",
+    "942480"
+   ],
+   "ok-code/sql@json": [
+    "942180",
+    "942200",
+    "942260",
+    "942380",
+    "942480"
+   ],
+   "ok-code/html@form": [
+    "931130",
+    "932200",
+    "941150",
+    "941320",
+    "942131",
+    "942134",
+    "942200",
+    "942430",
+    "942520"
+   ],
+   "ok-code/html@json": [
+    "931130",
+    "932200",
+    "941150",
+    "941320",
+    "942131",
+    "942134",
+    "942200",
+    "942430",
+    "942520"
+   ],
+   "ok-code/shell@form": [
+    "932236",
+    "942120"
+   ],
+   "ok-code/shell@json": [
+    "932236",
+    "942120"
+   ],
+   "ok-code/python@form": [
+    "932370"
+   ],
+   "ok-code/python@json": [
+    "932370"
+   ],
+   "ok-code/css@form": [
+    "942131",
+    "942134",
+    "942440"
+   ],
+   "ok-code/css@json": [
+    "942131",
+    "942134",
+    "942440"
+   ],
+   "ok-code/markdown@form": [
+    "932200",
+    "942330",
+    "942370",
+    "942430",
+    "942440",
+    "942520"
+   ],
+   "ok-code/markdown@json": [
+    "932200",
+    "942330",
+    "942370",
+    "942430",
+    "942440",
+    "942520"
+   ],
+   "ok-code/trace@form": [
+    "932371",
+    "942430"
+   ],
+   "ok-code/trace@json": [
+    "932371",
+    "942430"
+   ],
+   "ok-code/config@form": [
+    "930120"
+   ],
+   "ok-code/config@json": [
+    "930120"
+   ],
+   "ok-code/mail-template@form": [
+    "932130",
+    "933135",
+    "941380"
+   ],
+   "ok-code/mail-template@json": [
+    "932130",
+    "933135",
+    "941380"
+   ],
+   "ok-code/diff@form": [
+    "930120",
+    "942440"
+   ],
+   "ok-code/diff@json": [
+    "930120",
+    "942440"
+   ],
+   "ok-data/json-field@query": [
+    "942200",
+    "942340",
+    "942370",
+    "942430"
+   ],
+   "ok-data/json-field@form": [
+    "942200",
+    "942340",
+    "942370",
+    "942430"
+   ],
+   "ok-data/link-external@form": [
+    "931130"
+   ],
+   "ok-data/link-external@json": [
+    "931130"
+   ],
+   "ok-data/base64@form": [
+    "932235",
+    "932260",
+    "932236",
+    "934170",
+    "941130",
+    "941170"
+   ],
+   "ok-data/base64@json": [
+    "932235",
+    "932260",
+    "932236",
+    "934170",
+    "941130",
+    "941170"
+   ],
+   "ok-data/graphql@-": [
+    "932236",
+    "942290",
+    "942200",
+    "942430"
+   ],
+   "ok-data/nested@-": [
+    "931130"
+   ],
+   "ok-data/webhook@-": [
+    "931130"
+   ],
+   "ok-data/odata@-": [
+    "942290",
+    "942370"
+   ],
+   "ok-data/fields@-": [
+    "932236"
+   ],
+   "ok-clients/upload-apostrophe@-": [
+    "920120",
+    "920121"
+   ],
+   "ok-clients/oauth@-": [
+    "931130"
+   ],
+   "ok-clients/cookies@-": [
+    "942200"
+   ],
+   "ok-clients/search-page@-": [
+    "932236"
+   ]
+  },
+  "optional": {
+   "ok-prose/script-word@form": [
+    "941390"
+   ],
+   "ok-prose/script-word@json": [
+    "941390"
+   ],
+   "ok-code/javascript@form": [
+    "934100",
+    "941390"
+   ],
+   "ok-code/javascript@json": [
+    "934100",
+    "941390"
+   ],
+   "ok-code/python@form": [
+    "932370"
+   ],
+   "ok-code/python@json": [
+    "932370"
+   ],
+   "ok-code/config@form": [
+    "930120"
+   ],
+   "ok-code/config@json": [
+    "930120"
+   ],
+   "ok-code/mail-template@form": [
+    "932130",
+    "933135"
+   ],
+   "ok-code/mail-template@json": [
+    "932130",
+    "933135"
+   ],
+   "ok-code/diff@form": [
+    "930120"
+   ],
+   "ok-code/diff@json": [
+    "930120"
+   ],
+   "ok-data/base64@form": [
+    "932235",
+    "932260",
+    "934170",
+    "941130",
+    "941170"
+   ],
+   "ok-data/base64@json": [
+    "932235",
+    "932260",
+    "934170",
+    "941130",
+    "941170"
+   ],
+   "ok-data/graphql@-": [
+    "942290"
+   ],
+   "ok-data/odata@-": [
+    "942290"
+   ],
+   "ok-clients/upload-apostrophe@-": [
+    "920120"
+   ]
+  }
+ }
+}

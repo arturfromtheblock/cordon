@@ -9,6 +9,7 @@ import { body, errorResponse, fail, refusalCode, str } from '@/lib/route-input';
 import { stepUp } from '@/lib/user-routes';
 import { getT } from '@/lib/i18n/server';
 import type { Translate } from '@/lib/messages';
+import { passMailSettings } from '@/lib/app-login-server';
 
 const LABEL = 'Invitation settings saved';
 type SmtpInput = Partial<SmtpSettings> & { password?: string };
@@ -60,7 +61,9 @@ export async function POST(req: Request) {
   try {
     saveInviteSettings({ delivery, smtp });
     audit(u.email, LABEL, null, null, true, delivery);
-    return Response.json({ ok: true, settings: readInviteSettings() });
+    // the sign-in in front of apps sends with the same server
+    const warning = smtp ? await passMailSettings(u.email) : null;
+    return Response.json({ ok: true, settings: readInviteSettings(), ...(warning ? { warning } : {}) });
   } catch (e) {
     audit(u.email, LABEL, null, null, false, refusalCode(e));
     return errorResponse(e, 'settings/invites', t);

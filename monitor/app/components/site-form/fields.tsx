@@ -2,12 +2,15 @@
 // The settings of one site, one component each: the edit form (components/SiteForm.tsx) and the new-site wizard
 // (components/SiteWizard.tsx) lay them out differently but share every input, rule hint and info button.
 import type { ReactNode } from 'react';
+import Link from 'next/link';
 import { AUTH_FAIL_CODES } from '@/lib/auth-fail';
+import { EXTRA_METHODS } from '@/lib/site-methods';
 import { FRAME_MODES, MAX_WAF_ARGS, MAX_WAF_PATHS, WAF_SETS } from '@/lib/waf-sets';
 import { isoDay, targetParts } from '@/lib/waf-exception';
 import { BOT_MODES, BOT_TTL_H, MAX_BOT_SKIP } from '@/lib/bot-check';
 import type { BotState } from '@/lib/ua-rules-run';
 import { KIND_DEFAULTS, clean, type Draft, type SpecialDraft } from '@/lib/site-draft';
+import { MAX_LOGIN_PATHS, uncoveredDomain, type LoginAddress } from '@/lib/site-login';
 import { useT } from '@/lib/i18n/client';
 import { Seg } from '../Seg';
 import { NavIcon } from '../NavIcon';
@@ -193,6 +196,35 @@ export function AuthFailField({ d, set, err, f }: FP) {
   );
 }
 
+/** what the site form knows about the app sign-in. switchedOn: the service exists on the server and stays; running: it answers (null: not known) */
+export interface LoginHint { switchedOn: boolean; running: boolean | null; addresses: LoginAddress[] }
+
+/** sign-in in front of the site (Settings › App sign-in): off until that is set up */
+export function LoginField({ d, set, err, f, login }: FP & { login: LoginHint | null }) {
+  const { t } = useT();
+  const off = d.loginMode === 'off';
+  const ready = !!login?.switchedOn && login.addresses.some((a) => a.enabled);
+  const open = !off && login ? uncoveredDomain(clean(d.domains).map((x) => x.toLowerCase()), login.addresses) : null;
+  const items = (['off', 'all', 'paths'] as const).map((k) => ({ key: k, label: t(`sites.login.${k}`), current: d.loginMode === k, disabled: !ready && off && k !== 'off', onClick: () => set({ loginMode: k }) }));
+  return (
+    <div className="field" role="group" aria-labelledby={f('lg-l')}>
+      <span><span id={f('lg-l')}>{t('sites.login')}</span><InfoTip k="login" name={t('sites.login')} /></span>
+      {ready || !off ? <Seg label={t('sites.login')} items={items} /> : null}
+      <span className="small faint">{ready || !off ? t(`sites.loginHelp.${d.loginMode}`) : <>{t('sites.loginNotReady')} <Link href="/settings?tab=apps">{t('sites.loginSetup')}</Link></>}</span>
+      {open ? <span className="note small" role="status">{t('siteErr.loginUncovered', { host: open })}</span> : null}
+      {!off && login?.running === false ? <span className="note small" role="status">{t('sites.loginNotRunning')}</span> : null}
+      {d.loginMode === 'all' ? (
+        <ListField id={f('lgf')} label={t('sites.loginFree')} help={t('sites.loginFreeHelp')} items={d.loginFree} onChange={(v) => set({ loginFree: v })}
+          placeholder="/api/status" max={MAX_LOGIN_PATHS} err={err} field="login" mono />
+      ) : d.loginMode === 'paths' ? (
+        <ListField id={f('lgp')} label={t('sites.loginPaths')} help={t('sites.loginPathsHelp')} items={d.loginPaths} onChange={(v) => set({ loginPaths: v })}
+          placeholder="/admin" max={MAX_LOGIN_PATHS} err={err} field="login" mono />
+      ) : <FieldErr err={err} field="login" />}
+      {off ? null : <span className="small faint">{t('sites.loginPeople')}</span>}
+    </div>
+  );
+}
+
 /** response headers the edge adds for this site: heading + help */
 export function HeadersIntro({ f }: Pick<FP, 'f'>) {
   const { t } = useT();
@@ -228,6 +260,28 @@ export function HeaderToggles({ d, set, err, f }: FP) {
       <Toggle id={f('hd-nc')} on={d.htmlNoCache} onChange={() => set({ htmlNoCache: !d.htmlNoCache })} title={t('sites.htmlNoCache')}
         help={t('sites.htmlNoCacheHelp')} info={<InfoTip k="htmlNoCache" name={t('sites.htmlNoCache')} />} invalid={bad(err, 'htmlNoCache')} />
       <FieldErr err={err} field="htmlNoCache" />
+    </div>
+  );
+}
+
+/** request methods on top of GET, HEAD, POST and OPTIONS. refused: what the firewall turned away lately (text from the server) */
+export function MethodsField({ d, set, err, f, refused = null }: FP & { refused?: string | null }) {
+  const { t } = useT();
+  return (
+    <div className="field" role="group" aria-labelledby={f('mt-l')}>
+      <span><span id={f('mt-l')}>{t('sites.methods')}</span><InfoTip k="methods" name={t('sites.methods')} /></span>
+      <span className="small faint">{t(d.waf === 'on' ? 'sites.methodsHelp' : d.waf === 'detect' ? 'sites.methodsDetect' : 'sites.methodsOff')}</span>
+      <div className="code-picks">
+        {EXTRA_METHODS.map((m) => (
+          <label key={m} className="code-pick" htmlFor={f(`mt-${m}`)}>
+            <input id={f(`mt-${m}`)} type="checkbox" checked={d.methods.includes(m)} aria-invalid={bad(err, 'methods')}
+              onChange={() => set({ methods: d.methods.includes(m) ? d.methods.filter((x) => x !== m) : [...d.methods, m] })} />
+            <span className="mono">{m}</span>
+          </label>
+        ))}
+      </div>
+      {refused && d.waf === 'on' ? <span className="small muted">{refused}</span> : null}
+      <FieldErr err={err} field="methods" />
     </div>
   );
 }

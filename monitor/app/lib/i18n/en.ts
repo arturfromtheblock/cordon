@@ -16,6 +16,10 @@ import { enVulns } from './parts/vulns.en.ts';
 import { enDetect } from './parts/detect.en.ts';
 import { enLogin } from './parts/login.en.ts';
 import { enForward } from './parts/forward.en.ts';
+import { enNets } from './parts/nets.en.ts';
+import { enDns } from './parts/dns.en.ts';
+import { enAppLogin } from './parts/applogin.en.ts';
+import { enSetup } from './parts/setup.en.ts';
 
 const core = {
   // formatters (lib/format.ts)
@@ -121,6 +125,6 @@ const core = {
   'language.unknown': 'Unknown language',
 } as const;
 
-export const en = { ...core, ...enA, ...enB, ...enC, ...enSites, ...enDemo, ...enNotify, ...enUa, ...enBp, ...enSiteInfo, ...enFailover, ...enBackup, ...enWaf, ...enVulns, ...enDetect, ...enLogin, ...enForward } as const;
+export const en = { ...core, ...enA, ...enB, ...enC, ...enSites, ...enDemo, ...enNotify, ...enUa, ...enBp, ...enSiteInfo, ...enFailover, ...enBackup, ...enWaf, ...enVulns, ...enDetect, ...enLogin, ...enForward, ...enNets, ...enDns, ...enSetup, ...enAppLogin } as const;
 
 export type TKey = keyof typeof en;

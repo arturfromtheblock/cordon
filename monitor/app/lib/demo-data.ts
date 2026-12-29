@@ -176,8 +176,12 @@ const ATTACKS: readonly Attack[] = [
   { method: 'GET', site: 'shop', uri: '/index.php?s=/Index/%5Cthink%5Capp/invokefunction&function=call_user_func_array&vars[0]=md5&vars[1][]=1', hits: [['933160', 'PHP Injection Attack: High-Risk PHP Function Call Found', '2', 'Matched Data: call_user_func_array found within ARGS:function: call_user_func_array', null]] },
   { method: 'GET', site: 'app', uri: '/', ua: 'sqlmap/1.8.11#stable (https://sqlmap.org)', hits: [['913100', 'Found User-Agent associated with security scanner', '2', 'Matched Data: sqlmap found within REQUEST_HEADERS:User-Agent: sqlmap/1.8.11#stable (https://sqlmap.org)', null]] },
   { method: 'GET', site: 'shop', uri: '/login', ua: 'Mozilla/5.0 (compatible; Nuclei - Open-source project (github.com/projectdiscovery/nuclei))', hits: [['913100', 'Found User-Agent associated with security scanner', '2', 'Matched Data: nuclei found within REQUEST_HEADERS:User-Agent: mozilla/5.0 (compatible; nuclei - open-source project (github.com/projectdiscovery/nuclei))', null]] },
+  // methods the sites do not allow (hint in the site form)
+  { method: 'PUT', site: 'app', uri: '/api/orders/1042', hits: [['911100', 'Method is not allowed by policy', '2', 'PUT', null]] },
+  { method: 'DELETE', site: 'app', uri: '/api/orders/1042', hits: [['911100', 'Method is not allowed by policy', '2', 'DELETE', null]] },
+  { method: 'DELETE', site: 'api', uri: '/v1/products/77', hits: [['911100', 'Method is not allowed by policy', '2', 'DELETE', null]] },
 ];
-const ATTACKS_W = new Weighted(ATTACKS.map((a, i) => [a, [9, 5, 3, 6, 3, 6, 3, 2, 4, 3, 2][i]] as const));
+const ATTACKS_W = new Weighted(ATTACKS.map((a, i) => [a, [9, 5, 3, 6, 3, 6, 3, 2, 4, 3, 2, 3, 1, 2][i]] as const));
 const NUMERIC_HOST: Hit = ['920350', 'Host header is a numeric IP address', '4', `Matched Data: ${DEMO_CORDON_IP} found within REQUEST_HEADERS:Host: ${DEMO_CORDON_IP}`, null];
 const NO_UA: Hit = ['920320', 'Missing User Agent Header', '5', null, null];
 
@@ -188,17 +192,21 @@ export function demoSites(now: number): Site[] {
     { id: 'app', enabled: true, domains: ['app.example.com'], upstream: 'app:3000', profile: 'nextjs', waf: 'on', maxBodyMB: 25, cert: 'own',
       authPaths: ['/login', '/api/auth'], authFail: [401, 403], hiddenPaths: ['/api/health'], healthPath: '/', wafSets: ['nextjs'], wafTextArgs: ['q'], wafRawBodyPaths: [],
       wafExceptions: [{ rule: '942100', path: '/api/reports', target: 'ARGS:range', msg: 'SQL Injection Attack Detected via libinjection', by: 'demo@example.com', at: iso(now - 2 * 86400000) }],
-      headers: { frame: 'deny', noindex: true, permissions: true }, special: [{ path: '/api/upload', kind: 'upload', maxBodyMB: 512, timeoutS: 600 }, { path: '/api/hooks/*', kind: 'webhook', maxBodyMB: 1, timeoutS: 30 }],
+      methods: [], headers: { frame: 'deny', noindex: true, permissions: true }, special: [{ path: '/api/upload', kind: 'upload', maxBodyMB: 512, timeoutS: 600 }, { path: '/api/hooks/*', kind: 'webhook', maxBodyMB: 1, timeoutS: 30 }],
       uaRules: true, botCheck: { mode: 'off', ttlH: 24, skipPaths: [] }, lanOnly: false, htmlNoCache: false,
-      ingest: null, updated: iso(now - 9 * 86400000), updatedBy: 'demo@example.com' },
+      login: null, ingest: null, updated: iso(now - 9 * 86400000), updatedBy: 'demo@example.com' },
     { id: 'shop', enabled: true, domains: ['shop.example.com', 'www.example.com'], upstream: 'shop:8080', profile: 'generic', waf: 'detect', maxBodyMB: 10, cert: 'shared',
-      authPaths: ['/account/login'], authFail: [401, 422], hiddenPaths: ['/admin'], healthPath: '/', wafSets: [], wafTextArgs: ['search'], wafRawBodyPaths: [], wafExceptions: [], headers: { frame: 'app', noindex: true, permissions: false }, special: [],
-      uaRules: true, botCheck: { mode: 'suspicious', ttlH: 24, skipPaths: ['/api/webhook/*', '/feed.xml'] }, lanOnly: true, htmlNoCache: false, ingest: null, updated: iso(now - 6 * 86400000), updatedBy: 'demo@example.com' },
+      authPaths: ['/account/login'], authFail: [401, 422], hiddenPaths: ['/admin'], healthPath: '/', wafSets: [], wafTextArgs: ['search'], wafRawBodyPaths: [], wafExceptions: [], methods: [], headers: { frame: 'app', noindex: true, permissions: false }, special: [],
+      uaRules: true, botCheck: { mode: 'suspicious', ttlH: 24, skipPaths: ['/api/webhook/*', '/feed.xml'] }, lanOnly: true, htmlNoCache: false, login: { mode: 'all', free: ['/feed.xml'] }, ingest: null, updated: iso(now - 6 * 86400000), updatedBy: 'demo@example.com' },
     { id: 'api', enabled: true, domains: ['api.example.com'], upstream: 'api:8000', profile: 'generic', waf: 'on', maxBodyMB: 4, cert: 'shared',
-      authPaths: ['/v1/auth'], authFail: [401, 403], hiddenPaths: [], healthPath: '/', wafSets: [], wafTextArgs: [], wafRawBodyPaths: [], wafExceptions: [], headers: { frame: 'app', noindex: true, permissions: false }, special: [{ path: '/v1/export', kind: 'download', timeoutS: 300 }],
-      uaRules: true, botCheck: { mode: 'off', ttlH: 24, skipPaths: [] }, lanOnly: false, htmlNoCache: true,
+      authPaths: ['/v1/auth'], authFail: [401, 403], hiddenPaths: [], healthPath: '/', wafSets: [], wafTextArgs: [], wafRawBodyPaths: [], wafExceptions: [], methods: ['PUT', 'PATCH'], headers: { frame: 'app', noindex: true, permissions: false }, special: [{ path: '/v1/export', kind: 'download', timeoutS: 300 }],
+      uaRules: true, botCheck: { mode: 'off', ttlH: 24, skipPaths: [] }, lanOnly: false, htmlNoCache: true, login: null,
       ingest: { enabled: true, hostname: 'ingest.example.com', paths: ['/api/ingest/batch', '/api/ingest/heartbeat'], bodyMB: 4, rate: 5, allow: ['203.0.113.64/27'], tokenSet: true },
       updated: iso(now - 4 * 86400000), updatedBy: 'demo@example.com' },
+    // the login address in front of the shop (Settings › App sign-in)
+    { kind: 'login', id: 'login', enabled: true, domains: ['login.example.com'], upstream: '', profile: 'generic', waf: 'on', maxBodyMB: 1, cert: 'shared',
+      authPaths: ['/api/firstfactor'], authFail: [401], hiddenPaths: [], healthPath: '/', wafSets: [], wafTextArgs: [], wafRawBodyPaths: [], wafExceptions: [], methods: [], headers: { frame: 'app', noindex: true, permissions: false }, special: [],
+      uaRules: true, botCheck: { mode: 'off', ttlH: 24, skipPaths: [] }, lanOnly: false, htmlNoCache: false, login: null, ingest: null, updated: iso(now - 7 * 86400000), updatedBy: 'demo@example.com' },
   ];
 }
 
@@ -270,7 +278,7 @@ type Ins = { req: ReturnType<DatabaseSync['prepare']>; waf: ReturnType<DatabaseS
 function statements(d: DatabaseSync): Ins {
   return {
     req: d.prepare('INSERT INTO requests(ts, ip, cc, method, uri, proto, status, bytes, rt, geo, ban, mode, allow, host, ua, uar, bot) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'),
-    waf: d.prepare('INSERT INTO waf(ts, unique_id, ip, cc, method, uri, http_code, rule_id, msg, severity, data, matched) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)'),
+    waf: d.prepare('INSERT INTO waf(ts, unique_id, ip, cc, method, uri, http_code, rule_id, msg, severity, data, matched, host) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)'),
     f2b: d.prepare('INSERT INTO f2b_events(ts, jail, action, ip, cc) VALUES (?,?,?,?,?)'),
     err: d.prepare('INSERT INTO nginx_errors(ts, level, msg, client, modsec) VALUES (?,?,?,?,0)'),
   };
@@ -293,10 +301,10 @@ export class Writer {
       o.geo ?? (cc && ALLOWED_SET.has(cc) ? 1 : 0), o.ban ?? 0, null, o.allow ?? null, o.host === undefined ? 'app.example.com' : o.host, o.ua === undefined ? browserOf(ip) : o.ua,
       o.uar ?? 0, o.bot ?? null);
   }
-  waf(ts: number, ip: string, method: string, uri: string, code: number | null, hits: readonly Hit[], summary: boolean) {
+  waf(ts: number, ip: string, method: string, uri: string, code: number | null, hits: readonly Hit[], summary: boolean, host: string | null = null) {
     const id = `${Math.floor(ts / 1000)}.${(++this.n).toString(36)}${Math.floor(this.r() * 1e4)}`;
-    for (const h of hits) this.s.waf.run(Math.round(ts), id, ip, this.cc(ip), method, uri, code, h[0], h[1], h[2], h[3], h[4]);
-    if (summary) this.s.waf.run(Math.round(ts), id, ip, this.cc(ip), method, uri, code, '949110', `Inbound Anomaly Score Exceeded (Total Score: ${hits.length * 5})`, '0', null, null);
+    for (const h of hits) this.s.waf.run(Math.round(ts), id, ip, this.cc(ip), method, uri, code, h[0], h[1], h[2], h[3], h[4], host);
+    if (summary) this.s.waf.run(Math.round(ts), id, ip, this.cc(ip), method, uri, code, '949110', `Inbound Anomaly Score Exceeded (Total Score: ${hits.length * 5})`, '0', null, null, host);
   }
   f2b(ts: number, jail: string, action: string, ip: string) { this.s.f2b.run(Math.round(ts), jail, action, ip, this.cc(ip)); }
   err(ts: number, level: string, msg: string, client: string | null) { this.s.err.run(Math.round(ts), level, msg, client); }
@@ -355,8 +363,9 @@ export class Writer {
     const a = ATTACKS_W.pick(r);
     const detect = a.site === 'shop';
     const status = detect ? (a.uri.startsWith('/search') || a.uri.startsWith('/products') ? 200 : 404) : 403;
-    this.req(ts, ip, a.method, a.uri, blocked ? status : 200, { host: SITE_HOST[a.site], ua: a.ua ?? pick(r, BOTS) });
-    this.waf(ts + 1, ip, a.method, a.uri, blocked ? status : 200, a.hits, true);
+    // a request nginx refused itself stands in the access log as GET (the error page)
+    this.req(ts, ip, blocked && status === 403 ? 'GET' : a.method, a.uri, blocked ? status : 200, { host: SITE_HOST[a.site], ua: a.ua ?? pick(r, BOTS) });
+    this.waf(ts + 1, ip, a.method, a.uri, blocked ? status : 200, a.hits, true, SITE_HOST[a.site]);
   }
   numericHost(ts: number) {
     const ip = this.offender();
@@ -674,6 +683,7 @@ export function demoHealth(now: number, downSince: number) {
     sites: {
       app: { state: 'up', fails: 0, since: iso(now - 2 * DAY), status: 200, ms: 42, checked: iso(now - 5000) },
       shop: { state: 'down', fails: Math.max(3, Math.round((now - downSince) / MIN) + 3), since: iso(downSince), status: null, ms: null, checked: iso(now - 5000) },
+      login: { state: 'up', fails: 0, since: iso(now - 7 * DAY), status: 200, ms: 11, checked: iso(now - 5000) },
     },
   };
 }

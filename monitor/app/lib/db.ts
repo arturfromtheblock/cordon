@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS waf (
   msg TEXT,
   severity TEXT,
   data TEXT,
-  matched TEXT
+  matched TEXT,
+  host TEXT                          -- host name of the request; NULL = stored before v1.2.3
 );
 CREATE INDEX IF NOT EXISTS waf_ts ON waf(ts);
 CREATE INDEX IF NOT EXISTS waf_rule_ts ON waf(rule_id, ts);

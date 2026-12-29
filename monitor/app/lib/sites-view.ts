@@ -46,7 +46,7 @@ function readSites(strict: boolean): Site[] | null {
 
 /** the domain shown in the header: first enabled site's first domain, else CORDON_DOMAIN, else none */
 export function primaryDomain(sites: Site[] | null = readSitesFile()): string | null {
-  const s = sites?.find((x) => x.enabled);
+  const s = sites?.find((x) => x.enabled && x.kind !== 'login');
   if (s) return s.domains[0];
   const env = (process.env.CORDON_DOMAIN || process.env.DOMAIN || '').trim().toLowerCase();
   return /^[a-z0-9.-]{1,253}$/.test(env) ? env : null;
@@ -93,19 +93,22 @@ export function renewalOf(s: Site, st: SiteState | null, own: CertView | null, j
   return own ? { kind: 'changed' } : { kind: 'none' };
 }
 
-export type StartStep = 'site' | 'cert' | 'waf' | 'wafUnknown' | 'countries' | 'notify';
+export type StartStep = 'site' | 'cert' | 'siteCert' | 'waf' | 'wafUnknown' | 'countries' | 'notify';
 /** the permission a step needs: the card only shows steps the person can act on */
 export const START_NEED: Record<StartStep, Permission> = {
-  site: 'sites', cert: 'services', waf: 'admin', wafUnknown: 'admin', countries: 'countries', notify: 'admin',
+  site: 'sites', cert: 'services', siteCert: 'sites', waf: 'admin', wafUnknown: 'admin', countries: 'countries', notify: 'admin',
 };
 
 /** setup steps still open (pure): no site of its own (env fallback only), main certificate self-signed or missing,
  *  WAF only logging (DetectionOnly) or its mode unknown (never taken as "On"), no country filter saved, no notification
- *  channel switched on (only when that is known: notifyReady false) */
-export function setupSteps(x: { sites: Site[] | null; cert: CertView | null; engine: WafEngine; countries: boolean; notifyReady?: boolean }): StartStep[] {
+ *  channel switched on (only when that is known: notifyReady false).
+ *  siteCerts (installations set up with the assistant, which requests a certificate per site): instead of the main
+ *  certificate the ones the enabled sites use count – true = every one is there and not self-signed */
+export function setupSteps(x: { sites: Site[] | null; cert: CertView | null; engine: WafEngine; countries: boolean; notifyReady?: boolean; siteCerts?: boolean }): StartStep[] {
   const steps: StartStep[] = [];
-  if (!x.sites || x.sites.length === 0) steps.push('site');
-  if (!x.cert || x.cert.selfSigned) steps.push('cert');
+  if (!x.sites?.some((s) => s.kind !== 'login')) steps.push('site');
+  if (x.siteCerts === false) steps.push('siteCert');
+  else if (x.siteCerts === undefined && (!x.cert || x.cert.selfSigned)) steps.push('cert');
   if (x.engine === 'DetectionOnly') steps.push('waf');
   else if (x.engine === null) steps.push('wafUnknown');
   if (!x.countries) steps.push('countries');
@@ -118,9 +121,15 @@ export const stepsFor = (steps: StartStep[], perms: ReadonlySet<Permission>) => 
 
 /** open steps from the files (sites.json, main certificate, geo.policy), the engine in effect (lib/waf-engine.ts) and
  *  whether a notification channel is switched on (read by the caller from the database; undefined = not checked) */
-export function openSetupSteps(engine: WafEngine, notifyReady?: boolean): StartStep[] {
-  return setupSteps({ sites: readSitesFile(), cert: mainCert(), engine, countries: readGeoPolicy() !== null, notifyReady });
+export function openSetupSteps(engine: WafEngine, notifyReady?: boolean, assisted = false): StartStep[] {
+  const sites = readSitesFile();
+  return setupSteps({ sites, cert: mainCert(), engine, countries: readGeoPolicy() !== null, notifyReady, ...(assisted ? { siteCerts: siteCertsReady(sites) } : {}) });
 }
+/** does every enabled site have a certificate browsers accept? (no site: nothing is missing yet) */
+export const siteCertsReady = (sites: Site[] | null): boolean => (sites ?? []).filter((s) => s.enabled).every((s) => {
+  const c = s.cert === 'own' ? siteCert(s.id) : mainCert();
+  return !!c && !c.selfSigned;
+});
 
 // ── target health (v0.13.0): the agent probes every enabled site once a minute and writes control/health.json ──
 

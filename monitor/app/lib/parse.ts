@@ -120,6 +120,8 @@ export interface WafHit {
   ruleId: string; msg: string | null; severity: string | null; data: string | null; matched: string | null;
   /** rule level (tag "paranoia-level/N" of the Core Rule Set), null for other rules */
   level: number | null;
+  /** host name of the request as nginx chose the site by it; null in lines of a ModSecurity that does not write it */
+  host: string | null;
 }
 
 const STAMP_RE = /^\w{3} (\w{3})\s+(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
@@ -162,6 +164,7 @@ export function parseModsec(line: string): WafHit[] {
       // 460: what a decoy name ends with inside nginx (monitor/control/sites.mjs), the client gets a 403
       httpCode: typeof resp.http_code === 'number' ? (resp.http_code === 460 ? 403 : resp.http_code) : null,
       ruleId, msg: str(m.message, 500), severity: str(d.severity, 16), data: str(data, 1000), matched: str(matched, 1000), level: levelTag(d.tags),
+      host: str(req.hostname, 255)?.toLowerCase() ?? null,
     });
   }
   return out;

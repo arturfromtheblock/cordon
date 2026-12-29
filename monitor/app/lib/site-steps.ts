@@ -7,9 +7,9 @@ export type StepKey = (typeof STEPS)[number];
 
 /** every field of a site the server can name in an error, by step */
 const OWNER: Record<string, Exclude<StepKey, 'review'>> = {
-  id: 'basics', domains: 'basics', upstream: 'basics', lanOnly: 'basics',
-  profile: 'app', waf: 'app', wafSets: 'app', wafTextArgs: 'app', wafRawBodyPaths: 'app', wafExceptions: 'app',
-  authPaths: 'login', authFail: 'login', botCheck: 'login', uaRules: 'login',
+  id: 'basics', kind: 'basics', domains: 'basics', upstream: 'basics', lanOnly: 'basics',
+  profile: 'app', waf: 'app', wafSets: 'app', wafTextArgs: 'app', wafRawBodyPaths: 'app', wafExceptions: 'app', methods: 'app',
+  authPaths: 'login', authFail: 'login', botCheck: 'login', uaRules: 'login', login: 'login',
   maxBodyMB: 'paths', healthPath: 'paths', hiddenPaths: 'paths', special: 'paths',
   cert: 'cert', headers: 'cert', htmlNoCache: 'cert',
   ingest: 'ingest',
@@ -42,8 +42,8 @@ export function advancedOpen(step: StepKey, d: Draft, errField: string | null): 
 /** the step that holds each value of the working copy */
 const DRAFT_STEP: Record<keyof Draft, StepKey> = {
   id: 'basics', domains: 'basics', upstream: 'basics', lanOnly: 'basics',
-  profile: 'app', waf: 'app', wafSets: 'app', wafTextArgs: 'app', wafRawBodyPaths: 'app', wafExceptions: 'app',
-  authPaths: 'login', authFail: 'login', botMode: 'login', botTtlH: 'login', botSkip: 'login', uaRules: 'login',
+  profile: 'app', waf: 'app', wafSets: 'app', wafTextArgs: 'app', wafRawBodyPaths: 'app', wafExceptions: 'app', methods: 'app',
+  authPaths: 'login', authFail: 'login', botMode: 'login', botTtlH: 'login', botSkip: 'login', uaRules: 'login', loginMode: 'login', loginFree: 'login', loginPaths: 'login',
   maxBodyMB: 'paths', healthPath: 'paths', hiddenPaths: 'paths', special: 'paths',
   cert: 'cert', headers: 'cert', htmlNoCache: 'cert', ingest: 'ingest', enabled: 'review',
 };

@@ -18,7 +18,7 @@ export function InviteSettings({ delivery: initialDelivery, smtp, secretOk, myEm
   const [from, setFrom] = useState(smtp?.from ?? '');
   const [smtpPw, setSmtpPw] = useState('');
   const [confirm, setConfirm] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string; note?: true } | null>(null);
   const locked = !secretOk;
 
   // checked before the password is asked for: an emptied host would otherwise send no SMTP block and silently keep
@@ -39,14 +39,14 @@ export function InviteSettings({ delivery: initialDelivery, smtp, secretOk, myEm
       ...(withSmtp ? { smtp: { host: host.trim(), port: Number(port), security, user: user.trim(), from: from.trim(), ...(smtpPw ? { password: smtpPw } : {}) } } : {}),
     });
     if (!r.ok) return r.error;
-    setMsg({ ok: true, text: withSmtp ? t('invs.saved') : t('invs.savedNoSmtp') }); setSmtpPw('');
+    setMsg(typeof r.data.warning === 'string' ? { ok: false, text: `${t('invs.saved')} ${r.data.warning}` } : { ok: true, text: withSmtp ? t('invs.saved') : t('invs.savedNoSmtp') }); setSmtpPw('');
     router.refresh();
     return null;
   };
   const test = async (password: string) => {
     const r = await send('/api/settings/invites/test', 'POST', { password });
     if (!r.ok) return r.error;
-    setMsg({ ok: true, text: t('invs.testSent', { email: myEmail }) });
+    setMsg({ ok: true, note: true, text: t('invs.testSent', { email: myEmail }) });
     return null;
   };
 
@@ -89,7 +89,7 @@ export function InviteSettings({ delivery: initialDelivery, smtp, secretOk, myEm
         <StepUpButton label={t('invs.testButton')} buttonClass="btn" disabled={locked || !smtp} title={t('invs.testTitle')}
           description={t('invs.testText', { email: myEmail })} confirmLabel={t('invs.testConfirm')} onConfirm={test} />
       </div>
-      {msg ? <p className={msg.ok ? 'success' : 'error'} role="status">{msg.text}</p> : null}
+      {msg ? <p key={msg.text} className={msg.ok ? 'success' : 'error'} data-note={msg.note} role="status">{msg.text}</p> : null}
       <StepUpDialog open={confirm} title={t('invs.dialogTitle')} confirmLabel={t('ui.save')} onClose={() => setConfirm(false)} onConfirm={save}
         description={delivery === 'link_mail' ? t('invs.dialogMail') : t('invs.dialogLink')} />
     </form>

@@ -2,7 +2,8 @@
 // Builds when there is no build or the sources are newer, then starts the standalone server with DEMO_MODE=1 and a
 // throwaway data folder (./.demo-data, gitignored, fresh on every start; --keep reuses it). Sign in as
 // demo@example.com with the password cordon-demo (or DEMO_PASSWORD). Nothing outside .demo-data is touched,
-// the control agent is never contacted and every change is refused.
+// the control agent is never contacted and every change is refused. --setup shows it like a new installation, with the
+// setup assistant open and the optional features off.
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -43,6 +44,7 @@ const env = {
   NODE_ENV: 'production', PORT: String(port), HOSTNAME: '127.0.0.1',
   DEMO_MODE: '1', DATA_DIR: DATA, GEO_DOWNLOAD: '0', VPN_PREFIXES: '10.8.0.',
   MONITOR_SECRET: crypto.randomBytes(32).toString('base64'), APP_VERSION: `${version}-demo`,
+  ...(process.argv.includes('--setup') ? { DEMO_SETUP: '1' } : {}),
   ...(process.env.DEMO_PASSWORD ? { DEMO_PASSWORD: process.env.DEMO_PASSWORD } : {}),
 };
 console.log(`[demo] starting on http://127.0.0.1:${port} – sign in as demo@example.com`);

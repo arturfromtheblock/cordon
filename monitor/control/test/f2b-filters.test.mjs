@@ -57,6 +57,24 @@ const CASES = [
   [L('POST /login HTTP/1.1', 401, 'up="401" login=1 uar=0 bot=-'), ['auth']],
   [L('M-SEARCH /login HTTP/1.1', 401, 'up="401" login=0 uar=0 bot=-'), []],
   [L('POST /login HTTP/1.1', 403, 'up="-" login=0 uar=0 bot=c'), []],
+  // PUT, PATCH and DELETE on login paths count like POST when the application refused the sign-in …
+  [L('PUT /login HTTP/1.1', 401, 'up="401" login=1 uar=0 bot=-'), ['auth']],
+  [L('DELETE /signin HTTP/2.0', 403, 'up="403" login=1 uar=0 bot=-'), ['auth']],
+  [L('PATCH /api/auth/x HTTP/1.1', 401, 'up="401" uar=0 bot=-'), ['auth']],
+  [L('PUT /login HTTP/1.1', 401, 'up="401"'), ['auth']],
+  // … not when the site does not count this status, and once (cordon-modsec) when the WAF refused the request
+  [L('PUT /login HTTP/1.1', 401, 'up="401" login=0 uar=0 bot=-'), []],
+  [L('DELETE /login HTTP/1.1', 403, 'up="-" login=0 uar=0 bot=-'), ['modsec']],
+  [L('PUT /login HTTP/1.1', 403, 'up="-" uar=0 bot=-'), ['modsec']],
+  [L('PUT /login HTTP/1.1', 403, 'up="-" login=0 uar=0 bot=d'), []],
+  [L('PUT /files/a HTTP/1.1', 401, 'up="401" uar=0 bot=-'), []],
+  // the sign-in in front of a site (up="login"): an expired session or a missing permission never counts, on any path …
+  ...['GET /x', 'POST /login', 'PUT /api/auth/x', 'POST /api/auth/session', 'GET /api/auth/magic-link/verify?t=1', 'HEAD /x'].flatMap((r) => [302, 401, 403, 503].map((s) => [L(`${r} HTTP/1.1`, s, 'up="login" login=0 uar=0 bot=-'), []])),
+  // … a wrong password on the login address does, and so does an attack the WAF stopped before the sign-in
+  [L('POST /api/firstfactor HTTP/2.0', 401, 'up="401" login=1 uar=0 bot=-'), ['auth']],
+  [L('GET /x HTTP/2.0', 403, 'up="-" uar=0 bot=-'), ['modsec']],
+  // a client cannot write the mark itself
+  [`203.0.113.10 - ${T} "POST /login HTTP/1.1" 401 5 rt=0.005 geo=1 ban=0 mode=0 allow= host="app.example.com" ua="\\x22 up=\\x22login\\x22 login=0 uar=0 bot=-" up="401" uar=0 bot=-`, ['auth']],
   // nothing a client sends moves the anchored line end or the status
   [`203.0.113.10 - ${T} "M-SEARCH /x HTTP/1.1" 403 5 rt=0.005 geo=1 ban=0 mode=0 allow= host="app.example.com" ua="a\\x22 up=\\x22-\\x22 uar=0 bot=-" up="200" uar=0 bot=-`, []],
   [L('M-SEARCH /a\\x22 404 x HTTP/1.1', 200, 'up="200" uar=0 bot=-'), []],

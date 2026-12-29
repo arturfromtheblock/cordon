@@ -6,6 +6,7 @@ import { agent } from './control';
 import { parseSoftware } from './vulns';
 import { safeFetch } from './vulns-osv';
 import { runCheck } from './vulns-run';
+import { vulnCheckOn } from './vulns-store';
 
 const TICK_MS = 10 * 60_000;
 const FIRST_MS = 90_000;
@@ -20,7 +21,7 @@ export function startVulnCheck(): void {
   const me: NonNullable<G['__cordonVulns']> = { busy: false, seen: new Set() };
   g.__cordonVulns = me;
   const tick = async () => {
-    if (me.busy) return;
+    if (me.busy || !vulnCheckOn(db())) return;
     me.busy = true;
     try {
       await runCheck({

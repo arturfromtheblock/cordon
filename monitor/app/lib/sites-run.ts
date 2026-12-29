@@ -9,8 +9,12 @@ import { AGENT, call, serial, type AgentFn, type Failure, type SitesReport, type
 import { checkIngestFiles, newIngestToken, PemError, PEM_FIELDS, WARN_DAYS } from './ingest-pem.ts';
 import { siteMessage } from './site-messages.ts';
 import { emailOk } from './email.ts';
+import { uncoveredSites } from './site-login.ts';
+import { LOGIN_AGENT, parseLogin } from './app-login.ts';
+import { checkDnsAccess, isDnsId } from './dns-providers.ts';
 import { checkMonitorUpdate, MonitorSettingsError, type MonitorField } from './monitor-settings.ts';
 import { checkLogPolicy, LOG_LIMITS } from './logs.ts';
+import { checkLocalNets, LocalNetsError, MAX_LOCAL_NETS, NET_NAME_MAX, netsDiff, type LocalNet, type LocalNetsReport } from './local-nets.ts';
 
 type Tr = (key: TKey, vars?: Vars) => string;
 export interface Result { status: number; json: Record<string, unknown> }
@@ -38,7 +42,7 @@ export interface SystemDeps extends RunDeps {
 }
 
 export const SITE_ACTIONS = ['save', 'check', 'delete', 'cert', 'wafException', 'ingestFiles', 'ingestToken', 'ingestAdopt'] as const;
-export const SYSTEM_ACTIONS = ['stack', 'stackDiscard', 'acme', 'monitor', 'logs', 'logsRotate', 'logsPurge'] as const;
+export const SYSTEM_ACTIONS = ['stack', 'stackDiscard', 'acme', 'dns', 'dnsRemove', 'monitor', 'logs', 'logsRotate', 'logsPurge', 'localNets'] as const;
 const ID_RE = /^[a-z][a-z0-9-]{0,30}$/;
 
 const bad = (error: string, field?: string, status = 400): Result => ({ status, json: { ok: false, error, ...(field ? { field } : {}) } });
@@ -73,6 +77,24 @@ function cleanSite(raw: unknown): unknown {
   return s;
 }
 
+/** the login rules across the whole list: a protected site needs an enabled login address for each domain, and a login
+ *  address stays while a site needs it. Only what this change would break counts. null = fine */
+function loginBroken(before: Site[], after: Site[], self: string): { own: string | null; sites: string[] } | null {
+  const was = new Set(uncoveredSites(before).map((x) => x.site));
+  const now = uncoveredSites(after);
+  const own = now.find((x) => x.site === self)?.host ?? null;
+  const sites = now.filter((x) => x.site !== self && !was.has(x.site)).map((x) => x.site);
+  return own || sites.length ? { own, sites } : null;
+}
+const siteNames = (list: Site[], ids: string[]) => ids.map((x) => list.find((s) => s.id === x)?.domains[0] ?? x).join(', ');
+
+/** what the agent gets of a login address: without the fields only an application has */
+function wire(s: Site): Partial<Site> {
+  if (s.kind !== 'login') return s;
+  const { upstream: _u, methods: _m, hiddenPaths: _h, healthPath: _p, special: _s, ingest: _i, botCheck: _b, login: _l, ...rest } = s;
+  return rest;
+}
+
 export function runSitesAction(b: Record<string, unknown>, u: Actor, d: SitesDeps): Promise<Result> {
   const action = typeof b.action === 'string' ? b.action : '';
   if (!(SITE_ACTIONS as readonly string[]).includes(action)) return Promise.resolve(bad(d.t('err.api.unknownAction')));
@@ -96,13 +118,26 @@ async function sitesAction(action: (typeof SITE_ACTIONS)[number], b: Record<stri
     const others: Site[] = list.data.sites.filter((s) => s.id !== sid);
     const v = validateSite(site, others, d.ctx ?? {});
     if (!v.ok) return bad(siteMessage(v.message, t), v.field);
+    const cur = list.data.sites.find((s) => s.id === sid);
+    if (cur && cur.kind !== v.site.kind) return bad(t('siteErr.setting'), 'kind');
+    const broken = loginBroken(list.data.sites, [...others, v.site], v.site.id);
+    if (broken?.own) return bad(t('siteErr.loginUncovered', { host: broken.own }), 'login', 422);
+    if (broken) return bad(t('siteErr.loginNeeded', { sites: siteNames(list.data.sites, broken.sites) }), v.site.enabled ? 'domains' : 'enabled', 422);
+    // newly protected: only while the sign-in service is there and stays (an agent that does not know it would drop the
+    // setting and leave the site open)
+    if (v.site.login && !cur?.login) {
+      const l = await call<unknown>(d.agent, 'GET', LOGIN_AGENT.state, undefined, t);
+      if (!l.ok && l.status !== 404) return failed(l);
+      const st = l.ok ? parseLogin(l.data) : null;
+      if (!st?.on || !st.wanted) return bad(t('siteErr.loginOff'), 'login', 409);
+    }
     // "check" (the wizard's "Next"): the same rules as saving, nothing written, no password – it changes nothing.
     // The agent checks again on the real save.
     if (action === 'check') return d.stillHas(u.id) ? { status: 200, json: { ok: true } } : bad(t('err.api.notAllowed'), undefined, 403);
     const label = b.isNew ? 'Site added' : 'Site changed';
     const refused = gate(u, b, label, v.site.id, d);
     if (refused) return refused;
-    const r = await call<{ changed: boolean; site: Site; state: unknown }>(d.agent, 'POST', AGENT.save, { site: v.site, isNew: b.isNew, by }, t);
+    const r = await call<{ changed: boolean; site: Site; state: unknown }>(d.agent, 'POST', AGENT.save, { site: wire(v.site), isNew: b.isNew, by }, t);
     d.audit(by, label, v.site.id, null, r.ok, r.ok ? (r.data.changed ? v.site.domains.join(' ') : 'unchanged') : r.json.error);
     return r.ok ? { status: 200, json: { ok: true, changed: r.data.changed, site: r.data.site, state: r.data.state } } : failed(r);
   }
@@ -110,6 +145,10 @@ async function sitesAction(action: (typeof SITE_ACTIONS)[number], b: Record<stri
   if (!id) return bad(t('siteErr.id'), 'id');
 
   if (action === 'delete') {
+    // a login address that sites still need stays (the agent refuses it too)
+    const list = await call<SitesReport>(d.agent, 'GET', AGENT.sites, undefined, t);
+    const broken = list.ok ? loginBroken(list.data.sites, list.data.sites.filter((s) => s.id !== id), id) : null;
+    if (list.ok && broken) return bad(t('siteErr.loginNeeded', { sites: siteNames(list.data.sites, broken.sites) }), undefined, 409);
     const refused = gate(u, b, 'Site deleted', id, d);
     if (refused) return refused;
     const r = await call<{ deleted: boolean }>(d.agent, 'POST', AGENT.delete, { id, by }, t);
@@ -149,7 +188,7 @@ async function sitesAction(action: (typeof SITE_ACTIONS)[number], b: Record<stri
     const detail = `${rule} ${path}${added.target ? ` ${added.target}` : ''}`;
     const refused = gate(u, b, 'WAF exception added', id, d);
     if (refused) return refused;
-    const r = await call<{ changed: boolean; site: Site; state: unknown }>(d.agent, 'POST', AGENT.save, { site: v.site, isNew: false, by }, t);
+    const r = await call<{ changed: boolean; site: Site; state: unknown }>(d.agent, 'POST', AGENT.save, { site: wire(v.site), isNew: false, by }, t);
     d.audit(by, 'WAF exception added', id, null, r.ok, r.ok ? detail : r.json.error);
     return r.ok ? { status: 200, json: { ok: true, changed: r.data.changed } } : failed(r);
   }
@@ -260,6 +299,30 @@ async function systemAction(action: (typeof SYSTEM_ACTIONS)[number], b: Record<s
     return r.ok ? { status: 200, json: { ok: true } } : failed(r);
   }
 
+  if (action === 'dns' || action === 'dnsRemove') {
+    const provider = b.provider;
+    if (!isDnsId(provider) || (action === 'dnsRemove' && provider === 'desec')) return bad(t('dns.err.provider'), 'provider');
+    const out: { provider: string; alias?: string | null; access?: Record<string, string> } = { provider };
+    if (action === 'dns' && provider !== 'desec') {
+      if (b.alias !== undefined) {
+        if (b.alias && (typeof b.alias !== 'string' || normHost(b.alias) !== b.alias)) return bad(t('siteErr.alias'), 'alias');
+        out.alias = (b.alias as string) || null;
+      }
+      if (b.access !== undefined) {
+        const c = checkDnsAccess(provider, b.access);
+        if (!c.ok) return bad(t(`dns.err.${c.error}`), c.field);
+        out.access = c.access;
+      }
+    }
+    // names only: neither the action log nor an error holds a value of the access
+    const label = action === 'dns' ? 'DNS provider for certificates saved' : 'DNS provider access removed';
+    const refused = stepUp(u, b, label, provider, d) ?? admin();
+    if (refused) return refused;
+    const r = await call<Record<string, unknown>>(d.agent, 'POST', action === 'dns' ? AGENT.dns : AGENT.dnsRemove, { ...out, by }, t);
+    d.audit(by, label, provider, null, r.ok, r.ok ? [...(out.alias !== undefined ? ['alias'] : []), ...Object.keys(out.access ?? {})].join(' ') || null : r.json.error);
+    return r.ok ? { status: 200, json: { ok: true } } : failed(r);
+  }
+
   if (action === 'logs') {
     const c = checkLogPolicy(b.policy);
     if (!c.ok) {
@@ -281,6 +344,28 @@ async function systemAction(action: (typeof SYSTEM_ACTIONS)[number], b: Record<s
     const files = r.ok && Array.isArray(r.data.files) ? r.data.files.filter((x): x is string => typeof x === 'string').slice(0, 200) : [];
     d.audit(by, label, null, null, r.ok, r.ok ? (files.join(', ').slice(0, 500) || null) : r.json.error);
     return r.ok ? { status: 200, json: { ok: true, files } } : failed(r);
+  }
+
+  if (action === 'localNets') {
+    // null = back to what counts without a list
+    let nets: LocalNet[] | null = null;
+    if (b.reset !== true) {
+      try { nets = checkLocalNets(b.nets); } catch (e) {
+        if (!(e instanceof LocalNetsError)) throw e;
+        return bad(e.problem === 'name' ? t('nets.err.name', { n: NET_NAME_MAX }) : e.problem === 'count' ? t('nets.err.count', { n: MAX_LOCAL_NETS }) : t(`nets.err.${e.problem}`), e.field);
+      }
+    }
+    const label = nets ? 'Local networks saved' : 'Local networks reset';
+    const refused = stepUp(u, b, label, null, d) ?? admin();
+    if (refused) return refused;
+    // what changed, for the action log; an answer that fails says so when it writes
+    const was = nets ? await call<LocalNetsReport>(d.agent, 'GET', AGENT.localNets, undefined, t) : null;
+    const r = await call<{ changed: boolean }>(d.agent, 'POST', AGENT.localNets, nets ? { nets, by } : { reset: true, by }, t);
+    // the default is what .env says: VPN prefixes saved by an earlier version have no field any more to change them
+    if (!nets && r.ok) { try { d.saveMonitor(u.id, { vpnPrefixes: null }); } catch { /* the list is gone all the same */ } }
+    const detail = nets ? netsDiff(was?.ok && Array.isArray(was.data.nets) ? was.data.nets : [], nets) || null : null;
+    d.audit(by, label, null, null, r.ok, r.ok ? detail : r.json.error);
+    return r.ok ? { status: 200, json: { ok: true, changed: r.data.changed } } : failed(r);
   }
 
   if (action === 'stackDiscard') {

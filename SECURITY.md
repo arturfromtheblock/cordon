@@ -21,6 +21,19 @@ Control › Updates.
 From v1.1.2 on, every version is a signed Git tag. `deploy.sh` and the dashboard install a version only when its
 signature matches a key in `release-signers` of the version already running.
 
+From v1.2.3 on, the images of the dashboard and its agent are also published ready-made on ghcr.io, signed by the GitHub build
+(Sigstore, no key to steal). By default servers do not use them: they build everything from the signed code, and whoever takes over the
+GitHub account cannot bring other code onto them. With `READY_IMAGES=1` in `.env` `deploy.sh` downloads them, only when the signature names `.github/workflows/release.yml`, the version and the
+commit of the signed tag:
+
+- Write access to the packages alone is not enough to bring in another image. It allows removing the images (servers then build
+  themselves) or replacing them with unsigned ones (updates then stop until `READY_IMAGES` is switched off).
+- The signature does not prove that the build machine, the npm and Alpine packages or the Node base image were free of malicious code.
+  Somebody who controls the whole GitHub account could probably attach a build machine of their own and get a valid signature for a
+  manipulated image of a signed version. Only the default, building on the server, protects against that (the packages are the same).
+
+README.md, "Ready-made images", shows how to check an image by hand.
+
 ## Scope
 
 In scope:

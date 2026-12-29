@@ -45,12 +45,12 @@ function ingestError(lines: string[]) {
 let askLevel: ReturnType<typeof wafLevel> | null = null;
 let blockLevel: number | null = null;
 function ingestModsec(lines: string[]) {
-  const into = (table: 'waf' | 'waf_watch') => db().prepare(`INSERT INTO ${table}(ts, unique_id, ip, cc, method, uri, http_code, rule_id, msg, severity, data, matched) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const into = (table: 'waf' | 'waf_watch') => db().prepare(`INSERT INTO ${table}(ts, unique_id, ip, cc, method, uri, http_code, rule_id, msg, severity, data, matched${table === 'waf' ? ', host' : ''}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?${table === 'waf' ? ',?' : ''})`);
   const waf = into('waf'), watch = into('waf_watch');
   for (const l of lines) {
     // what only the watch level noticed goes into its own table (lib/waf-watch.ts)
     const s = splitWatch(parseModsec(l), blockLevel);
-    for (const [st, hits] of [[waf, s.waf], [watch, s.watch]] as const) for (const h of hits) st.run(h.ts, h.uniqueId, h.ip, country(h.ip), h.method, h.uri, h.httpCode, h.ruleId, h.msg, h.severity, h.data, h.matched);
+    for (const [st, hits] of [[waf, s.waf], [watch, s.watch]] as const) for (const h of hits) st.run(h.ts, h.uniqueId, h.ip, country(h.ip), h.method, h.uri, h.httpCode, h.ruleId, h.msg, h.severity, h.data, h.matched, ...(st === waf ? [h.host] : []));
   }
 }
 function ingestF2b(lines: string[]) {

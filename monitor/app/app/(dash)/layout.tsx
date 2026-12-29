@@ -29,6 +29,8 @@ import { sectionOf } from '@/lib/nav';
 import { primaryDomain, readSitesFile } from '@/lib/sites-view';
 import { topSites } from '@/lib/top-sites';
 import { isDemo } from '@/lib/demo-flag';
+import { readSetup } from '@/lib/setup-state';
+import { SetupHint } from '@/components/SetupHint';
 
 export const dynamic = 'force-dynamic';
 
@@ -134,6 +136,7 @@ export default async function DashLayout({ children }: { children: React.ReactNo
             : domain ? <span className="top-domain ellipsis" title={t(top ? 'layout.siteTitle' : 'layout.domainTitle')}>{domain}</span> : null}
           <AutoRefresh seconds={appearance.refresh} />
           <span className="spacer" />
+          {user.perms.has('admin') && readSetup(db()).state === 'open' ? <SetupHint /> : null}
           {notifyFailing ? <Link href="/settings?tab=notifications" className="update-hint" title={t('nset.headerHintTitle')}>{t('nset.headerHint')}</Link> : null}
           {up?.running ? <Link href="/control#updates" className="update-hint">{t('updates.hintRunning')}</Link>
             : newer ? <Link href="/control#updates" className="update-hint" title={t('updates.hintTitle')}>{t('updates.hint', { v: newer })}</Link>

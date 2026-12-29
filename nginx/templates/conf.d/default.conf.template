@@ -46,7 +46,8 @@ geo $geo_ok {
     ::1/128         1;
     fc00::/7        1;
     include /etc/nginx/geo/allow.conf;
-    # extra local networks (LOCAL_NETS): allowed like the private networks – scripts/local-nets.sh
+    # local networks beyond these (Settings › System › Local networks): allowed as well – scripts/local-nets.sh. The private
+    # networks stay here even when the list leaves one out: it is then treated like the internet, not refused for its country
     include /etc/nginx/conf.d/cordon-local-nets.inc;
     # networks shared with applications (Docker): never allowed, although private – scripts/app-nets.sh
     include /etc/nginx/conf.d/cordon-app-nets.inc;
@@ -79,21 +80,19 @@ map "$geo_ok:$cordon_allow_geo" $cordon_geo_ok {
 }
 
 # ── Limits ────────────────────────────────────────────────────
-# general limit per IP (static files excluded); login limit only for POST – an empty key means "not limited"
+# general limit per IP (static files excluded); login limit only for POST, PUT, PATCH and DELETE – an empty key means "not limited"
 # (allowlist entries with "r" skip both)
 map "$request_method:$cordon_allow_rate" $cordon_auth_key {
-    "POST:0" $binary_remote_addr;
+    "~^(?:POST|PUT|PATCH|DELETE):0$" $binary_remote_addr;
     default  "";
 }
 # Never limit own networks (LAN, VPN) – apps like Next.js prefetch many pages while navigating
 geo $cordon_internal {
     default 0;
-    10.0.0.0/8 1;
-    172.16.0.0/12 1;
-    192.168.0.0/16 1;
     127.0.0.0/8 1;
-    # extra local networks (LOCAL_NETS, e.g. a VPN outside the private ranges) – scripts/local-nets.sh
-    include /etc/nginx/conf.d/cordon-local-nets.inc;
+    # the local networks (Cordon → Settings › System › Local networks; until that list is saved the private IPv4 networks
+    # and LOCAL_NETS) – scripts/local-nets.sh
+    include /etc/nginx/conf.d/cordon-internal-nets.inc;
     # … but not the networks shared with applications (Docker): they get limits, lockdown and maintenance like the
     # internet (scripts/app-nets.sh; the more specific prefix wins)
     include /etc/nginx/conf.d/cordon-app-nets.inc;

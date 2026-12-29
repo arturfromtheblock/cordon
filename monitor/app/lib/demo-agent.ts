@@ -3,6 +3,10 @@
 // which lib/sites-client.ts and the routes turn into "Not available in the demo". Pure apart from the clock.
 import { demoAllowlist, demoBanPaths, demoSites, demoUaRules, DEMO_CORDON_IP, DEMO_MONITOR_IP } from './demo-data.ts';
 import { demoDetect } from './demo-detect.ts';
+import { demoLogin } from './demo-login.ts';
+import type { Site } from './sites.ts';
+import type { LocalNetsReport } from './local-nets.ts';
+import { isDemoSetup } from './demo-flag.ts';
 import { ACME, CONTROL, F2B, MONITOR, NGINX } from './containers.ts';
 
 export const DEMO_REFUSED = 'Not available in the demo';
@@ -39,7 +43,20 @@ function certJobs(now: number) {
   };
 }
 
-const ACME_ANSWER = { email: 'ops@example.com', alias: 'acme.example.net', defaults: { email: 'ops@example.com', alias: 'acme.example.net' } };
+const ACME_ANSWER = { email: 'ops@example.com', alias: 'acme.example.net', defaults: { email: 'ops@example.com', alias: 'acme.example.net' },
+  // changed from Cloudflare to deSEC; one certificate still renews the earlier way
+  dns: { provider: 'desec', alias: null, access: { cloudflare: { set: ['CF_Token'], certs: 1 } } } };
+
+/** a saved list of local networks: the LAN, a VPN and an office with a fixed address */
+function demoLocalNets(): LocalNetsReport {
+  return {
+    saved: true, damaged: false, leftOut: [],
+    nets: [
+      { net: '192.0.2.0/24', name: 'Home', kind: 'lan' }, { net: '192.168.0.0/16', name: '', kind: 'lan' },
+      { net: '10.8.0.0/24', name: 'WireGuard', kind: 'vpn' }, { net: 'fd00:8::/64', name: 'WireGuard', kind: 'vpn' },
+    ],
+  };
+}
 
 function stack() {
   return {
@@ -58,7 +75,7 @@ function stack() {
 function updates(now: number) {
   const at = now - 6 * 86400000;
   return {
-    running: false, job: null,
+    running: false, job: null, autoCheck: true,
     last: { kind: 'install', target: 'v0.8.0', by: 'demo@example.com', startedAt: new Date(at).toISOString(), finishedAt: new Date(at + 214000).toISOString(), exitCode: 0, ok: true },
     waf: { enabled: true, hour: 4, log: '', result: { at: new Date(now - 20 * 86400000).toISOString(), code: 'ok', from: '1.30.9+crs4.30.0', to: '1.30.9+crs4.31.0' } },
     versions: { current: 'v0.8.0', tags: ['v0.9.0', 'v0.8.0', 'v0.7.1', 'v0.7.0'], images: { nginx: 'new', fail2ban: 'current', acme: 'current', node: 'current' },
@@ -77,8 +94,27 @@ function backup(now: number) {
   };
 }
 
+/** the invented sites without the bot check (--setup) */
+export const firstSites = (list: Site[]): Site[] => list.map((s) => ({ ...s, botCheck: { mode: 'off', ttlH: 24, skipPaths: [] } }));
+
+/** the same answers on a new installation (--setup): optional features off, firewall in its trial */
+function atFirstStart(p: string, a: Answer): Answer {
+  const d = a.data;
+  if (p === '/stack') return { ...a, data: { ...d, current: { ...(d.current as object), MODSEC_RULE_ENGINE: 'DetectionOnly' } } };
+  if (p === '/update/status') return { ...a, data: { ...d, autoCheck: false, waf: { ...(d.waf as object), enabled: false, result: null } } };
+  if (p === '/sites') return { ...a, data: { ...d, sites: firstSites(d.sites as Site[]) } };
+  if (p === '/ban-paths') return { ...a, data: { rules: [] } };
+  if (p === '/detect') return { ...a, data: { ...d, bots: { attack: false, scraper: false, seo: false, ai: false }, decoyPath: false, decoyNames: [], tripwires: [], watch: false } };
+  if (p === '/backup') return { ...a, data: { ...d, configured: false, recipient: null, target: null, ok: null } };
+  return a;
+}
+
 /** the agent's answer to `method path` in the demo */
 export function demoAgent(method: 'GET' | 'POST', p: string, now: number = Date.now()): Answer {
+  const a = answer(method, p, now);
+  return a.ok && isDemoSetup() ? atFirstStart(p, a) : a;
+}
+function answer(method: 'GET' | 'POST', p: string, now: number): Answer {
   if (method !== 'GET') return { ok: false, status: 403, data: { ok: false, error: DEMO_REFUSED, demo: true } };
   const ok = (data: Record<string, unknown>): Answer => ({ ok: true, status: 200, data });
   switch (p) {
@@ -88,10 +124,12 @@ export function demoAgent(method: 'GET' | 'POST', p: string, now: number = Date.
     case '/sites/cert-jobs': return ok(certJobs(now));
     case '/acme': return ok(ACME_ANSWER);
     case '/stack': return ok(stack());
+    case '/local-nets': return ok({ ...demoLocalNets() });
     case '/update/status': return ok(updates(now));
     case '/ua-rules': return ok({ ...demoUaRules(now) });
     case '/ban-paths': return ok({ ...demoBanPaths(now) });
     case '/detect': return ok({ ...demoDetect(now) });
+    case '/login': return ok({ ...demoLogin(now) });
     case '/routes': return ok({ apps: [{ sites: ['app'], status: 'ok', routes: ['/', '/login', '/orders/[id]', '/api/orders', '/reports'], partial: false }] });
     case '/backup': return ok(backup(now));
     case '/botcheck': return ok({ available: true, key: true });

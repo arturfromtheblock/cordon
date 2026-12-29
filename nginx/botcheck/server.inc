@@ -8,6 +8,7 @@ if ($cordon_bot_act = d) { return 419; }
 
 # the browser posts its solution here and gets the cookie
 location = /__cordon-check {
+    auth_request off;
     modsecurity off;
     limit_req zone=cordon_general burst=20 nodelay;
     client_max_body_size 1k;
@@ -17,6 +18,7 @@ location = /__cordon-check {
     js_content cordon_bot.verify;
 }
 location @cordon_bot_page {
+    auth_request off;
     modsecurity off;
     limit_req zone=cordon_general burst=20 nodelay;
     include /etc/nginx/cordon/headers.conf;
@@ -26,6 +28,7 @@ location @cordon_bot_page {
     js_content cordon_bot.page;
 }
 location @cordon_bot_deny {
+    auth_request off;
     modsecurity off;
     limit_req zone=cordon_general burst=20 nodelay;
     include /etc/nginx/cordon/headers.conf;

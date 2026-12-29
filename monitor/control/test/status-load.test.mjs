@@ -25,7 +25,7 @@ function mockDocker(sock, calls = [], st = {}) {
     if (req.url.startsWith('/containers/cordon-restarter/json')) { if (st.restarter) return send(st.restarter); res.statusCode = 404; return send({ message: 'no such container' }); }
     if (req.method === 'POST' && req.url.startsWith('/containers/create?name=cordon-restarter')) { st.created = JSON.parse(body); st.restarter = { State: { Running: false } }; res.statusCode = 201; return send({ Id: 'r' }); }
     if (req.method === 'POST' && req.url === '/containers/cordon-restarter/start') { st.restarter.State.Running = true; res.statusCode = 204; return res.end(); }
-    if (req.url.startsWith('/containers/cordon-updater/')) { res.statusCode = 404; return send({ message: 'no such container' }); }
+    if (/^\/containers\/cordon-(?:updater|login)\//.test(req.url)) { res.statusCode = 404; return send({ message: 'no such container' }); }
     if (/^\/containers\/[^/]+\/json/.test(req.url)) return send({ State: { Status: 'running', Running: true, StartedAt: '2026-01-01T00:00:00Z' }, RestartCount: 0, Config: { Image: 'img' } });
     if (/^\/containers\/[^/]+\/stats/.test(req.url)) {
       return send({ cpu_stats: { cpu_usage: { total_usage: 2e9 }, system_cpu_usage: 1e11, online_cpus: 4 }, precpu_stats: { cpu_usage: { total_usage: 1e9 }, system_cpu_usage: 9e10 }, memory_stats: { usage: 5e7, stats: { inactive_file: 1e7 } } }, 1500);

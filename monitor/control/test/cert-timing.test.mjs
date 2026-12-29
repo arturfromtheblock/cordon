@@ -1,4 +1,4 @@
-// Certificates over deSEC (DNS-01 with a challenge alias). A new TXT record can take a few minutes to reach every
+// Certificates over DNS-01. deSEC: A new TXT record can take a few minutes to reach every
 // deSEC location, and Let's Encrypt checks from several places (multi-perspective validation) – after 60 s the
 // remote checks could still get NXDOMAIN. acme.sh therefore waits 300 s (deSEC's advice for automated issuance), cert.sh
 // as well, and the agent's limits around that wait leave room for it: certificate jobs and POST /cert/renew.
@@ -6,6 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { DNS_PROVIDERS } from '../dns-providers.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const agent = read('../server.mjs');
@@ -22,34 +23,32 @@ function agentValue(token) {
   assert.ok(m, `const ${token} not found in server.mjs`);
   return Number((m[1] ?? m[2]).replace(/_/g, ''));
 }
-function agentWaitS() {
-  const m = agent.match(/'--dnssleep', (?:'(\d+)'|String\((\w+)\))/);
-  assert.ok(m, '--dnssleep not found in the issue step of server.mjs');
-  return m[1] ? Number(m[1]) : agentValue(m[2]);
-}
 function renewMs() {
   const m = agent.match(/acmeExec\(\['--cron'\], (\w+)\)/);
   assert.ok(m, "acmeExec(['--cron'], …) of POST /cert/renew not found in server.mjs");
   return agentValue(m[1]);
 }
 
-test("site certificates: acme.sh waits at least 300 s before Let's Encrypt checks the TXT record", () => {
-  assert.ok(agentWaitS() >= MIN_WAIT_S, `waits ${agentWaitS()} s`);
+const LONGEST = Math.max(...Object.values(DNS_PROVIDERS).map((p) => p.wait));
+
+test("deSEC: acme.sh waits at least 300 s before Let's Encrypt checks the TXT record; every provider at least a minute", () => {
+  assert.ok(DNS_PROVIDERS.desec.wait >= MIN_WAIT_S, `waits ${DNS_PROVIDERS.desec.wait} s`);
+  for (const [id, p] of Object.entries(DNS_PROVIDERS)) assert.ok(p.wait >= 60, id);
+  assert.match(agent, /'--dnssleep', String\(plan\.wait\)/);
 });
 
-test('cert.sh (main and dashboard certificate) waits as long as the agent', () => {
-  const m = certSh.match(/--dnssleep (\d+)/);
-  assert.ok(m, '--dnssleep not found in cert.sh');
-  assert.equal(Number(m[1]), agentWaitS());
-  assert.ok(Number(m[1]) >= MIN_WAIT_S, `cert.sh waits ${m[1]} s`);
+test('cert.sh (main and dashboard certificate) knows the same providers, hooks and waiting times as the agent', () => {
+  const table = Object.fromEntries([...certSh.matchAll(/^  ([a-z0-9]+)\) HOOK=(\w+); WAIT=(\d+) ;;$/gm)].map((m) => [m[1], { hook: m[2], wait: Number(m[3]) }]));
+  assert.deepEqual(table, Object.fromEntries(Object.entries(DNS_PROVIDERS).map(([id, p]) => [id, { hook: p.hook, wait: p.wait }])));
+  assert.match(certSh, /--dns "\$HOOK" --dnssleep "\$WAIT"/);
 });
 
-test('a certificate job has time for the wait plus the check', () => {
+test('a certificate job has time for the longest wait plus the check', () => {
   const jobS = agentValue('CERT_JOB_TIMEOUT_MS') / 1000 - MARGIN_S;
-  assert.ok(jobS >= agentWaitS() + CHECK_S, `job limit ${jobS} s, wait ${agentWaitS()} s`);
+  assert.ok(jobS >= LONGEST + CHECK_S, `job limit ${jobS} s, wait ${LONGEST} s`);
 });
 
 test('POST /cert/renew lets acme.sh --cron run long enough for the wait plus the check', () => {
   const s = renewMs() / 1000 - MARGIN_S;
-  assert.ok(s >= agentWaitS() + CHECK_S, `--cron limit ${s} s, wait ${agentWaitS()} s`);
+  assert.ok(s >= LONGEST + CHECK_S, `--cron limit ${s} s, wait ${LONGEST} s`);
 });

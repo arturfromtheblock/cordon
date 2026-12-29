@@ -27,12 +27,16 @@ import { openSetupSteps, stepsFor, type StartStep } from '@/lib/sites-view';
 import { wafEngine } from '@/lib/waf-engine';
 import { readConfig } from '@/lib/notify/config';
 import { agent } from '@/lib/control';
+import { redirect } from 'next/navigation';
+import { isDemo } from '@/lib/demo-flag';
+import { readSetup } from '@/lib/setup-state';
+import { setupHref } from '@/lib/setup-steps';
 
 export const dynamic = 'force-dynamic';
 
 /** where each open setup step is done */
 const START_HREF: Record<StartStep, string> = {
-  site: '/sites', cert: '/control', waf: '/settings?tab=system', wafUnknown: '/settings?tab=system', countries: '/settings?tab=countries',
+  site: '/sites', cert: '/control', siteCert: '/sites', waf: '/settings?tab=system', wafUnknown: '/settings?tab=system', countries: '/settings?tab=countries',
   notify: '/settings?tab=notifications',
 };
 
@@ -42,6 +46,9 @@ const LEVEL_TONE: Record<string, string> = { emerg: 'bad', alert: 'bad', crit: '
 export default async function Overview({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const me = await pageUser();
   if (!me) return null; // every page checks the session itself – client navigation skips the layout
+  // a new installation: the setup assistant comes first, until it is finished or put aside (lib/setup-state.ts)
+  const setup = me.perms.has('admin') ? readSetup(db()) : null;
+  if (setup?.state === 'open' && !isDemo()) redirect('/setup');
   const { t, f, locale } = await getT();
   const n = f.n;
   const look = readAppearance(me.id);
@@ -66,8 +73,13 @@ export default async function Overview({ searchParams }: { searchParams: Promise
   // only the steps this person can do (lib/sites-view.ts START_NEED); the engine is read from the agent (cached) only
   // for those who may change it – without it the step says "unknown", never "On"
   // "no notification channel switched on" is checked only for admins (the only ones who can set one up)
+  // set up with the assistant: certificates count per site, and notifications are one of the features it offers – nothing
+  // that was left off on purpose is called open; before the assistant existed everything stays as it was
+  const assisted = readSetup(db()).state !== null;
   const steps = stepsFor(openSetupSteps(me.perms.has('admin') ? await wafEngine(agent) : null,
-    me.perms.has('admin') ? readConfig(setting).channels.some((c) => c.enabled) : undefined), me.perms);
+    me.perms.has('admin') && !assisted ? readConfig(setting).channels.some((c) => c.enabled) : undefined, assisted), me.perms);
+  const resume = setup && (setup.state === 'open' || setup.state === 'later') ? setup.step : null;
+  const startHref = (x: StartStep) => (resume && (x === 'site' || x === 'siteCert') ? setupHref('sites') : START_HREF[x]);
   const certDays = cert ? Math.floor((cert.notAfter - Date.now()) / 86400000) : null;
 
   const axisFmt = r.bucketMs >= 86400000 / 4 ? f.day : f.hm;
@@ -141,12 +153,13 @@ export default async function Overview({ searchParams }: { searchParams: Promise
         </div>
       </div>
 
-      {steps.length ? (
+      {steps.length || resume ? (
         <section className="card start-card" aria-labelledby="start-h">
-          <div className="card-head"><h2 id="start-h">{t('start.title')}</h2><span className="faint small">{t('start.count', { n: steps.length })}</span></div>
+          <div className="card-head"><h2 id="start-h">{t('start.title')}</h2>{steps.length ? <span className="faint small">{t('start.count', { n: steps.length })}</span> : null}</div>
+          {resume ? <div className="start-resume"><p className="muted">{t('setup.start.text', { step: t(`setup.step.${resume}`) })}</p><Link href="/setup" className="btn primary">{t('setup.hint')}</Link></div> : null}
           <ol className="start-steps">
             {steps.map((x) => (
-              <li key={x}><Link href={START_HREF[x]}><b>{t(`start.${x}.title`)}</b><span>{t(`start.${x}.text`)}</span></Link></li>
+              <li key={x}><Link href={startHref(x)}><b>{t(`start.${x}.title`)}</b><span>{t(`start.${x}.text`)}</span></Link></li>
             ))}
           </ol>
           <p className="card-foot">{t('start.foot')}</p>

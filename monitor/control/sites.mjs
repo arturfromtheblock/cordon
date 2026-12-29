@@ -8,6 +8,10 @@
 import net from 'node:net';
 import { checkDetect, DECOY_PATH_RE, FETCHERS, wordPatterns } from './detect.mjs';
 import { uaPattern } from './ua-rules.mjs';
+import {
+  coveredParts, coversOf, isUnder, LOGIN_APP_UP, LOGIN_AUTH_PATHS, LOGIN_STORED_UPSTREAM, LOGIN_WAF_RULES, loginAddresses, loginFor, loginSiteParts, MAX_LOGIN_PATHS,
+  MAX_LOGIN_SITES, protectedParts,
+} from './site-login.mjs';
 
 export const MAX_SITES = 50;
 export const MAX_DOMAINS = 10;
@@ -27,7 +31,7 @@ export const SPECIAL_KINDS = ['upload', 'download', 'webhook'];
 export const WEBHOOK_RATE = 50;
 export const WEBHOOK_BURST = 500;
 export const INGEST_DEFAULTS = { bodyMB: 4, rate: 5 };
-// Answers of the application that count as a failed sign-in on a login path (POST only). Fail2Ban's jail "cordon-auth"
+// Answers of the application that count as a failed sign-in on a login path (POST, PUT, PATCH, DELETE). Fail2Ban's jail "cordon-auth"
 // bans on them; an empty list leaves only the rate limit. Default as before: 401 and 403.
 export const AUTH_FAIL_CODES = [400, 401, 403, 422];
 export const AUTH_FAIL_DEFAULT = [401, 403];
@@ -37,6 +41,9 @@ export const AUTH_FAIL_DEFAULT = [401, 403];
 //  - raw body paths: paths whose request body the WAF does not parse (the application checks the upload itself)
 export const WAF_SETS = ['nextjs', 'better-auth'];
 export const MAX_WAF_ARGS = 20;
+// Methods a site may allow on top of GET, HEAD, POST and OPTIONS (ALLOWED_METHODS in docker-compose.yml, rule 911100 of
+// the Core Rule Set). Copy for the browser: monitor/app/lib/site-methods.ts
+export const EXTRA_METHODS = ['PUT', 'PATCH', 'DELETE'];
 export const MAX_WAF_PATHS = 20;
 const WAF_ARG_RE = /^[A-Za-z0-9_.-]{1,40}$/;
 // Single exceptions for false positives (v0.12.0): one detection rule of the Core Rule Set (request 911xxx–944xxx,
@@ -344,6 +351,14 @@ function checkWafExceptions(v) {
   });
 }
 
+/** additional request methods → clean copy in fixed order; missing (sites saved before v1.2.3) → none, as before */
+function checkMethods(v) {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.some((m) => !EXTRA_METHODS.includes(m))) throw siteErr('methods', 'Unknown request method');
+  if (new Set(v).size !== v.length) throw siteErr('methods', 'Duplicate request method');
+  return EXTRA_METHODS.filter((m) => v.includes(m));
+}
+
 /** response headers → clean copy; missing → what the edge sent before the setting existed */
 function checkHeaders(v) {
   if (v === undefined) return { ...HEADERS_DEFAULT };
@@ -384,7 +399,7 @@ const exceptionPathRegex = (p) => (p === '/' ? '^/$' : pathRegex(p, true));
 /**
  * ModSecurity rules of one site, one rule per line (chains: consecutive lines). They run in the site's server block
  * before the Core Rule Set. Everything variable comes from checked values: parameter names [A-Za-z0-9_.-], paths
- * through pathRegex. IDs 11001–11013 and 11040–11058 (each server has its own rule set, so sites can share them; 10001–10013 are the same rules in the
+ * through pathRegex. IDs 11001–11014 and 11040–11058 (each server has its own rule set, so sites can share them; 10001–10013 are the same rules in the
  * global file's transition block).
  */
 export function wafRules(s) {
@@ -437,6 +452,12 @@ export function wafRules(s) {
       'SecRule REQUEST_FILENAME "!@beginsWith /api/" "t:none,t:urlDecodeUni,t:lowercase,chain"',
       'SecRule MULTIPART_PART_HEADERS "@rx name=\\"\\$ACTION_" "ctl:ruleRemoveById=922130"');
   }
+  // additional methods of this site: rule 911100 (method not in ALLOWED_METHODS) is skipped for exactly these, every
+  // other rule still checks the request. Not @within: that is a substring match
+  if (s.methods.length) {
+    // (download paths refuse them in their nginx location, see renderSite)
+    R.push(`SecRule REQUEST_METHOD "@rx ^(?:${s.methods.join('|')})$" "id:${METHODS_ID},phase:1,pass,nolog,t:none,ctl:ruleRemoveById=911100"`);
+  }
   // single exceptions: the rule is switched off for the request (or for one variable of it) when the path matches –
   // REQUEST_FILENAME is the path without the query string; rule, path and target are checked values
   (s.wafExceptions ?? []).forEach((x, i) => {
@@ -460,6 +481,8 @@ export const MODSEC_TOKEN_MAX = 3000;
 /** regex alternatives that go into one expression (a raw-body rule, the login location, a map entry): with the rest
  *  of the line well within nginx's 4096 bytes per parameter. A longer list is written as several expressions. */
 const ALT_MAX = 2400;
+/** additional methods (11014) */
+export const METHODS_ID = 11014;
 /** ids of the raw-body rules after 11001 (at most MAX_WAF_PATHS - 1 of them; 11040–11058) */
 export const RAW_BODY_MORE_ID = 11040;
 /** regex alternatives → groups in their order, each group joined with "|" at most ALT_MAX characters (one alone may be
@@ -539,6 +562,36 @@ function checkIngest(v) {
   return { enabled: v.enabled, hostname, paths: [...paths], bodyMB, rate, allow, tokenSet };
 }
 
+/** sign-in in front of the site → clean copy; missing (sites saved before v1.2.3) → none. Free paths match exactly, the
+ *  paths to protect with everything below them; no wildcards in either. */
+function checkLogin(v, profile) {
+  if (v === undefined || v === null) return null;
+  if (!isObj(v) || (v.mode !== 'all' && v.mode !== 'paths')) throw siteErr('login', 'Invalid sign-in settings');
+  // a list of the other mode would be dropped without a word: free paths that are not free, paths that are not protected
+  if (v[v.mode === 'all' ? 'paths' : 'free'] !== undefined) throw siteErr('login', 'Invalid sign-in settings');
+  if (v.mode === 'all') return { mode: 'all', free: pathList(v.free ?? [], 'login', MAX_LOGIN_PATHS, false, profile) };
+  const paths = pathList(v.paths ?? [], 'login', MAX_LOGIN_PATHS, false, profile);
+  if (!paths.length) throw siteErr('login', 'At least one path');
+  return { mode: 'paths', paths };
+}
+
+const isEmpty = (v) => v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
+/** a login address: one host name below the domain it covers, and nothing that belongs to an application */
+function checkLoginAddress(raw, others) {
+  const list = loginAddresses(others);
+  if (list.length >= MAX_LOGIN_SITES) throw siteErr('kind', `At most ${MAX_LOGIN_SITES} login addresses`);
+  if (raw.domains.length !== 1) throw siteErr('domains', 'A login address has exactly one domain');
+  const host = normHost(raw.domains[0]);
+  if (!host) throw siteErr('domains', 'Invalid domain');
+  const covers = coversOf(host);
+  if (!covers) throw siteErr('domains', 'A login address needs a name below the domain, such as login.example.com');
+  // the browser sends the cookies of both addresses to the same application: the sign-in service refuses such a pair
+  if (list.some((a) => isUnder(a.covers, covers) || isUnder(covers, a.covers))) throw siteErr('domains', 'Another login address already covers this domain');
+  if (raw.upstream !== LOGIN_STORED_UPSTREAM && !isEmpty(raw.upstream)) throw siteErr('upstream', 'A login address has no such setting');
+  for (const k of ['methods', 'hiddenPaths', 'special', 'ingest', 'login']) if (!isEmpty(raw[k])) throw siteErr(k, 'A login address has no such setting');
+  if (raw.botCheck?.mode !== undefined && raw.botCheck.mode !== 'off') throw siteErr('botCheck', 'A login address has no such setting');
+}
+
 /** one site → clean copy (unknown keys dropped, domains lowercased); throws siteErr(field, message).
  *  `others`: the other sites (already valid) – ids, domains and ingest host names must be unique across them and the
  *  dashboard host name (ctx.monitorHostname). */
@@ -549,6 +602,12 @@ export function checkSite(raw, others = [], ctx = {}) {
   if (typeof raw.enabled !== 'boolean') throw siteErr('enabled', 'Invalid setting');
   if (!Array.isArray(raw.domains) || raw.domains.length < 1 || raw.domains.length > MAX_DOMAINS)
     throw siteErr('domains', `1–${MAX_DOMAINS} domains`);
+  if (raw.kind !== undefined && raw.kind !== 'login') throw siteErr('kind', 'Unknown site kind');
+  const isLogin = raw.kind === 'login';
+  if (isLogin) {
+    checkLoginAddress(raw, others);
+    raw = { ...raw, profile: 'generic', maxBodyMB: raw.maxBodyMB ?? 1 };
+  }
   const taken = new Set();
   for (const o of others) { for (const d of o.domains) taken.add(d); if (o.ingest) taken.add(o.ingest.hostname); }
   const monitorHost = typeof ctx.monitorHostname === 'string' ? ctx.monitorHostname.toLowerCase() : '';
@@ -561,7 +620,7 @@ export function checkSite(raw, others = [], ctx = {}) {
     if (taken.has(h)) throw siteErr('domains', 'Domain already used elsewhere');
     domains.push(h);
   }
-  const upstream = normUpstream(raw.upstream, { ...ctx, monitorHostname: monitorHost, ownDomains: domains });
+  const upstream = isLogin ? '' : normUpstream(raw.upstream, { ...ctx, monitorHostname: monitorHost, ownDomains: domains });
   if (!PROFILES.includes(raw.profile)) throw siteErr('profile', 'Unknown profile');
   if (!WAF_MODES.includes(raw.waf)) throw siteErr('waf', 'Unknown WAF mode');
   if (!int(raw.maxBodyMB, 1, 1024)) throw siteErr('maxBodyMB', 'Body size: 1–1024 MB');
@@ -570,6 +629,7 @@ export function checkSite(raw, others = [], ctx = {}) {
   const authFail = checkAuthFail(raw.authFail);
   const wafX = checkWaf(raw);
   const wafExceptions = checkWafExceptions(raw.wafExceptions);
+  const methods = checkMethods(raw.methods);
   const headers = checkHeaders(raw.headers);
   const uaRules = raw.uaRules === undefined ? true : raw.uaRules;
   if (typeof uaRules !== 'boolean') throw siteErr('uaRules', 'Invalid setting');
@@ -583,6 +643,7 @@ export function checkSite(raw, others = [], ctx = {}) {
   const hiddenPaths = pathList(raw.hiddenPaths ?? [], 'hiddenPaths', MAX_HIDDEN_PATHS, true, raw.profile);
   const healthPath = checkHealthPath(raw.healthPath);
   const special = checkSpecial(raw.special ?? [], [...authPaths, ...hiddenPaths].map((p) => pathSegments(p)), raw.profile);
+  const login = checkLogin(raw.login, raw.profile);
   const ingest = checkIngest(raw.ingest);
   if (ingest) {
     if (taken.has(ingest.hostname) || domains.includes(ingest.hostname)) throw siteErr('ingest.hostname', 'Host name already used elsewhere');
@@ -592,8 +653,8 @@ export function checkSite(raw, others = [], ctx = {}) {
   const updatedBy = raw.updatedBy ?? null;
   if (updatedBy !== null && (typeof updatedBy !== 'string' || !updatedBy || updatedBy.length > 200 || BAD_CHARS.test(updatedBy)))
     throw siteErr('updatedBy', 'Invalid user');
-  return { id: raw.id, enabled: raw.enabled, domains, upstream, profile: raw.profile, waf: raw.waf, maxBodyMB: raw.maxBodyMB,
-    cert: raw.cert, authPaths, authFail, hiddenPaths, healthPath, special, ...wafX, wafExceptions, headers, uaRules, botCheck, lanOnly, htmlNoCache, ingest, updated, updatedBy };
+  return { ...(isLogin ? { kind: 'login' } : {}), id: raw.id, enabled: raw.enabled, domains, upstream, profile: raw.profile, waf: raw.waf, maxBodyMB: raw.maxBodyMB,
+    cert: raw.cert, authPaths, authFail, hiddenPaths, healthPath, special, ...wafX, wafExceptions, methods, headers, uaRules, botCheck, lanOnly, htmlNoCache, login, ingest, updated, updatedBy };
 }
 
 /** the whole sites.json ({version: 1, sites: [...]} or a plain list) → { version: 1, sites } – every site checked
@@ -607,6 +668,9 @@ export function checkSites(raw, ctx = {}) {
   for (const s of list) sites.push(checkSite(s, sites, ctx));
   return { version: 1, sites };
 }
+
+/** the list as it stands in sites.json: a login address gets a target there, for a version that does not know the kind */
+export const storedSites = (sites) => sites.map((s) => (s.kind === 'login' ? { ...s, upstream: LOGIN_STORED_UPSTREAM } : s));
 
 // --- rendering ---
 
@@ -863,33 +927,44 @@ export function siteHeaders(s) {
 }
 
 /** one enabled site → nginx server block. `ownCert`: the site's own certificate exists (/etc/nginx/sitecerts/<id>/).
- *  `detect`: decoy path, decoy names, tripwires and watch level for this site (siteDetect() in detect.mjs). */
-export function renderSite(raw, { ownCert = false, detect = null } = {}) {
+ *  `detect`: decoy path, decoy names, tripwires and watch level for this site (siteDetect() in detect.mjs).
+ *  `logins`: the login addresses of all sites (loginAddresses() in site-login.mjs). */
+export function renderSite(raw, { ownCert = false, detect = null, logins = [] } = {}) {
   // re-check: only validated values are rendered (others = [] – uniqueness is checked by checkSites)
   const s = checkSite(raw, [], {});
   if (!s.enabled) throw siteErr('enabled', 'Disabled sites are not rendered');
+  const isLogin = s.kind === 'login';
+  if (isLogin) { s.authPaths = [...LOGIN_AUTH_PATHS]; s.authFail = [401]; }
   const cert = ownCert && s.cert === 'own'
     ? [`/etc/nginx/sitecerts/${s.id}/fullchain.pem`, `/etc/nginx/sitecerts/${s.id}/privkey.pem`]
     : ['/etc/nginx/certs/fullchain.pem', '/etc/nginx/certs/privkey.pem'];
   const d = checkSiteDetect(detect, s);
   // the site's own rules stand in its server block: they exist for this site only and run before the global ones
   // 11000 marks the site as carrying its own exceptions – the global file's transition block is skipped for it
-  const own = s.waf === 'off' ? [] : [...(s.waf === 'detect' ? ['SecRuleEngine DetectionOnly'] : []), SITE_WAF_MARK, ...(d.watch ? WATCH_RULES : []), ...wafRules(s)];
+  const own = s.waf === 'off' ? [] : [...(s.waf === 'detect' ? ['SecRuleEngine DetectionOnly'] : []), SITE_WAF_MARK, ...(d.watch ? WATCH_RULES : []), ...(isLogin ? LOGIN_WAF_RULES : []), ...wafRules(s)];
   const waf = s.waf === 'off' ? ['    modsecurity off;']
     : own.length ? ['    modsecurity on;', ...modsecTokens(own).map((t) => `    modsecurity_rules ${t};`)]
     : ['    modsecurity on;'];
   const hdr = siteHeaders(s);
-  const proxy = (ind) => proxyLines(ind, hdr.hide);
-  const L = [];
-  L.push(`# site "${s.id}" – rendered by cordon-control from sites.json, do not edit (changes are overwritten)`);
-  // Failed sign-ins: requests to the login paths are logged with " login=1" when the application answers a POST with
-  // one of the site's status codes (else " login=0"). Fail2Ban's jail "cordon-auth" keys on that mark, so each site
-  // decides what a failed sign-in is – nginx matches the path, nothing has to be repeated in a Fail2Ban regex.
   const sfx = ingestSuffix(s.id);
   const bot = s.botCheck.mode !== 'off';
+  const hooks = s.special.filter((sp) => sp.kind === 'webhook');
+  // sign-in: the login address itself, a protected site, a site that only shares the cookie's domain – null = none of it
+  const lg = isLogin ? loginSiteParts(sfx)
+    : s.login ? protectedParts(s, sfx, { logins, hooks: hooks.map((h) => h.path), bot })
+    : s.domains.some((h) => loginFor(h, logins)) ? coveredParts(sfx) : null;
+  const proxy = (ind) => [...proxyLines(ind, hdr.hide), ...(lg?.proxy ?? []).map((l) => `${ind}${l}`)];
+  // locations of the edge itself (error pages): without sign-in; and where a refusal of the sign-in leads
+  const off = (lg?.off ?? []).map((l) => `        ${l}`);
+  const gate = lg?.error.length ? lg.error : ['error_page 403 /__error-403.html;', 'error_page 500 /__error-500.html;'];
+  const L = [];
+  L.push(`# site "${s.id}" – rendered by cordon-control from sites.json, do not edit (changes are overwritten)`);
+  // Failed sign-ins: requests to the login paths are logged with " login=1" when the application answers a POST (or PUT,
+  // PATCH, DELETE) with one of the site's status codes (else " login=0"). Fail2Ban's jail "cordon-auth" keys on that mark, so each site
+  // decides what a failed sign-in is – nginx matches the path, nothing has to be repeated in a Fail2Ban regex.
   const loginLog = s.authPaths.length && s.authFail.length ? `cordon_login_${sfx}` : null;
   const siteLog = `cordon_site_${sfx}`;
-  L.push(...uaMaps(sfx, { rules: s.uaRules, check: bot, hooks: s.special.filter((sp) => sp.kind === 'webhook').map((sp) => pathRegex(sp.path, true)) }));
+  L.push(...uaMaps(sfx, { rules: s.uaRules, check: bot, hooks: hooks.map((sp) => pathRegex(sp.path, true)) }));
   L.push(...trapMaps(sfx));
   L.push(...xsMap(sfx));
   L.push(...decoyMaps(sfx, d));
@@ -908,7 +983,6 @@ export function renderSite(raw, { ownCert = false, detect = null } = {}) {
       `    default ${s.htmlNoCache ? `$cordon_html_exp_${sfx}` : 'off'};`,
       '}');
   }
-  const hooks = s.special.filter((sp) => sp.kind === 'webhook');
   const botSkip = bot && (s.botCheck.skipPaths.length > 0 || hooks.length > 0);
   if (botSkip) {
     // paths without bot check (webhooks, public API): any case and with path parameters, like the hidden paths.
@@ -921,6 +995,7 @@ export function renderSite(raw, { ownCert = false, detect = null } = {}) {
       '}');
   }
   // webhook rate limit: a zone of the site's own, so the global template (also after a rollback) need not know it
+  L.push(...(lg?.http ?? []));
   if (hooks.length) L.push(`limit_req_zone $cordon_limit_key zone=cordon_hook_${sfx}:1m rate=${WEBHOOK_RATE}r/s;`);
   L.push(
     `log_format ${siteLog} '${CORDON_LOG_FORMAT[0]}'`,
@@ -939,10 +1014,11 @@ export function renderSite(raw, { ownCert = false, detect = null } = {}) {
   }
   if (loginLog) {
     L.push(
-      // a POST the bot check refused (403 from the edge) is not a failed sign-in
+      // a request the bot check refused (403 from the edge) is not a failed sign-in (one the WAF refused is logged by the
+      // location of the error page, without the mark)
       `map "$request_method:$status:$sent_http_x_cordon_check" $cordon_login_fail_${sfx} {`,
       '    default 0;',
-      `    "~^POST:(${s.authFail.join('|')}):$" 1;`,
+      `    "~^(?:POST|PUT|PATCH|DELETE):(${s.authFail.join('|')}):$" 1;`,
       '}',
       `log_format ${loginLog} '${CORDON_LOG_FORMAT[0]}'`,
       `                '${CORDON_LOG_FORMAT[1]}'`,
@@ -957,15 +1033,17 @@ export function renderSite(raw, { ownCert = false, detect = null } = {}) {
   L.push(`    access_log /var/log/nginx/cordon.access.log ${siteLog};`, `    access_log ${TRAP_LOG} ${siteLog} if=$cordon_trap_${sfx};`,
     `    access_log ${DECOY_LOG} cordon_decoy_${sfx} if=$cordon_decoy_${sfx};`,
     '    error_log  /var/log/nginx/cordon.error.log warn;', '');
-  L.push(`    set $app_up http://${s.upstream};`, '');
+  L.push(`    set $app_up ${isLogin ? LOGIN_APP_UP : `http://${s.upstream}`};`, '');
+  if (lg?.server.length) L.push(...lg.server.map((l) => `    ${l}`), '');
   L.push(
     '    error_page 502 503 504 =503 /__maintenance.html;',
-    '    error_page 403 /__error-403.html;',
+    ...gate.filter((l) => !l.startsWith('error_page 500')).map((l) => `    ${l}`),
     '    error_page 413 /__error-413.html;',
     '    error_page 429 /__error-429.html;',
-    '    error_page 500 /__error-500.html;',
+    ...gate.filter((l) => l.startsWith('error_page 500')).map((l) => `    ${l}`),
     '    location ~ ^/__error-(403|413|429|500)\\.html$ {',
     '        internal;',
+    ...off,
     '        modsecurity off;',
     '        root /etc/nginx/pages;',
     // the edge's own pages are never shown in a frame, whatever the site's setting
@@ -975,6 +1053,7 @@ export function renderSite(raw, { ownCert = false, detect = null } = {}) {
     '    }',
     '    location = /__maintenance.html {',
     '        internal;',
+    ...off,
     '        modsecurity off;',
     '        root /etc/nginx/pages;',
     '        include /etc/nginx/cordon/headers.conf;',
@@ -987,6 +1066,7 @@ export function renderSite(raw, { ownCert = false, detect = null } = {}) {
       `    error_page ${DECOY_STATUS} =403 ${DECOY_PAGE};`,
       `    location = ${DECOY_PAGE} {`,
       '        internal;',
+      ...off,
       '        modsecurity off;',
       '        alias /etc/nginx/pages/__error-403.html;',
       '        include /etc/nginx/cordon/headers.conf;',
@@ -1075,26 +1155,29 @@ export function renderSite(raw, { ownCert = false, detect = null } = {}) {
         '        proxy_intercept_errors on;',
         '        error_page 404 =200 /__robots-only.txt;',
         '        error_page 502 503 504 =503 /__maintenance.html;',
-        '        error_page 403 /__error-403.html;',
+        ...gate.filter((l) => !l.startsWith('error_page 500')).map((l) => `        ${l}`),
         '        error_page 429 /__error-429.html;',
-        '        error_page 500 /__error-500.html;',
+        ...gate.filter((l) => l.startsWith('error_page 500')).map((l) => `        ${l}`),
       ] : []),
       '    }',
       ...(robots ? [
         '    location = /__robots-add.txt {',
         '        internal;',
+        ...off,
         '        modsecurity off;',
         `        if ($cordon_robots_skip_${sfx}) { return 200 ""; }`,
         `        return 200 "\\n\\nUser-agent: *\\nDisallow: ${d.path}\\n";`,
         '    }',
         '    location = /__robots-only.txt {',
         '        internal;',
+        ...off,
         '        modsecurity off;',
         '        default_type text/plain;',
         `        return 200 "User-agent: *\\nDisallow: ${d.path}\\n";`,
         '    }',
       ] : []),
     ]));
+  if (lg?.locations.length) L.push(...lg.locations.map((l) => `    ${l}`));
   // any case ("/API/health") and with path parameters ("/api/health;x")
   for (const p of s.hiddenPaths) L.push(`    location ~* "${pathRegex(p, false)}" { return 404; }`);
   L.push('    include /etc/nginx/cordon/block-probes.conf;');
@@ -1153,6 +1236,9 @@ export function renderSite(raw, { ownCert = false, detect = null } = {}) {
         `        client_body_timeout ${sp.timeoutS}s;`,
         '        proxy_request_buffering off;');
     } else {
+      // only read here: the additional methods of the site stay refused. nginx decides, not a WAF rule – ModSecurity
+      // decodes the path once more than nginx ("%252F"), so the two could disagree about what a download path is
+      if (s.methods.length && s.waf === 'on') L.push(`        if ($request_method ~ "^(?:${s.methods.join('|')})$") { return 403; }`);
       L.push('        proxy_buffering off;');
     }
     L.push(
@@ -1306,6 +1392,7 @@ export const STACK_KEYS = Object.freeze({
   GEO_FAIL_OPEN: { test: (v) => v === '0' || v === '1', secret: false, file: 'edge' },
   LOCAL_NETS: { test: localNets, secret: false, file: 'edge', empty: true },
   DESEC_TOKEN: { test: (v) => /^[A-Za-z0-9_-]{20,128}$/.test(v), secret: true, file: 'edge' },
+  COMPOSE_PROFILES: { test: (v) => v === 'login', secret: false, file: 'edge', empty: true }, // the sign-in service (login.mjs); "" = off
   MONITOR_IP: { test: hostIp4, secret: false, file: 'monitor' },
   MONITOR_PARENT: { test: iface, secret: false, file: 'monitor' },
   MONITOR_SUBNET: { test: subnet4, secret: false, file: 'monitor' },

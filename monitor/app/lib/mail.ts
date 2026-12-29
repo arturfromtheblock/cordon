@@ -70,6 +70,22 @@ export function inviteMail(kind: 'invite' | 'reset', link: string, meta: InviteM
   };
 }
 
+/** App sign-in (Settings › App sign-in): how a person sets the password and adds a passkey. The sign-in service itself
+ *  mails the link for the password, so this mail holds no secret. hosts: the login addresses the person needs. */
+export function appLoginMail(kind: 'invite' | 'reset', meta: { by: string; user: string; link: string; hosts: string[]; apps: string[] }, t: Translate = makeT('en').t): { subject: string; text: string } {
+  return {
+    subject: t(kind === 'invite' ? 'mail.appLoginSubject' : 'mail.appLoginResetSubject'),
+    text: [
+      t(kind === 'invite' ? 'mail.appLoginLine' : 'mail.appLoginResetLine', { by: meta.by }),
+      ...(meta.apps.length ? ['', t('mail.appLoginApps'), ...meta.apps.map((h) => `https://${h}`)] : []),
+      '', t('mail.appLoginUser', { user: meta.user }),
+      '', t('mail.appLoginPassword'), meta.link,
+      '', t('mail.appLoginPasskey'), ...meta.hosts.map((h) => `https://${h}`),
+      ...(meta.hosts.length > 1 ? ['', t('mail.appLoginHosts')] : []),
+    ].join('\n'),
+  };
+}
+
 export function testMail(by: string, t: Translate = makeT('en').t): { subject: string; text: string } {
   return { subject: t('mail.testSubject'), text: t('mail.testBody', { by }) };
 }
