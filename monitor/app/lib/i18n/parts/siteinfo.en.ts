@@ -68,7 +68,7 @@ export const enSiteInfo = {
   'siteInfo.hiddenPaths.enter': 'Internal paths such as a health check, metrics or an admin API, e.g. “/api/health” or “/metrics”. Everything below such a path is hidden too.',
   'siteInfo.hiddenPaths.default': 'None.',
   'siteInfo.special.what': 'Paths with their own rules: large uploads (no firewall check, no buffering), long downloads, or webhooks of other services (only POST is passed on, no firewall and bot check, own rate limit).',
-  'siteInfo.special.enter': 'Only when a path needs it: the exact path (“*” for one segment), its kind, the size limit and how long a request may take. Each kind fills in suitable values.',
+  'siteInfo.special.enter': 'Only when a path needs it: the exact path (“*” for one segment), its kind, the size limit and how long a request may take. Each kind fills in suitable values. Webhooks also have “Accept deliveries from any address”, off by default.',
   'siteInfo.special.default': 'None.',
   'siteInfo.cert.what': 'The TLS certificate that makes the site reachable via https.',
   'siteInfo.cert.enter': '“Main certificate” uses the certificate of the stack, e.g. a wildcard certificate that covers all domains. “Own certificate” is issued by Let\'s Encrypt for exactly the domains of this site: after saving, start it with “Request certificate” on the site card (needs the Let\'s Encrypt settings under Settings › System).',

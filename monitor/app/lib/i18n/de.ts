@@ -17,6 +17,7 @@ import { deVulns } from './parts/vulns.de.ts';
 import { deDetect } from './parts/detect.de.ts';
 import { deLogin } from './parts/login.de.ts';
 import { deForward } from './parts/forward.de.ts';
+import { deHooks } from './parts/hooks.de.ts';
 import { deNets } from './parts/nets.de.ts';
 import { deDns } from './parts/dns.de.ts';
 import { deAppLogin } from './parts/applogin.de.ts';
@@ -119,4 +120,4 @@ const core = {
   'language.unknown': 'Unbekannte Sprache',
 };
 
-export const de: Record<TKey, string> = { ...core, ...deA, ...deB, ...deC, ...deSites, ...deDemo, ...deNotify, ...deUa, ...deBp, ...deSiteInfo, ...deFailover, ...deBackup, ...deWaf, ...deVulns, ...deDetect, ...deLogin, ...deForward, ...deNets, ...deDns, ...deSetup, ...deAppLogin, ...deReport };
+export const de: Record<TKey, string> = { ...core, ...deA, ...deB, ...deC, ...deSites, ...deDemo, ...deNotify, ...deUa, ...deBp, ...deSiteInfo, ...deFailover, ...deBackup, ...deWaf, ...deVulns, ...deDetect, ...deLogin, ...deForward, ...deHooks, ...deNets, ...deDns, ...deSetup, ...deAppLogin, ...deReport };

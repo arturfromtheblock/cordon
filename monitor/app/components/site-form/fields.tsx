@@ -23,7 +23,7 @@ export interface FP { d: Draft; set: (p: Partial<Draft>) => void; err: FieldErro
 const bad = (err: FieldError, field: string) => err?.field === field || undefined;
 
 /** a switch with title, info button and help line */
-function Toggle({ id, on, onChange, title, help, info, invalid }: { id: string; on: boolean; onChange: () => void; title: string; help: string; info: ReactNode; invalid?: boolean }) {
+function Toggle({ id, on, onChange, title, help, info, invalid }: { id: string; on: boolean; onChange: () => void; title: string; help: string; info?: ReactNode; invalid?: boolean }) {
   return (
     <label className="toggle-row" htmlFor={id}>
       {/* named by the title alone: the info button inside the label would otherwise become part of the switch's name */}
@@ -448,6 +448,11 @@ export function SpecialTable({ d, set, err, f }: FP) {
             <input className="input sm" inputMode="numeric" value={r.timeoutS} placeholder="s" onChange={(e) => put(i, { timeoutS: e.target.value })} />
           </label>
           <button type="button" className="btn icon ghost sm sp-rm" aria-label={t('sites.removeEntry', { n: i + 1 })} onClick={() => onChange(rows.filter((_, j) => j !== i))}><NavIcon name="x" size={16} /></button>
+          {r.kind === 'webhook' ? (
+            <div className="sp-open">
+              <Toggle id={f(`sp-open-${i}`)} on={r.open} onChange={() => put(i, { open: !r.open })} title={t('sites.hookOpen')} help={t('sites.hookOpenHelp')} />
+            </div>
+          ) : null}
         </div>
       ))}
       {rows.length < 20 ? <div><button type="button" className="btn xs" onClick={() => onChange([...rows, { path: '', kind: 'upload', ...KIND_DEFAULTS.upload }])}>{t('sites.addSpecial')}</button></div> : null}

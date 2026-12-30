@@ -1,0 +1,32 @@
+// English texts of the block "hooks" – webhook paths open for every sender, new senders, refused deliveries. Same rules as en.ts.
+export const enHooks = {
+  'sites.hookOpen': 'Accept deliveries from any address',
+  'sites.hookOpenHelp': 'Country filter, threat lists and automatic bans do not apply to deliveries on this path, so nothing is lost when the provider changes its address. Addresses banned by hand, lockdown, maintenance and the rate limit still apply. Only switch it on when the application checks the sender’s key.',
+  'wizard.hookOpen': 'any address',
+
+  'notify.hookNewSender.raised.subject': 'New webhook sender: {site}',
+  'notify.hookNewSender.raised.text': '{site} accepted webhook deliveries whose sender was not seen there in the last 90 days:\n{list}\n{known}\nOften the provider has changed its address. An allowlist entry for the old one then no longer helps. If an address does not belong to the provider, somebody else has the key: replace it at the provider and in the application.',
+  'notify.hookNewSender.line': '{ip} ({country}), path {path}, {time}',
+  'notify.hookNewSender.noCountry': 'country unknown',
+  'notify.hookNewSender.more': '… and {n} more',
+  'notify.hookNewSender.known': 'Known so far: {list}',
+  'notify.hookNewSender.none': 'No other sender was seen in the last 90 days.',
+  'nset.ev.hookNewSender': 'New webhook sender',
+  'nset.evText.hookNewSender': 'The application accepted a delivery on a webhook path from an address not seen there for 90 days.',
+  'nset.thr.hookSender': 'at most hourly per site, after 7 days of learning per path',
+
+  'notify.hookRefused.raised.subject': 'Webhook delivery refused: {site}',
+  'notify.hookRefused.raised.text': 'Cordon refused webhook deliveries to {site}: {n}. Most frequent reason: {why} Path: {path}, last address: {ip}, last time: {time}.',
+  'notify.hookRefused.why.ban': 'the address is banned. “Accept deliveries from any address” on the webhook path of the site lets automatically banned addresses through, not those banned by hand.',
+  'notify.hookRefused.why.threat': 'the address is on a threat list. “Accept deliveries from any address” on the webhook path of the site lets it through.',
+  'notify.hookRefused.why.country': 'the country of the address is not allowed. “Accept deliveries from any address” on the webhook path of the site lets it through.',
+  'notify.hookRefused.why.lockdown': 'the lockdown is on.',
+  'notify.hookRefused.why.agent': 'a user-agent rule blocks the sender.',
+  'notify.hookRefused.why.size': 'the delivery is larger than the limit of the path (Max. MB).',
+  'notify.hookRefused.why.maintenance': 'the maintenance mode is on. Many senders try again later.',
+  'notify.hookRefused.why.limit': 'too many deliveries at once. Many senders try again later.',
+  'notify.hookRefused.why.other': 'another rule of the site, e.g. “Local network only”.',
+  'nset.ev.hookRefused': 'Webhook delivery refused',
+  'nset.evText.hookRefused': 'Cordon itself refused a delivery on a webhook path, e.g. because of a ban, the country filter or the rate limit.',
+  'nset.thr.hookRefused': 'at once, at most hourly per site',
+} as const;

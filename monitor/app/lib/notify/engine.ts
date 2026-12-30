@@ -19,7 +19,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { readRegularFileSync } from '../safe-file.ts';
 import type { UpdateStatus } from '../updates.ts';
-import type { Channel, Finding, Thresholds } from './config.ts';
+import type { Channel, EventKey, Finding, Thresholds } from './config.ts';
 import type { DeliverResult, NotifyMessage } from './deliver.ts';
 import {
   DASHBOARD_CERT, NGINX_CONTAINER, backupFinding, certFindings, failoverFinding, certSiteIds, loginFinding, modeFinding, renewFindings, serviceFindings, spikeFinding,
@@ -27,6 +27,7 @@ import {
 } from './rules.ts';
 import { flushQuiet } from './quiet.ts';
 import { bundleNewCountries, newCountryFindings } from './login-rule.ts';
+import { hookRefusedFindings, hookSenderFindings, readHookSenders } from '../hook-senders.ts';
 import { forwardFinding } from './forward-rule.ts';
 import type { BackupStatus } from '../backup.ts';
 import { bundleVulnerabilities, vulnFindings } from './vuln-rule.ts';
@@ -75,6 +76,8 @@ export interface TickDeps {
   tripwires?: () => { name: string; note: string }[];
   /** log forwarding: switched on, first failure since the last success (absent in older tests = no finding) */
   forward?: () => { enabled: boolean; failSince: number | null; lastOk: number | null } | null;
+  /** own public addresses: never a webhook sender (absent in older tests = none) */
+  ownAddresses?: () => readonly string[];
   deliver: (channel: Channel, secret: string | null, msg: NotifyMessage) => Promise<DeliverResult>;
   keepEventsDays: () => number;
   log: (line: string) => void;
@@ -115,7 +118,7 @@ function failOrphans(d: DatabaseSync, channels: readonly Channel[], inFlight: Re
 }
 
 /** the agent's answer to every rule that needs it; each rule runs on its own, a failure is logged once */
-async function evaluate(deps: TickDeps, t: Thresholds, now: number, sinceTs: number): Promise<{ findings: Finding[]; sinceOk: boolean }> {
+async function evaluate(deps: TickDeps, t: Thresholds, now: number, sinceTs: number, wanted: (e: EventKey) => boolean): Promise<{ findings: Finding[]; sinceOk: boolean }> {
   const findings: Finding[] = [];
   let sinceOk = true;
   const rule = async (name: string, fn: () => Finding[] | Promise<Finding[]>, usesSince = false): Promise<void> => {
@@ -178,6 +181,15 @@ async function evaluate(deps: TickDeps, t: Thresholds, now: number, sinceTs: num
   if (agentUp) await rule('update', async () => updateFinding(await deps.updateStatus()));
   if (agentUp) await rule('waf', async () => wafFinding(await deps.updateStatus(), now));
   await rule('newCountry', () => newCountryFindings(deps.d, sinceTs, now, (id) => sites.find((s) => s.id === id)?.domains[0] ?? null), true);
+  // webhook paths: read only while a channel wants to know
+  if (sitesOk && wanted('hook_new_sender')) await rule('hookSender', async () => {
+    await readHookSenders(deps.d, sites, deps.ownAddresses?.() ?? [], now);
+    return hookSenderFindings(deps.d, sites, now);
+  });
+  if (wanted('hook_refused')) await rule('hookRefused', () => {
+    if (!sitesOk) throw new Error('sites');
+    return hookRefusedFindings(deps.d, sites, sinceTs, deps.readMode().mode);
+  }, true);
   if (deps.forward) await rule('forward', () => forwardFinding(deps.forward!(), now));
   await rule('login', () => loginFinding(deps.d, t, now));
   if (deps.failover) await rule('failover', () => failoverFinding(deps.failover!()));
@@ -239,7 +251,7 @@ export async function runTick(deps: TickDeps, now: number): Promise<void> {
     failOrphans(d, channels, deps.state.inFlight);
     let advance = true;
     if (enabled.length) {
-      const { findings, sinceOk } = await evaluate(deps, thresholds, now, prev);
+      const { findings, sinceOk } = await evaluate(deps, thresholds, now, prev, (e) => enabled.some((c) => c.events.includes(e)));
       advance = sinceOk;
       enqueue(d, bundleNewCountries(bundleVulnerabilities(applyFindings(d, findings, now))), enabled, now);
       flushQuiet(d, enabled, new Date(prev), new Date(now));
@@ -303,7 +315,7 @@ export function startNotifications(): void {
           // a list that could not be read throws: the rule fails and nothing is forgotten
           const list = view.readSitesFileStrict();
           if (!list) throw new Error('sites');
-          return list.map((s) => ({ id: s.id, enabled: s.enabled, domains: s.domains, cert: s.cert }));
+          return list.map((s) => ({ id: s.id, enabled: s.enabled, domains: s.domains, cert: s.cert, hooks: s.special.filter((x) => x.kind === 'webhook').map((x) => x.path) }));
         },
         serviceStatus: () => control.serviceStatus(),
         updateStatus: () => control.updateStatus(),
@@ -321,6 +333,7 @@ export function startNotifications(): void {
         backup: () => control.backupStatus(),
         tripwires: () => readDetectFile()?.set.tripwires ?? [],
         forward: () => { const { failSince, lastOk } = forward.readForwardState(db()); return { enabled: forward.readForward(db()).enabled, failSince, lastOk }; },
+        ownAddresses: () => settings.monitorSettings().ownAddresses,
         keepEventsDays: () => settings.monitorSettings().keepEventsDays,
         log: (l) => console.warn(l),
       }, Date.now());

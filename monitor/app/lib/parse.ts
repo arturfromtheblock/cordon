@@ -31,6 +31,8 @@ export interface AccessEntry {
   uar: number | null;
   /** bot check: c check page shown, d refused without page, p passed, f forged solution; null for none or no field */
   bot: string | null;
+  /** the proxy answered itself, the application never saw the request (up="-"); null for lines without the field */
+  edge: boolean | null;
 }
 
 // $remote_addr - [$time_local] "$request_method $request_uri $server_protocol" $status $body_bytes_sent
@@ -44,7 +46,7 @@ export interface AccessEntry {
 export function allowFlags(v: string | undefined): string {
   return v && /^f?r?b?g?$/.test(v) ? v : '';
 }
-const ACCESS_RE = /^(\S+) - \S* ?\[([^\]]+)\] "(.*?)" (\d{3}) (\d+) rt=(\S+) geo=(\S*) ban=(\S*)(?: mode=(\S*))?(?: allow=(\S*))? host="((?:[^"\\]|\\.)*)" ua="((?:[^"\\]|\\.)*)"(?: up="[^"]*")?(?: login=[01])?(?: uar=([0-3]) bot=([-cdpf])(?: xs=[01])?)?\s*$/;
+const ACCESS_RE = /^(\S+) - \S* ?\[([^\]]+)\] "(.*?)" (\d{3}) (\d+) rt=(\S+) geo=(\S*) ban=(\S*)(?: mode=(\S*))?(?: allow=(\S*))? host="((?:[^"\\]|\\.)*)" ua="((?:[^"\\]|\\.)*)"(?: up="([^"]*)")?(?: login=[01])?(?: uar=([0-3]) bot=([-cdpf])(?: xs=[01])?)?\s*$/;
 
 const num = (s: string | undefined) => (s === undefined || s === '' || s === '-' ? null : Number.isFinite(+s) ? +s : null);
 const unesc = (s: string) => s.replace(/\\x([0-9A-Fa-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
@@ -67,8 +69,9 @@ export function parseAccess(line: string): AccessEntry | null {
     allow: allowFlags(m[10]),
     host: m[11] && m[11] !== '-' ? unesc(m[11]).slice(0, 255) : null,
     ua: m[12] && m[12] !== '-' ? unesc(m[12]).slice(0, 500) : null,
-    uar: m[13] === undefined ? null : +m[13],
-    bot: m[14] === undefined || m[14] === '-' ? null : m[14],
+    uar: m[14] === undefined ? null : +m[14],
+    bot: m[15] === undefined || m[15] === '-' ? null : m[15],
+    edge: m[13] === undefined ? null : m[13] === '-',
   };
 }
 

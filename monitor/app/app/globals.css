@@ -1048,6 +1048,9 @@ fieldset.smtp legend { padding: 0; margin-bottom: 4px; }
 .sp-head { font-size: 12px; color: var(--faint); }
 .sp-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .sp-cell .input { width: 100%; min-width: 0; }
+/* a webhook's own switch: full width below its row */
+.sp-open { grid-column: 1 / -1; }
+.sp-open .toggle-row { padding: 2px 0 8px; }
 /* column labels per cell: only for screen readers while the head row is visible */
 .sp-lab { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .site-sub { margin: 0; padding: 16px 0 0; border: 0; border-top: 1px solid var(--line); min-width: 0; display: flex; flex-direction: column; gap: 12px; }

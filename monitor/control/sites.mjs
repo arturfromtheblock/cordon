@@ -30,6 +30,8 @@ export const SPECIAL_KINDS = ['upload', 'download', 'webhook'];
 // rate limit per site instead of cordon_general. Fixed values – the sender's retries absorb the rest.
 export const WEBHOOK_RATE = 50;
 export const WEBHOOK_BURST = 500;
+/** connections at the same time per address on an open webhook path (60 elsewhere): one sender may deliver a whole batch */
+const WEBHOOK_CONN = 200;
 export const INGEST_DEFAULTS = { bodyMB: 4, rate: 5 };
 // Answers of the application that count as a failed sign-in on a login path (POST, PUT, PATCH, DELETE). Fail2Ban's jail "cordon-auth"
 // bans on them; an empty list leaves only the rate limit. Default as before: 401 and 403.
@@ -282,7 +284,9 @@ function checkSpecial(v, prefixes, profile) {
     if (s.kind === 'webhook') {
       if (!int(s.timeoutS, 5, 120)) throw siteErr('special', 'Webhook timeout: 5–120 seconds');
       if (!int(s.maxBodyMB, 1, 16)) throw siteErr('special', 'Webhook size: 1–16 MB');
-      return { path: s.path, kind: 'webhook', maxBodyMB: s.maxBodyMB, timeoutS: s.timeoutS };
+      // "open": the country filter, the threat lists and automatic bans do not apply to deliveries; absent = they do
+      if (s.open !== undefined && typeof s.open !== 'boolean') throw siteErr('special', 'Invalid webhook setting');
+      return { path: s.path, kind: 'webhook', maxBodyMB: s.maxBodyMB, timeoutS: s.timeoutS, ...(s.open ? { open: true } : {}) };
     }
     if (!int(s.timeoutS, 60, 3600)) throw siteErr('special', 'Timeout: 60–3600 seconds');
     if (s.kind === 'upload') {
@@ -700,6 +704,34 @@ export function xsMap(sfx) {
   ];
 }
 
+/** the http-level lines in front of a site's server block for its open webhook paths: a delivery there (POST, or the HEAD
+ *  some services check the address with) passes the country filter, the threat lists and the bans Fail2Ban sets on its own.
+ *  A provider that changes its address would otherwise be refused without anybody noticing; the application checks the
+ *  sender's key. An address banned by hand stays banned: $cordon_banned does not tell the lists apart, so the manual one is
+ *  read once more. Everything stands in the site file, the global template (also after a rollback) need not know it. The maps
+ *  keep their value for the whole request, so the edge's own error pages answer an open delivery as well. */
+export function openHookMaps(sfx, paths) {
+  return [
+    `geo $cordon_manual_${sfx} {`,
+    '    default 0;',
+    '    include /etc/nginx/blocklist/manual.conf;',
+    '}',
+    `map "$request_method:$uri" $cordon_open_${sfx} {`,
+    '    default 0;',
+    ...paths.map((p) => `    "~^(?:POST|HEAD):${pathRegex(p, true).slice(1)}" 1;`),
+    '}',
+    `map "$cordon_block:$cordon_open_${sfx}:$cordon_manual_${sfx}" $cordon_block_${sfx} {`,
+    '    default 1;',
+    '    "~^0:"  0;',
+    '    "1:1:0" 0;',
+    '}',
+    `map "$cordon_geo_ok:$cordon_open_${sfx}" $cordon_geo_ok_${sfx} {`,
+    '    default 1;',
+    '    "0:0"   0;',
+    '}',
+  ];
+}
+
 /** the http-level lines in front of a site's server block for the user-agent rules. A rule never applies to LAN/VPN or
  *  allowlisted addresses, and it is only recorded for requests that no block list, country filter or mode refuses
  *  anyway – so uar= in the log names the reason of a 444. That is decided first ($cordon_ua_ok_…) and is part of the key
@@ -708,11 +740,12 @@ export function xsMap(sfx) {
  *  action "check" count (the site runs the bot check). The glob also reads the shipped list (ua-rules.list.conf, detect.mjs):
  *  3 = attack tool (closed, banned at the first request), 4 = other bots, closed like by an own rule. `hooks`: expressions
  *  of the webhook paths – there an attack tool of the list is no reason to refuse (a lost delivery is worse, and the
- *  application checks the sender's key); own rules apply as everywhere. */
-export function uaMaps(sfx, { rules = true, check = false, hooks = [] } = {}) {
+ *  application checks the sender's key); own rules apply as everywhere. `open`: the site has open webhook paths
+ *  (openHookMaps), so what counts as refused there comes from the site's own variables. */
+export function uaMaps(sfx, { rules = true, check = false, hooks = [], open = false } = {}) {
   const hook = hooks.length > 0;
   return [
-    `map "$cordon_internal:$cordon_allow:$cordon_block:$cordon_geo_ok:$cordon_lock" $cordon_ua_ok_${sfx} {`,
+    `map "$cordon_internal:$cordon_allow:${open ? `$cordon_block_${sfx}:$cordon_geo_ok_${sfx}` : '$cordon_block:$cordon_geo_ok'}:$cordon_lock" $cordon_ua_ok_${sfx} {`,
     '    default 0;',
     '    "0::0:1:0" 1;',
     '}',
@@ -964,7 +997,10 @@ export function renderSite(raw, { ownCert = false, detect = null, logins = [] } 
   // decides what a failed sign-in is – nginx matches the path, nothing has to be repeated in a Fail2Ban regex.
   const loginLog = s.authPaths.length && s.authFail.length ? `cordon_login_${sfx}` : null;
   const siteLog = `cordon_site_${sfx}`;
-  L.push(...uaMaps(sfx, { rules: s.uaRules, check: bot, hooks: hooks.map((sp) => pathRegex(sp.path, true)) }));
+  const open = hooks.filter((h) => h.open).map((h) => h.path);
+  if (open.length) L.push(...openHookMaps(sfx, open));
+  const siteVar = open.length ? `_${sfx}` : '';
+  L.push(...uaMaps(sfx, { rules: s.uaRules, check: bot, hooks: hooks.map((sp) => pathRegex(sp.path, true)), open: open.length > 0 }));
   L.push(...trapMaps(sfx));
   L.push(...xsMap(sfx));
   L.push(...decoyMaps(sfx, d));
@@ -1082,13 +1118,13 @@ export function renderSite(raw, { ownCert = false, detect = null, logins = [] } 
   // via DNS-01, so it stays valid without any connection from outside.
   if (s.lanOnly) L.push('    if ($cordon_internal = 0) { return 444; }');
   L.push(
-    '    if ($cordon_block)      { return 444; }',
+    `    if ($cordon_block${siteVar})      { return 444; }`,
     // ban path: closed without answer; the address is banned by Fail2Ban (jail "cordon-trap") on the second hit
     `    if ($cordon_trap_${sfx}) { return 444; }`,
     // decoy path (named only in robots.txt): programs are closed without answer and banned at the first request, a browser
     // gets the plain 404 page and is banned at the second one, search engines and link previews only get the page
     ...(d.path ? [`    if ($cordon_decoy_hit_${sfx} = 1) { return 444; }`, `    if ($cordon_decoy_hit_${sfx} ~ "[23]") { return 404; }`] : []),
-    '    if ($cordon_geo_ok = 0) { return 444; }',
+    `    if ($cordon_geo_ok${siteVar} = 0) { return 444; }`,
     '    if ($cordon_lock = 444) { return 444; }',
     '    if ($cordon_lock = 503) { return 503; }',
     // user-agent rule "block": closed without answer, like a ban
@@ -1230,6 +1266,7 @@ export function renderSite(raw, { ownCert = false, detect = null, logins = [] } 
         `        limit_req zone=cordon_hook_${sfx} burst=${WEBHOOK_BURST} nodelay;`,
         '        limit_req_status 503;',
         '        limit_conn_status 503;',
+        ...(sp.open ? [`        limit_conn cordon_conn ${WEBHOOK_CONN};`] : []),
         ...proxy('        '),
         '    }');
       continue;

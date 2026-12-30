@@ -92,6 +92,8 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
   a new version.
 - A successful sign-in from a country that was not seen on that site for 90 days, see
   [Sign-in from a new country](#sign-in-from-a-new-country).
+- Webhook paths, both off by default: a delivery the app accepted came from an address not seen there for 90 days, or the
+  proxy itself refused a delivery, see [Webhook senders](#webhook-senders).
 - Log forwarding (optional): bans, firewall hits, sign-ins and the action log go to another device as syslog, see
   [Log forwarding](#log-forwarding).
 - Channels: e-mail (through the SMTP settings), webhook (JSON `POST`, optional secret header) and ntfy; up to 10, each
@@ -324,7 +326,7 @@ settings:
 | User-agent rules | whether the rules under Bans › User agents apply to this site (default on) |
 | Sign-in in front of the site | `None` (default), `Whole site` with up to 20 free paths, or `Only paths` with up to 20 protected paths and everything below them. How it behaves: [Sign-in in front of a site](#sign-in-in-front-of-a-site); setting it up: [App sign-in](#app-sign-in) |
 | Bot check | `off` (default), `suspicious visitors` or `all visitors`; how long a passed check stays valid (1–168 hours, default 24); up to 20 paths without check (webhooks, public API, feeds) |
-| Special paths | up to 20 upload paths (WAF off, no buffering, up to 16 GB, long timeout), download paths (no buffering) or webhook paths (POST only; HEAD, which some services use to check the address, is answered with 200 by the proxy itself; WAF and bot check off, 1–16 MB, 5–120 s timeout, own rate limit of 50 requests per second with bursts up to 500 per address; the proxy answers 503 with Retry-After instead of 429, so senders retry) |
+| Special paths | up to 20 upload paths (WAF off, no buffering, up to 16 GB, long timeout), download paths (no buffering) or webhook paths (POST only; HEAD, which some services use to check the address, is answered with 200 by the proxy itself; WAF and bot check off, 1–16 MB, 5–120 s timeout, own rate limit of 50 requests per second with bursts up to 500 per address; the proxy answers 503 with Retry-After instead of 429, so senders retry). A webhook path can accept deliveries from any address, see [Webhook senders](#webhook-senders); default off |
 
 Sites are stored in `data/control/sites.json`. The control agent renders one nginx server block per site, runs
 `nginx -t`, reloads, and restores the previous files if the test fails. Without any site, nginx serves the app from
@@ -618,6 +620,27 @@ automatic. Every switch is written to the action log and sent as the urgent even
 How fast it switches: about 90 seconds to notice, plus the TTL of the record (deSEC allows 3600 s by default, lower on
 request) and the TTL of the CNAME at your provider. Visitors that cached the old address keep it until then.
 
+## Webhook senders
+
+Services that deliver by webhook rarely promise a fixed address. An allowlist entry for today's address stops helping on the day
+the provider moves, and a delivery refused then is often lost. Three things help, all off by default:
+
+- **Accept deliveries from any address** (site form, on each webhook path): the country filter, the threat lists and bans set by
+  Fail2Ban do not apply to `POST` and `HEAD` on this path. Addresses banned by hand, lockdown, maintenance, "Local network only",
+  own user-agent rules, the size limit and the rate limit still apply, and every other path of the site keeps all rules. One
+  address may hold 200 connections there instead of 60. Switch it on only when the app checks the sender's key: the WAF is off on
+  webhook paths anyway, so the key is what protects them.
+- **New webhook sender** (event under Settings › Notifications): the app accepted a delivery (2xx) from an address that was not seen
+  on this path for 90 days. The message names the address, its country, the path and the addresses known so far. Senders in the
+  stored request log count as known; a path without earlier deliveries learns for 7 days. Local networks and your own public
+  addresses never count. Senders are compared only while a channel has the event switched on; after a day or more without, the
+  first check only learns.
+- **Webhook delivery refused** (event): the proxy itself turned a delivery away. The message names the most frequent reason: ban,
+  threat list, country, lockdown, maintenance, user-agent rule, size or rate limit. An answer of the app itself (e.g. 401 for a
+  wrong key) is no refusal, and an app that does not answer is reported as "Target not reachable".
+
+Each event sends at most one message per site and hour.
+
 ## Sign-in from a new country
 
 Cordon remembers for each site, and for the dashboard itself, which countries successful sign-ins came from. A sign-in from a
@@ -748,7 +771,8 @@ ruleset(name="cordon") { action(type="omfile" file="/var/log/cordon.log" templat
   loopback, link-local, unspecified and reserved addresses (also in IPv6 spellings), the dashboard's own addresses and the
   network between dashboard and control agent are refused; other LAN addresses stay allowed, for a self-hosted ntfy server. A message holds the site name,
   counts, times and, for a mode change, the person and their reason. It never holds tokens, request content, paths or
-  query strings; attacking addresses appear only as a count. The one exception is "Sign-in from a new country", which names the address.
+  query strings; attacking addresses appear only as a count. The exceptions are "Sign-in from a new country" and the two
+  webhook events, which name the address, and the webhook path as it is entered in the site.
 - Log forwarding: only an admin can change it, with the password again. Text in log fields is chosen by attackers, so control characters and line
   breaks are removed, values are quoted and cut, and the length stands in front of each message: no content can forge a second
   entry (over UDP every entry is its own packet). The receiver's address is checked at every connection like that of a notification.

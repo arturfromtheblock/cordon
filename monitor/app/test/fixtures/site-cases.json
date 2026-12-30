@@ -3231,7 +3231,7 @@
    "patch": {
     "special": [
      {
-      "path": "/api/hooks/ticketio",
+      "path": "/api/hooks/example",
       "kind": "webhook",
       "maxBodyMB": 1,
       "timeoutS": 30
@@ -3255,11 +3255,58 @@
    "ok": true
   },
   {
+   "name": "webhook open for every sender",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/hooks/example",
+      "kind": "webhook",
+      "maxBodyMB": 1,
+      "timeoutS": 30,
+      "open": true
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "webhook open must be a boolean",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/hooks/example",
+      "kind": "webhook",
+      "maxBodyMB": 1,
+      "timeoutS": 30,
+      "open": 1
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
+   "name": "webhook open as text",
+   "patch": {
+    "special": [
+     {
+      "path": "/api/hooks/example",
+      "kind": "webhook",
+      "maxBodyMB": 1,
+      "timeoutS": 30,
+      "open": "true"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "special"
+  },
+  {
    "name": "webhook timeout 5",
    "patch": {
     "special": [
      {
-      "path": "/api/hooks/ticketio",
+      "path": "/api/hooks/example",
       "kind": "webhook",
       "maxBodyMB": 1,
       "timeoutS": 5
@@ -3273,7 +3320,7 @@
    "patch": {
     "special": [
      {
-      "path": "/api/hooks/ticketio",
+      "path": "/api/hooks/example",
       "kind": "webhook",
       "maxBodyMB": 1,
       "timeoutS": 4
@@ -3288,7 +3335,7 @@
    "patch": {
     "special": [
      {
-      "path": "/api/hooks/ticketio",
+      "path": "/api/hooks/example",
       "kind": "webhook",
       "maxBodyMB": 1,
       "timeoutS": 121
@@ -3303,7 +3350,7 @@
    "patch": {
     "special": [
      {
-      "path": "/api/hooks/ticketio",
+      "path": "/api/hooks/example",
       "kind": "webhook",
       "maxBodyMB": 0,
       "timeoutS": 30
@@ -3318,7 +3365,7 @@
    "patch": {
     "special": [
      {
-      "path": "/api/hooks/ticketio",
+      "path": "/api/hooks/example",
       "kind": "webhook",
       "maxBodyMB": 17,
       "timeoutS": 30
@@ -3333,7 +3380,7 @@
    "patch": {
     "special": [
      {
-      "path": "/api/hooks/ticketio",
+      "path": "/api/hooks/example",
       "kind": "webhook",
       "maxBodyMB": "1",
       "timeoutS": 30
@@ -3348,7 +3395,7 @@
    "patch": {
     "special": [
      {
-      "path": "/api/hooks/ticketio",
+      "path": "/api/hooks/example",
       "kind": "webhook",
       "timeoutS": 30
      }

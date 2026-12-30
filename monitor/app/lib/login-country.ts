@@ -79,7 +79,7 @@ export function noteSignIn(d: DatabaseSync, s: SignIn, own: readonly string[], n
 }
 
 /** the path nginx compares: without query string, percent-decoded; null when it cannot be decoded */
-function pathOf(uri: string): string | null {
+export function pathOf(uri: string): string | null {
   try { return decodeURIComponent(uri.split(/[?#]/, 1)[0]); } catch { return null; }
 }
 

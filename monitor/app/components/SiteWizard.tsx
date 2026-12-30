@@ -295,7 +295,7 @@ function Review({ d, fp, botState, acmeReady, onEdit }: { d: Draft; fp: FP; botS
     { k: 'paths', rows: [
       [t('sites.maxBody'), d.maxBodyMB], [t('sites.healthPath'), d.healthPath.trim() || '/', true],
       ...(clean(d.hiddenPaths).length ? [[t('sites.hiddenPaths'), list(d.hiddenPaths), true] as [string, string, boolean]] : []),
-      ...(special.length ? [[t('sites.special'), `${t('wizard.specialN', { n: fmt.n(special.length) })}: ${special.map((x) => `${x.path.trim()} (${t(`sites.kind.${x.kind}`)})`).join(', ')}`, true] as [string, string, boolean]] : []),
+      ...(special.length ? [[t('sites.special'), `${t('wizard.specialN', { n: fmt.n(special.length) })}: ${special.map((x) => `${x.path.trim()} (${t(`sites.kind.${x.kind}`)}${x.kind === 'webhook' && x.open ? `, ${t('wizard.hookOpen')}` : ''})`).join(', ')}`, true] as [string, string, boolean]] : []),
     ] },
     { k: 'cert', rows: [
       [t('sites.cert'), t(`sites.certMode.${d.cert}`)], [t('sites.frame'), t(`sites.frame.${d.headers.frame}`)],

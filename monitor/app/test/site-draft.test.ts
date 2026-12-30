@@ -78,3 +78,10 @@ test('id from the first domain: valid, free, "main" only when the domain gives n
   assert.equal(siteIdFrom([], []), 'main');
   for (const h of ['a-.example.com', 'ü.example.com', '1', 'x'.repeat(70)]) assert.match(id(h), /^[a-z][a-z0-9-]{0,30}$/);
 });
+
+test('a webhook path keeps "accept from any address"; other kinds and "off" send nothing', () => {
+  const row = { path: '/api/hooks/*', kind: 'webhook' as const, maxBodyMB: '1', timeoutS: '30', open: true };
+  const sent = (x: object) => toSite({ ...newDraft('app'), special: [{ ...row, ...x }] }).special[0];
+  assert.deepEqual(sent({}), { path: '/api/hooks/*', kind: 'webhook', maxBodyMB: 1, timeoutS: 30, open: true });
+  assert.ok(!('open' in sent({ open: false })) && !('open' in sent({ kind: 'upload' })));
+});

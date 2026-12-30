@@ -91,6 +91,7 @@ const RULES: Rule[] = [
   R(/^Upload size: 1–16384 MB$/, 'siteErr.uploadSize'),
   R(/^Webhook size: 1–16 MB$/, 'siteErr.webhookSize'),
   R(/^Webhook timeout: 5–120 seconds$/, 'siteErr.webhookTimeout'),
+  R(/^Invalid webhook setting$/, 'siteErr.setting'),
   R(/^Invalid date$/, 'siteErr.setting'),
   R(/^Invalid user$/, 'siteErr.setting'),
   R(/^Target must be host:port/, 'siteErr.upstream'),

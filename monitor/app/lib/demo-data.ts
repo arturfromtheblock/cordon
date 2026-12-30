@@ -192,7 +192,7 @@ export function demoSites(now: number): Site[] {
     { id: 'app', enabled: true, domains: ['app.example.com'], upstream: 'app:3000', profile: 'nextjs', waf: 'on', maxBodyMB: 25, cert: 'own',
       authPaths: ['/login', '/api/auth'], authFail: [401, 403], hiddenPaths: ['/api/health'], healthPath: '/', wafSets: ['nextjs'], wafTextArgs: ['q'], wafRawBodyPaths: [],
       wafExceptions: [{ rule: '942100', path: '/api/reports', target: 'ARGS:range', msg: 'SQL Injection Attack Detected via libinjection', by: 'demo@example.com', at: iso(now - 2 * 86400000) }],
-      methods: [], headers: { frame: 'deny', noindex: true, permissions: true }, special: [{ path: '/api/upload', kind: 'upload', maxBodyMB: 512, timeoutS: 600 }, { path: '/api/hooks/*', kind: 'webhook', maxBodyMB: 1, timeoutS: 30 }],
+      methods: [], headers: { frame: 'deny', noindex: true, permissions: true }, special: [{ path: '/api/upload', kind: 'upload', maxBodyMB: 512, timeoutS: 600 }, { path: '/api/hooks/*', kind: 'webhook', maxBodyMB: 1, timeoutS: 30, open: true }],
       uaRules: true, botCheck: { mode: 'off', ttlH: 24, skipPaths: [] }, lanOnly: false, htmlNoCache: false,
       login: null, ingest: null, updated: iso(now - 9 * 86400000), updatedBy: 'demo@example.com' },
     { id: 'shop', enabled: true, domains: ['shop.example.com', 'www.example.com'], upstream: 'shop:8080', profile: 'generic', waf: 'detect', maxBodyMB: 10, cert: 'shared',
@@ -638,11 +638,11 @@ function seedSignInsAndForward(d: DatabaseSync, now: number) {
   set.run('forward:state', JSON.stringify({ cursors: { bans: far, waf: far, signins: far, audit: far }, lastOk: now - 40 * 1000 }));
 }
 
-// ── notifications (v0.13.0): three channels and ten deliveries; the engine does not run in the demo ──
+// ── notifications (v0.13.0): three channels and their last deliveries; the engine does not run in the demo ──
 const MIN = 60000;
 export const DEMO_CHANNELS = [
   { id: 'demo-mail', kind: 'email', name: 'Ops mail', enabled: true, lang: 'en', quiet: null, secret_enc: null,
-    events: ['target_down', 'cert_expiring', 'cert_renew_failed', 'service_down', 'attack_spike', 'mode_changed', 'update_available', 'login_failures', 'tripwire_hit', 'login_new_country', 'forward_failed'],
+    events: ['target_down', 'cert_expiring', 'cert_renew_failed', 'service_down', 'attack_spike', 'mode_changed', 'update_available', 'login_failures', 'tripwire_hit', 'login_new_country', 'forward_failed', 'hook_new_sender', 'hook_refused'],
     email: { to: ['ops@example.com', 'oncall@example.com'] } },
   // the token is shown only as "stored": a placeholder, never opened (the demo sends nothing)
   { id: 'demo-phone', kind: 'ntfy', name: 'Phone', enabled: true, lang: 'en', quiet: { from: '22:00', to: '07:00' }, secret_enc: 'demo-placeholder',
@@ -667,6 +667,7 @@ function seedNotify(d: DatabaseSync, now: number) {
   row(10 * HOUR, 'login_failures', null, 'demo-phone', 'sent', 'digest', 0);
   row(9 * HOUR, 'cert_expiring', '_main', 'demo-phone', 'sent', 'digest', 0);
   row(7 * HOUR, 'digest', null, 'demo-phone', 'sent');
+  row(26 * HOUR, 'hook_new_sender', 'app', 'demo-mail', 'sent');
   row(60 * MIN, 'login_new_country', `app|BR|${now - HOUR}`, 'demo-mail', 'sent');
   row(27 * MIN, 'attack_spike', 'waf_blocks', 'demo-mail', 'sent');
   row(27 * MIN, 'attack_spike', 'waf_blocks', 'demo-hook', 'failed', 'connection', 4);

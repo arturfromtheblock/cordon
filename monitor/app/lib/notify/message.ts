@@ -1,6 +1,6 @@
 // Notification texts: turns a transition into { subject, text, json, priority } in the channel's language.
 // Content rules: only whitelisted data fields per event get in (site name or id, counts, days left, version, image names,
-// mode, actor, reason, tripwire name and its note, status code, container name, package names with versions, times as ISO UTC; for a sign-in from a new country also its address and country). No other addresses, no tokens, request content or query
+// mode, actor, reason, tripwire name and its note, status code, container name, package names with versions, times as ISO UTC; for a sign-in from a new country also its address and country; for a webhook path the path as entered in Cordon and the sender's address). No other addresses, no tokens, request content or query
 // strings: anything not listed in `facts()` is dropped. The only free text is the reason of a mode change (a person typed
 // it): control characters are removed and it is cut to 200 characters.
 // Pure: the time comes from the caller, the version from APP_VERSION (the same variable /api/health reports).
@@ -14,13 +14,14 @@ import { SELF_APP } from '../vulns.ts';
 import net from 'node:net';
 import { countryName } from '../country.ts';
 import { DASHBOARD_SITE } from '../login-country.ts';
+import { REFUSED_WHY } from '../hook-senders.ts';
 import { packageLines } from './vuln-rule.ts';
 
 export type Translate = T['t'];
 export interface Message { subject: string; text: string; json: MessageJson; priority: 'default' | 'high' }
 export interface MessageJson { event: string; state: 'raised' | 'recovered' | 'reminder'; site: string | null; title: string; text: string; time: string; version: string }
 
-const REASON_MAX = 200, NAME_MAX = 100, DIGEST_MAX = 50, COUNTRY_LINES = 20;
+const REASON_MAX = 200, NAME_MAX = 100, DIGEST_MAX = 50, COUNTRY_LINES = 20, SENDER_LINES = 20;
 const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/gu;
 
 /** one line of plain text: control characters become spaces, runs of blanks collapse, cut to `max` characters */
@@ -39,6 +40,8 @@ interface Facts { site: string | null; vars: Record<string, string | number> }
 function facts(t: Translate, f: Finding): Facts {
   const d = f.data;
   const subject = line(f.subject, NAME_MAX);
+  const lang = t(key('login.locale')) === 'de' ? 'de' : 'en';
+  const ipOf = (v: unknown) => (typeof v === 'string' && net.isIP(v) ? v : '-');
   switch (f.event) {
     case 'target_down': {
       const name = line(d.name, NAME_MAX) || subject;
@@ -73,17 +76,39 @@ function facts(t: Translate, f: Finding): Facts {
     }
     case 'login_new_country': {
       const own = d.id === DASHBOARD_SITE;
-      const lang = t(key('login.locale')) === 'de' ? 'de' : 'en';
-      const ipOf = (v: unknown) => (typeof v === 'string' && net.isIP(v) ? v : '-');
       const name = own ? t(key('login.dashboard')) : line(d.site, NAME_MAX), site = own ? null : line(d.id, NAME_MAX) || null;
       if (typeof d.list === 'string') return { site, vars: { site: name, n: num(d.flood === 1 ? d.total : d.count), total: num(d.total), list: countryLines(t, d.list, (cc) => countryName(cc, lang), ipOf) } };
       return { site, vars: { site: name, country: countryName(line(d.cc, 2), lang), ip: ipOf(d.ip), time: isoSecond(d.at) } };
+    }
+    case 'hook_new_sender': {
+      const before = line(d.known, 400).split(',').filter((ip) => net.isIP(ip)).join(', ');
+      return { site: subject || null, vars: { site: line(d.site, NAME_MAX) || subject, n: num(d.count), list: senderLines(t, d.list, (cc) => countryName(cc, lang)),
+        known: before ? t(key('notify.hookNewSender.known'), { list: before }) : t(key('notify.hookNewSender.none')) } };
+    }
+    case 'hook_refused': {
+      const why = (REFUSED_WHY as readonly unknown[]).includes(d.why) ? String(d.why) : 'other';
+      return { site: subject || null, vars: { site: line(d.site, NAME_MAX) || subject, n: num(d.count), path: pathName(d.path), ip: ipOf(d.ip), time: isoSecond(d.at),
+        why: t(key(`notify.hookRefused.why.${why}`)) } };
     }
     case 'forward_failed':
     case 'dns_failover':
     case 'backup_overdue':
       return { site: null, vars: {} };
   }
+}
+
+/** a webhook path as entered in Cordon (letters, digits and . _ ~ - * /), anything else is left out */
+const pathName = (v: unknown): string => (typeof v === 'string' && /^\/[A-Za-z0-9._~*/-]{0,199}$/.test(v) ? v : '-');
+
+/** the new senders of a webhook message, one line each */
+function senderLines(t: Translate, raw: unknown, name: (cc: string) => string): string {
+  let list: unknown;
+  try { list = JSON.parse(String(raw)); } catch { return ''; }
+  const ok = (Array.isArray(list) ? list as { ip?: unknown; cc?: unknown; path?: unknown; at?: unknown }[] : []).filter((x) => typeof x?.ip === 'string' && net.isIP(x.ip));
+  const lines = ok.slice(0, SENDER_LINES).map((x) => t(key('notify.hookNewSender.line'), { ip: x.ip as string, path: pathName(x.path), time: isoSecond(x.at),
+    country: typeof x.cc === 'string' && /^[A-Z]{2}$/.test(x.cc) ? name(x.cc) : t(key('notify.hookNewSender.noCountry')) }));
+  if (ok.length > SENDER_LINES) lines.push(t(key('notify.hookNewSender.more'), { n: ok.length - SENDER_LINES }));
+  return lines.join('\n');
 }
 
 /** the list of a message about several new countries, one line each; anything that is not a country, an address or a time is left out */

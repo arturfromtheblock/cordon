@@ -79,6 +79,7 @@ export function detailText(r: Pick<RecentRow, 'event' | 'subject'>, t: T['t'], c
       const what = 'cc' in p ? countryName(p.cc, t('login.locale') === 'de' ? 'de' : 'en') : t('login.countries', { n: p.count });
       return `${p.site === DASHBOARD_SITE ? t('nset.detail.dashboard') : ctx.site(p.site) ?? p.site} · ${what}`;
     }
+    case 'hook_new_sender': case 'hook_refused': return s ? ctx.site(s) ?? s : '–';
     case 'forward_failed': return t('fwd.title');
     default: return '–';
   }

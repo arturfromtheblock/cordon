@@ -185,6 +185,21 @@ test('renderSite: webhook path – POST only, own rate zone, no WAF, 503 instead
   assert.ok(onlyHook.includes('set $cordon_bot_skip $cordon_bot_skip_my_app;') && !onlyHook.some((l) => l.startsWith('"~*^/()')));
 });
 
+test('renderSite: open webhook path – only bans by hand, lockdown and local-only refuse a delivery there', () => {
+  const hook = { path: '/api/hooks/*', kind: 'webhook', maxBodyMB: 1, timeoutS: 30 };
+  const plain = renderSite(build({ id: 'my-app', special: [hook] }));
+  assert.equal(renderSite(build({ id: 'my-app', special: [{ ...hook, open: false }] })), plain, 'off = the file as before');
+  assert.ok(!/_open_|_manual_|cordon_conn 200/.test(plain));
+  const L = lines(renderSite(build({ id: 'my-app', lanOnly: true, special: [{ ...hook, open: true }, { ...hook, path: '/other' }] })));
+  assert.ok(L.includes('include /etc/nginx/blocklist/manual.conf;'));
+  assert.ok(L.includes('"~^(?:POST|HEAD):/api/hooks/[^/]+$" 1;') && !L.some((l) => l.includes('HEAD):/other')), 'only the open path');
+  assert.ok(L.some((l) => /^if \(\$cordon_block_my_app\)\s+\{ return 444; \}$/.test(l)) && L.includes('if ($cordon_geo_ok_my_app = 0) { return 444; }'));
+  assert.ok(!L.some((l) => l.startsWith('if ($cordon_block)') || l.startsWith('if ($cordon_geo_ok ')));
+  assert.ok(L.includes('map "$cordon_internal:$cordon_allow:$cordon_block_my_app:$cordon_geo_ok_my_app:$cordon_lock" $cordon_ua_ok_my_app {'), 'own user-agent rules still apply');
+  for (const l of ['if ($cordon_internal = 0) { return 444; }', 'if ($cordon_lock = 444) { return 444; }', 'if ($cordon_uar_my_app = 1) { return 444; }']) assert.ok(L.includes(l), l);
+  assert.equal(L.filter((l) => l === 'limit_conn cordon_conn 200;').length, 1);
+});
+
 test('renderSite: auth, hidden, special locations and profiles', () => {
   const s = build({
     authPaths: ['/login', '/api/auth', '/c/*/sign-in'], hiddenPaths: ['/api/health', '/status.txt'],

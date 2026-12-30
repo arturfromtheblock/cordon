@@ -167,7 +167,7 @@ const indexes = (d: DatabaseSync) =>
   d.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name").all() as { name: string; sql: string }[];
 
 test('step 2 on a v1 database adds audit_actor_ts; a second run changes nothing', () => {
-  assert.equal(SCHEMA_VERSION, 17);
+  assert.equal(SCHEMA_VERSION, 18);
   const d = v07WithUsers();
   // a v1 database (step 1 only): everything of step 1, no step 2
   migrate(d);

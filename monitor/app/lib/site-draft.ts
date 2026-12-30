@@ -8,7 +8,7 @@ import { EXTRA_METHODS, type ExtraMethod } from './site-methods.ts';
 import { BOT_DEFAULT, type BotMode } from './bot-check.ts';
 import type { SiteLogin } from './site-login.ts';
 
-export interface SpecialDraft { path: string; kind: SiteSpecial['kind']; maxBodyMB: string; timeoutS: string }
+export interface SpecialDraft { path: string; kind: SiteSpecial['kind']; maxBodyMB: string; timeoutS: string; open: boolean }
 export interface IngestDraft { enabled: boolean; hostname: string; paths: string[]; bodyMB: string; rate: string; allow: string[] }
 export interface Draft {
   id: string; enabled: boolean; domains: string[]; upstream: string; profile: Site['profile']; waf: Site['waf']; maxBodyMB: string;
@@ -59,7 +59,7 @@ export const toDraft = (s: Site): Draft => ({
   wafExceptions: (s.wafExceptions ?? []).map((x) => ({ ...x })), headers: { ...HEADERS_DEFAULT, ...(s.headers ?? {}) },
   // a site read from an agent before v1.2.3: only the usual methods
   methods: [...(s.methods ?? [])],
-  special: s.special.map((x) => ({ path: x.path, kind: x.kind, maxBodyMB: x.maxBodyMB ? String(x.maxBodyMB) : '', timeoutS: String(x.timeoutS) })),
+  special: s.special.map((x) => ({ path: x.path, kind: x.kind, maxBodyMB: x.maxBodyMB ? String(x.maxBodyMB) : '', timeoutS: String(x.timeoutS), open: x.open === true })),
   ingest: s.ingest ? ingestDraft(s.ingest) : null,
   // a site read from an agent before v0.14.0 has neither: user-agent rules apply, no bot check
   uaRules: s.uaRules ?? true, botMode: s.botCheck?.mode ?? BOT_DEFAULT.mode, botTtlH: String(s.botCheck?.ttlH ?? BOT_DEFAULT.ttlH),
@@ -88,6 +88,7 @@ export function toSite(d: Draft) {
     login: d.loginMode === 'all' ? { mode: 'all', free: clean(d.loginFree) } : d.loginMode === 'paths' ? { mode: 'paths', paths: clean(d.loginPaths) } : null,
     special: d.special.filter((x) => x.path.trim()).map((x) => ({
       path: x.path.trim(), kind: x.kind, ...(x.kind !== 'download' ? { maxBodyMB: num(x.maxBodyMB) } : {}), timeoutS: num(x.timeoutS),
+      ...(x.kind === 'webhook' && x.open ? { open: true } : {}),
     })),
     ingest: d.ingest ? {
       enabled: d.ingest.enabled, hostname: d.ingest.hostname.trim().toLowerCase(), paths: clean(d.ingest.paths),
@@ -113,10 +114,10 @@ export function newLoginDraft(ids: readonly string[]): Draft {
 }
 
 /** values a row gets when its kind is chosen (each kind has its own ranges: webhooks 1–16 MB and 5–120 s) */
-export const KIND_DEFAULTS: Record<SpecialDraft['kind'], Pick<SpecialDraft, 'maxBodyMB' | 'timeoutS'>> = {
-  upload: { maxBodyMB: '100', timeoutS: '300' },
-  download: { maxBodyMB: '', timeoutS: '300' },
-  webhook: { maxBodyMB: '1', timeoutS: '30' },
+export const KIND_DEFAULTS: Record<SpecialDraft['kind'], Pick<SpecialDraft, 'maxBodyMB' | 'timeoutS' | 'open'>> = {
+  upload: { maxBodyMB: '100', timeoutS: '300', open: false },
+  download: { maxBodyMB: '', timeoutS: '300', open: false },
+  webhook: { maxBodyMB: '1', timeoutS: '30', open: false },
 };
 
 /** something was typed or changed since the form opened (the wizard asks before it throws the input away) */

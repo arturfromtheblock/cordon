@@ -31,6 +31,8 @@ export interface NotifyAdmin {
 const API = '/api/settings/notifications';
 const KINDS: ChannelKind[] = ['email', 'webhook', 'ntfy'];
 const camel = (s: string) => s.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
+/** not ticked in a new channel: extras somebody switches on on purpose */
+const OFF_FOR_NEW: ReadonlySet<EventKey> = new Set(['update_available', 'hook_new_sender', 'hook_refused']);
 const evKey = (e: EventKey, part: 'ev' | 'evText') => `nset.${part}.${camel(e)}` as TKey;
 
 /** a translated sentence with {slots} replaced by elements (the threshold inputs sit inside the text) */
@@ -116,7 +118,7 @@ interface Draft {
 
 function draftOf(c: Channel | null, events: EventKey[], locale: 'en' | 'de'): Draft {
   if (!c) {
-    return { kind: 'email', name: '', lang: locale, events: events.filter((e) => e !== 'update_available'), quietOn: false, from: '22:00', to: '07:00',
+    return { kind: 'email', name: '', lang: locale, events: events.filter((e) => !OFF_FOR_NEW.has(e)), quietOn: false, from: '22:00', to: '07:00',
       emailTo: [''], url: '', headerName: '', topic: '', secret: '', dropSecret: false };
   }
   return { kind: c.kind, name: c.name, lang: c.lang, events: [...c.events], quietOn: !!c.quiet, from: c.quiet?.from ?? '22:00', to: c.quiet?.to ?? '07:00',
@@ -338,6 +340,8 @@ function ThresholdsCard({ admin }: { admin: NotifyAdmin }) {
     tripwire_hit: t('nset.thr.tripwire'),
     login_new_country: t('nset.thr.newCountry'),
     forward_failed: t('nset.thr.forward'),
+    hook_new_sender: t('nset.thr.hookSender'),
+    hook_refused: t('nset.thr.hookRefused'),
   };
   return (
     <section className="card" aria-labelledby="nev-h">
@@ -347,7 +351,7 @@ function ThresholdsCard({ admin }: { admin: NotifyAdmin }) {
         {admin.events.map((e) => (
           <div key={e} className="nev">
             <div className="nev-t">
-              <span>{t(evKey(e, 'ev'))}{e === 'update_available' ? <> <span className="badge neutral">{t('nset.offForNew')}</span></> : null}</span>
+              <span>{t(evKey(e, 'ev'))}{OFF_FOR_NEW.has(e) ? <> <span className="badge neutral">{t('nset.offForNew')}</span></> : null}</span>
               <span>{t(evKey(e, 'evText'))}</span>
             </div>
             <span className="thr">{when[e]}</span>

@@ -39,7 +39,9 @@ const MODE_ACTION_LIKE = 'Mode: %';
 export interface HealthEntry { state: 'up' | 'down' | 'unknown'; fails: number; since: string; status: number | null; ms: number | null; checked: string }
 export interface Health { version: number; written: string; sites: Record<string, HealthEntry> }
 /** a site as the rules need it; `cert` 'own' = the site has its own certificate (absent = the shared one) */
-export interface SiteRef { id: string; enabled: boolean; domains: string[]; cert?: 'shared' | 'own' }
+export interface SiteRef { id: string; enabled: boolean; domains: string[]; cert?: 'shared' | 'own';
+  /** webhook paths (lib/hook-senders.ts) */
+  hooks?: string[] }
 /** names of the fixed certificates; they start with "_" because a site id must start with a letter, so they never collide */
 export const MAIN_CERT = '_main';
 export const DASHBOARD_CERT = '_dashboard';

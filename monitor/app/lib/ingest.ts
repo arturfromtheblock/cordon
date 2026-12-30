@@ -11,6 +11,7 @@ import { splitWatch } from './waf-watch';
 import { wafLevel } from './waf-level';
 import { agent } from './control';
 import { signInSink, learnSignIns } from './signins';
+import { pruneHookSenders } from './hook-senders';
 import { clampCursors } from './forward-store';
 import { capBytes, dbLimitBytes, DEFAULT_BUDGET_MS } from './db-cap';
 
@@ -24,14 +25,14 @@ export function ingestStatus(): IngestStatus {
 }
 
 function ingestAccess(lines: string[]) {
-  const st = db().prepare('INSERT INTO requests(ts, ip, cc, method, uri, proto, status, bytes, rt, geo, ban, mode, allow, host, ua, uar, bot) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+  const st = db().prepare('INSERT INTO requests(ts, ip, cc, method, uri, proto, status, bytes, rt, geo, ban, mode, allow, host, ua, uar, bot, edge) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
   const signIn = signInSink();
   for (const l of lines) {
     const e = parseAccess(l);
     if (!e) continue;
     const cc = country(e.ip);
     signIn(l, e, cc);
-    st.run(e.ts, e.ip, cc, e.method, e.uri, e.proto, e.status, e.bytes, e.rt, e.geo, e.ban, e.mode, e.allow || null, e.host, e.ua, e.uar, e.bot);
+    st.run(e.ts, e.ip, cc, e.method, e.uri, e.proto, e.status, e.bytes, e.rt, e.geo, e.ban, e.mode, e.allow || null, e.host, e.ua, e.uar, e.bot, e.edge === null ? null : e.edge ? 1 : 0);
   }
 }
 function ingestError(lines: string[]) {
@@ -127,6 +128,7 @@ function cleanup() {
   run('DELETE FROM audit WHERE ts < ?', now - 365 * 86400000);
   capRows('site_signins', MAX_EVENT_ROWS);
   run('DELETE FROM site_signins WHERE ts < ?', now - keep.keepEventsDays * 86400000);
+  pruneHookSenders(db(), now);
   clampCursors(db()); // right after the deletes: log forwarding must not take new rows with old ids for sent ones
   run('DELETE FROM sessions WHERE expires_at < ?', now);
   run('DELETE FROM login_failures WHERE ts < ?', now - 86400000);

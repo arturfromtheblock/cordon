@@ -69,7 +69,7 @@ export const deSiteInfo: Record<keyof typeof enSiteInfo, string> = {
   'siteInfo.hiddenPaths.enter': 'Interne Pfade wie Health-Check, Metriken oder eine Admin-API, z. B. „/api/health“ oder „/metrics“. Alles darunter ist ebenfalls versteckt.',
   'siteInfo.hiddenPaths.default': 'Keine.',
   'siteInfo.special.what': 'Pfade mit eigenen Regeln: große Uploads (ohne Firewall-Prüfung, ohne Puffern), lange Downloads oder Webhooks anderer Dienste (nur POST wird weitergegeben, ohne Firewall- und Bot-Prüfung, eigenes Ratenlimit).',
-  'siteInfo.special.enter': 'Nur wenn ein Pfad es braucht: genauer Pfad („*“ für einen Abschnitt), Art, Größengrenze und wie lange eine Anfrage dauern darf. Jede Art trägt passende Werte vor.',
+  'siteInfo.special.enter': 'Nur wenn ein Pfad es braucht: genauer Pfad („*“ für einen Abschnitt), Art, Größengrenze und wie lange eine Anfrage dauern darf. Jede Art trägt passende Werte vor. Bei Webhooks gibt es dazu „Zustellungen von jeder Adresse annehmen“, ab Werk aus.',
   'siteInfo.special.default': 'Keine.',
   'siteInfo.cert.what': 'Das TLS-Zertifikat, mit dem die Site per https erreichbar ist.',
   'siteInfo.cert.enter': '„Hauptzertifikat“ nutzt das Zertifikat des Stacks, z. B. ein Wildcard-Zertifikat für alle Domains. „Eigenes Zertifikat“ stellt Let\'s Encrypt für genau die Domains dieser Site aus: nach dem Speichern über „Zertifikat anfordern“ auf der Site-Karte starten (braucht die Let\'s-Encrypt-Einstellungen unter Einstellungen › System).',

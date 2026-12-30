@@ -236,6 +236,17 @@ CREATE INDEX IF NOT EXISTS site_signins_ts ON site_signins(ts);`);
   },
   // 17: lockfiles for the vulnerability check (lib/vulns-upload.ts, addLockColumns). v1.2.4 ignores the new columns.
   (d) => { d.exec(VULN_SCHEMA); addLockColumns(d); d.exec(UPLOAD_SCHEMA); },
+  // 18: webhook paths (lib/hook-senders.ts): senders seen there, and requests.edge = the proxy answered itself. Nullable without
+  //     default: metadata only, no table rewrite. The two new events are off everywhere until a channel asks for them. v1.2.5
+  //     ignores all of it.
+  (d) => {
+    d.exec(`CREATE TABLE IF NOT EXISTS hook_senders (
+  site TEXT NOT NULL, path TEXT NOT NULL, ip TEXT NOT NULL, cc TEXT, first INTEGER NOT NULL, last INTEGER NOT NULL, alerted INTEGER,
+  PRIMARY KEY (site, path, ip)
+) WITHOUT ROWID;`);
+    if (!d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'requests'").get()) return;
+    if (!(d.prepare('PRAGMA table_info(requests)').all() as { name: string }[]).some((c) => c.name === 'edge')) d.exec('ALTER TABLE requests ADD COLUMN edge INTEGER;');
+  },
 ];
 
 const OLD_JAILS = ['probe', 'notfound', 'limit', 'auth', 'modsec', 'trap', 'recidive'].map((j) => `'edge-${j}'`).join(', ');

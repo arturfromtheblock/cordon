@@ -16,7 +16,11 @@ export type SiteWaf = 'on' | 'detect' | 'off';
 export type SiteCert = 'shared' | 'own';
 export type SpecialKind = 'upload' | 'download' | 'webhook';
 
-export interface SiteSpecial { path: string; kind: SpecialKind; maxBodyMB?: number; timeoutS: number }
+export interface SiteSpecial {
+  path: string; kind: SpecialKind; maxBodyMB?: number; timeoutS: number;
+  /** webhook only: the country filter, the threat lists and automatic bans do not apply to deliveries (absent = they do) */
+  open?: true;
+}
 export interface SiteIngest {
   enabled: boolean; hostname: string; paths: string[]; bodyMB: number; rate: number; allow: string[]; tokenSet: boolean;
 }
@@ -266,7 +270,8 @@ function checkSpecial(v: unknown, prefixes: string[][], profile: unknown): SiteS
     if (s.kind === 'webhook') {
       if (!int(s.timeoutS, 5, 120)) throw err('special', 'Webhook timeout: 5–120 seconds');
       if (!int(s.maxBodyMB, 1, 16)) throw err('special', 'Webhook size: 1–16 MB');
-      return { path, kind: 'webhook', maxBodyMB: s.maxBodyMB, timeoutS: s.timeoutS };
+      if (s.open !== undefined && typeof s.open !== 'boolean') throw err('special', 'Invalid webhook setting');
+      return { path, kind: 'webhook', maxBodyMB: s.maxBodyMB, timeoutS: s.timeoutS, ...(s.open ? { open: true as const } : {}) };
     }
     if (!int(s.timeoutS, 60, 3600)) throw err('special', 'Timeout: 60–3600 seconds');
     if (s.kind === 'upload') {

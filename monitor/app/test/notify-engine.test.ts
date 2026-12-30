@@ -474,3 +474,19 @@ test('12 fast rows all go out in one tick, never more than 5 at the same time', 
   assert.deepEqual(rows(d).map((r) => r.result), Array(12).fill('sent'));
   assert.equal(most, MAX_CONCURRENT);
 });
+
+test('webhook paths: read only while an enabled channel wants the event', async () => {
+  const hook = [{ ...sites[0], hooks: ['/api/hooks/*'] }];
+  const run = async (events: Channel['events']) => {
+    const { d, deps, setChannels } = setup({ sites: () => hook, ownAddresses: () => ['198.51.100.9'] });
+    setChannels([ch('c1', { events }), ch('off', { events: ['hook_new_sender', 'hook_refused'], enabled: false })]);
+    const req = d.prepare("INSERT INTO requests(ts, ip, method, uri, status, host, edge, geo) VALUES (?, ?, 'POST', '/api/hooks/a', ?, 'app.example.com', ?, ?)");
+    req.run(NOW - 20 * DAY, '203.0.113.1', 200, 0, 1);
+    await runTick(deps, NOW);
+    req.run(NOW + 1000, '203.0.113.2', 200, 0, 1); req.run(NOW + 1000, '198.51.100.9', 200, 0, 1); req.run(NOW + 2000, '203.0.113.3', 444, 1, 0);
+    await runTick(deps, NOW + MIN); await runTick(deps, NOW + 2 * MIN);
+    return { events: rows(d).map((r) => `${r.event}:${r.subject}`), senders: d.prepare('SELECT COUNT(*) AS n FROM hook_senders').get()!.n };
+  };
+  assert.deepEqual(await run(['target_down']), { events: [], senders: 0 });
+  assert.deepEqual(await run(['hook_new_sender', 'hook_refused']), { events: ['hook_new_sender:app', 'hook_refused:app'], senders: 2 });
+});
