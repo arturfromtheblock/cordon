@@ -7,7 +7,8 @@ import { AdminRuleError, setRole } from '../lib/users-admin.ts';
 
 const { file, actor, target, gate } = workerData as { file: string; actor: number; target: number; gate: Int32Array };
 const d = new DatabaseSync(file);
-d.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+// busy_timeout first: both threads open the file at once, and switching to WAL would fail with "database is locked"
+d.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 parentPort!.postMessage('ready');
 Atomics.wait(gate, 0, 0); // returns at once if the gate was opened before we got here
 let result: string;

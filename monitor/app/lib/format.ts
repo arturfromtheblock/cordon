@@ -14,6 +14,8 @@ export interface Format {
   time(ms: number): string;
   hm(ms: number): string;
   day(ms: number): string;
+  /** day with the year */
+  date(ms: number): string;
   full(ms: number): string;
   /** today → time only, otherwise date + time */
   when(ms: number): string;
@@ -33,12 +35,14 @@ export function makeFormat(locale: IntlLocale, w: Words = enWords): Format {
   const hm = new Intl.DateTimeFormat(locale, { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const dayHm = new Intl.DateTimeFormat(locale, { timeZone: TZ, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const day = new Intl.DateTimeFormat(locale, { timeZone: TZ, day: '2-digit', month: 'short' });
+  const date = new Intl.DateTimeFormat(locale, { timeZone: TZ, day: '2-digit', month: 'short', year: 'numeric' });
   const full = new Intl.DateTimeFormat(locale, { timeZone: TZ, day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
   return {
     n: (v) => (v === null || v === undefined ? '–' : nf.format(v)),
     time: (ms) => time.format(ms),
     hm: (ms) => hm.format(ms),
     day: (ms) => day.format(ms),
+    date: (ms) => date.format(ms),
     full: (ms) => full.format(ms),
     when(ms) {
       const today = day.format(Date.now()) === day.format(ms);

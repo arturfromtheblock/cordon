@@ -216,7 +216,7 @@ export const deNotify: Record<keyof typeof enNotify, string> = {
   'nset.saveThresholdsTitle': 'Schwellen speichern',
   'nset.eventsFoot': 'In der Ruhezeit eines Kanals gehen nur die dringenden Ereignisse sofort raus; alles andere wird zurückgehalten und nach der Ruhezeit als eine Zusammenfassung gesendet. Eine Entwarnung („wieder erreichbar“, „läuft wieder“) wird wie ihr Ereignis gesendet.',
   'nset.recent': 'Letzte Benachrichtigungen',
-  'nset.recentSub': 'Die letzten 50 Zustellungen',
+  'nset.recentSub': 'Die letzten 200 Zustellungen',
   'nset.col.time': 'Zeit',
   'nset.col.event': 'Ereignis',
   'nset.col.detail': 'Site oder Detail',

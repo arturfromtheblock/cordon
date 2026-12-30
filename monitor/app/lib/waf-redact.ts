@@ -17,7 +17,8 @@ const END = /(?:token|pwd|pass)s?$/;
 const PART = /password|passwd|passwort|kennwort|passphrase|passcode|motdepasse|contrasena|wachtwoord|secret|credential|apikey|privatekey|accesskey|sessionid|creditcard|cardnumber/;
 const PAIRS = new Set(['api key', 'access key', 'private key', 'session id', 'card number', 'cc number', 'pass word', 'pass phrase']);
 
-function secretField(name: string): boolean {
+/** is a field with this name likely to hold a password, key or token? Also used for addresses in the abuse report */
+export function secretField(name: string): boolean {
   const words = name.normalize('NFD').replace(/\p{M}/gu, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/).filter(Boolean);
   return words.some((w, i) => WHOLE.has(w) || END.test(w) || PART.test(w) || PAIRS.has(`${w} ${words[i + 1] ?? ''}`));
 }

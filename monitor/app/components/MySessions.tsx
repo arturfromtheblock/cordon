@@ -4,6 +4,7 @@
 import { useCallback, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { shortAgent } from '@/lib/user-agent';
+import { usePaged } from './ListPager';
 import { send } from './StepUp';
 import { useT } from '@/lib/i18n/client';
 
@@ -37,11 +38,12 @@ export function MySessions({ initial }: { initial: OwnSession[] }) {
     void load();
   }
 
+  const { rows, bar } = usePaged(list, t('pg.settings.sessions'));
   const others = list.filter((s) => !s.current).length;
   return (
     <>
       <div className="list">
-        {list.map((s) => (
+        {rows.map((s) => (
           <div key={s.id} className="li sess">
             <span className="sess-main">
               <span title={s.agent ?? undefined}>{shortAgent(s.agent, t)}{s.current ? <span className="badge info" style={{ marginLeft: 8 }}>{t('mysess.thisDevice')}</span> : null}</span>
@@ -51,6 +53,7 @@ export function MySessions({ initial }: { initial: OwnSession[] }) {
           </div>
         ))}
       </div>
+      {bar}
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
         <button type="button" className="btn" disabled={busy || others === 0} onClick={() => end(null)}>{t('mysess.signOutOthers')}</button>
         {msg ? <span className={msg.ok ? 'success' : 'error'} role="status">{msg.text}</span> : null}

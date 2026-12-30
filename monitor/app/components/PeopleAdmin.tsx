@@ -5,6 +5,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { shortAgent } from '@/lib/user-agent';
+import { usePaged } from './ListPager';
 import { StepUpButton, StepUpDialog, send } from './StepUp';
 import { useT } from '@/lib/i18n/client';
 import type { TKey } from '@/lib/i18n';
@@ -102,6 +103,7 @@ function PersonCard({ p, me, roles, delivery }: { p: PersonView; me: boolean; ro
     router.refresh();
     return null;
   };
+  const sessions = usePaged(p.sessions, t('ppl.sessions', { n: p.sessions.length }));
   const signOut = (sessionId?: string) => async (password: string) => {
     const r = await send(`/api/users/${p.id}/sessions`, 'DELETE', { password, ...(sessionId ? { sessionId } : {}) });
     if (!r.ok) return r.error;
@@ -136,7 +138,7 @@ function PersonCard({ p, me, roles, delivery }: { p: PersonView; me: boolean; ro
 
       <div className="pcard-sess">
         <span className="small muted">{p.sessions.length ? t('ppl.sessions', { n: p.sessions.length }) : t('ppl.noSessions')}</span>
-        {p.sessions.map((s) => (
+        {sessions.rows.map((s) => (
           <div key={s.id} className="li sess">
             <span className="sess-main">
               <span title={s.agent ?? undefined}>{shortAgent(s.agent, t)}</span>
@@ -148,6 +150,7 @@ function PersonCard({ p, me, roles, delivery }: { p: PersonView; me: boolean; ro
             )}
           </div>
         ))}
+        {sessions.bar}
       </div>
 
       {me ? <p className="small faint">{t('ppl.ownAccount')}</p> : (
@@ -191,6 +194,7 @@ function PersonCard({ p, me, roles, delivery }: { p: PersonView; me: boolean; ro
 export function PeopleAdmin({ people, invites, roles, me, delivery }: { people: PersonView[]; invites: InviteView[]; roles: RoleOption[]; me: number; delivery: 'link' | 'link_mail' }) {
   const router = useRouter();
   const { t } = useT();
+  const shown = usePaged(people, t('settings.tab.people')), open = usePaged(invites, t('settings.tab.invitations'));
   const revoke = (email: string) => async (password: string) => {
     const r = await send('/api/users/invites', 'DELETE', { email, password });
     if (!r.ok) return r.error;
@@ -204,7 +208,7 @@ export function PeopleAdmin({ people, invites, roles, me, delivery }: { people: 
         <InviteForm roles={roles} />
         {invites.length ? (
           <div className="list">
-            {invites.map((i) => (
+            {open.rows.map((i) => (
               <div key={i.email} className="li">
                 <span className="grow ellipsis" title={i.email}>{i.email}</span>
                 <span className="badge info">{t('ppl.invited')}</span>
@@ -215,10 +219,12 @@ export function PeopleAdmin({ people, invites, roles, me, delivery }: { people: 
             ))}
           </div>
         ) : <p className="card-foot">{t('ppl.noInvites')}</p>}
+        {open.bar}
       </section>
       <div className="pcards">
-        {people.map((p) => <PersonCard key={p.id} p={p} me={p.id === me} roles={roles} delivery={delivery} />)}
+        {shown.rows.map((p) => <PersonCard key={p.id} p={p} me={p.id === me} roles={roles} delivery={delivery} />)}
       </div>
+      {shown.bar ? <section className="card">{shown.bar}</section> : null}
     </>
   );
 }

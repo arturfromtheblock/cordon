@@ -285,12 +285,8 @@ export function requestCounts(ips: string[], sinceMs: number): Map<string, numbe
 export function ipSummary(ip: string) {
   const s = get<{ total: number; first: number | null; last: number | null; rejected: number; ok: number; cc: string | null }>(
     `SELECT COUNT(*) AS total, MIN(ts) AS first, MAX(ts) AS last, SUM(${REJECTED}) AS rejected, SUM(status < 400) AS ok, MAX(cc) AS cc FROM requests WHERE ip = ?`, ip)!;
-  const paths = all<{ uri: string; n: number; status: number }>(
-    'SELECT uri, COUNT(*) AS n, MAX(status) AS status FROM requests WHERE ip = ? AND uri IS NOT NULL GROUP BY uri ORDER BY n DESC LIMIT 12', ip);
-  const uas = all<{ ua: string; n: number }>('SELECT ua, COUNT(*) AS n FROM requests WHERE ip = ? AND ua IS NOT NULL GROUP BY ua ORDER BY n DESC LIMIT 3', ip);
-  const waf = get<{ n: number }>('SELECT COUNT(*) AS n FROM waf WHERE ip = ?', ip)!.n;
   const bans = get<{ n: number }>("SELECT COUNT(*) AS n FROM f2b_events WHERE ip = ? AND action = 'ban'", ip)!.n;
-  return { ...s, paths, uas, waf, bans };
+  return { ...s, bans };
 }
 
 export function certInfo(): { notAfter: number; issuer: string; subject: string } | null {

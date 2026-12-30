@@ -3,7 +3,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { NotificationRow } from './state.ts';
 
-export const RECENT_LIMIT = 50;
+export const RECENT_LIMIT = 200;
 export type RecentStatus = NotificationRow['result'] | 'digested';
 export type RecentRow = Omit<NotificationRow, 'payload' | 'result' | 'channel_id'> & { status: RecentStatus };
 

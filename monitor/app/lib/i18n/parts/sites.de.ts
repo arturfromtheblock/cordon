@@ -126,7 +126,7 @@ export const deSites: Record<keyof typeof enSites, string> = {
   'sites.wafRawBody': 'Pfade ohne Body-Prüfung',
   'sites.wafRawBodyHelp': 'Den Body von Anfragen an diese Pfade liest die WAF nicht; URL, Query-String und Header werden weiter geprüft. Nur für Uploads, die die Anwendung selbst prüft. Der Pfad muss genau passen; „*“ steht für einen Abschnitt.',
   'sites.special': 'Spezialpfade',
-  'sites.specialHelp': 'Große Uploads (keine WAF-Prüfung, kein Puffern), lange Downloads oder Webhooks eines anderen Dienstes (nur POST, ohne WAF- und Bot-Prüfung, eigene Grenze von 50 Anfragen pro Sekunde mit Spitzen bis 500; darüber antwortet der Proxy mit 503, damit der Absender es erneut versucht). Der Pfad muss genau passen; „*“ steht für einen Abschnitt.',
+  'sites.specialHelp': 'Große Uploads (keine WAF-Prüfung, kein Puffern), lange Downloads oder Webhooks eines anderen Dienstes (nur POST wird weitergegeben, ohne WAF- und Bot-Prüfung, eigene Grenze von 50 Anfragen pro Sekunde mit Spitzen bis 500; darüber antwortet der Proxy mit 503, damit der Absender es erneut versucht). Der Pfad muss genau passen; „*“ steht für einen Abschnitt.',
   'sites.specialPath': 'Pfad',
   'sites.specialPathN': 'Spezialpfad {n}',
   'sites.specialKind': 'Art',

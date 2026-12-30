@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_PER, pageList, pageSlice, paginate, pagingHref, parsePaging } from '../lib/paging.ts';
+import { DEFAULT_PER, pageList, pageSlice, paginate, pagingHref, pagingSuffix, parsePaging } from '../lib/paging.ts';
 
 test('parsePaging: 10 rows on page 1 unless the address asks for a known size and a page number', () => {
   assert.deepEqual(parsePaging({}), { page: 1, per: DEFAULT_PER });
@@ -45,4 +45,9 @@ test('pagingHref keeps the other parameters, resets the page when the size chang
   assert.equal(pagingHref(sp, '', { per: 25 }), '?r=24h&ip=203.0.113.9&hpage=2&per=25');
   assert.equal(pagingHref(sp, 'h', { page: 1 }), '?r=24h&ip=203.0.113.9&page=3&per=50');
   assert.equal(pagingHref({}, '', { page: 1 }), '?');
+});
+
+test('pagingSuffix keeps one table\'s place in a link that changes something else', () => {
+  assert.equal(pagingSuffix({ upage: '3', uper: '25', page: '9', rule: '1' }, 'u'), '&uper=25&upage=3');
+  assert.equal(pagingSuffix({ page: '9' }, 'u'), '');
 });

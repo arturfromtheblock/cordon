@@ -2,17 +2,24 @@
 import { Portal } from './Portal';
 import { useT } from '@/lib/i18n/client';
 import { useEffect, useId, useRef, useState } from 'react';
+import { ABUSE_LINES, REPORT_PERIODS, type AbuseLines, type ReportPeriod } from '@/lib/report-periods';
+import { Seg } from './Seg';
 
 interface Contact { emails: string[]; network: string | null; org: string | null; source: string | null }
 interface Report { subject: string; text: string; contact: Contact | null; empty: boolean }
 
-/** Button → dialog with a ready-made abuse report (recipient, subject, text) to copy into an e-mail */
+/** Button → dialog with a ready-made abuse report (recipient, subject, text for a chosen period) to copy into an e-mail,
+ *  and the evidence as a CSV file to attach */
 export function AbuseReport({ ip, buttonClass = 'btn' }: { ip: string; buttonClass?: string }) {
   const { t } = useT();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<Report | null>(null);
+  const [text, setText] = useState('');
+  const [period, setPeriod] = useState<ReportPeriod>('all');
+  const [lines, setLines] = useState<AbuseLines>(100);
+  const seq = useRef(0);
   const [copied, setCopied] = useState<string | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const id = useId();
@@ -24,19 +31,23 @@ export function AbuseReport({ ip, buttonClass = 'btn' }: { ip: string; buttonCla
     return () => document.removeEventListener('keydown', onKey);
   }, [open]);
 
-  async function load() {
+  async function load(p: ReportPeriod, l: AbuseLines) {
+    const mine = ++seq.current; // a slower, older answer never replaces a newer one
+    setPeriod(p); setLines(l);
     setOpen(true);
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch('/api/abuse', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ip }) });
+      const res = await fetch('/api/abuse', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ip, period: p, lines: l }) });
       const j = await res.json();
       if (!res.ok) throw new Error(j.error || t('ui.errorStatus', { status: res.status }));
+      if (mine !== seq.current) return;
       setReport(j as Report);
+      setText((j as Report).text);
     } catch (e) {
-      setError((e as Error).message);
+      if (mine === seq.current) { setReport(null); setError((e as Error).message); }
     } finally {
-      setBusy(false);
+      if (mine === seq.current) setBusy(false);
     }
   }
 
@@ -54,11 +65,17 @@ export function AbuseReport({ ip, buttonClass = 'btn' }: { ip: string; buttonCla
   const to = report?.contact?.emails.join(', ') ?? '';
   return (
     <>
-      <button type="button" className={buttonClass} onClick={load}>{t('abuse.button')}</button>
+      <button type="button" className={buttonClass} onClick={() => void load(period, lines)}>{t('abuse.button')}</button>
       {open ? (
         <Portal><div className="overlay" data-dialog-open onMouseDown={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
           <div role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} className="dialog" style={{ maxWidth: 820 }}>
             <h2 id={`${id}-t`}>{t('abuse.title', { ip })}</h2>
+            <div className="abuse-opts">
+              <div className="field"><span>{t('abuse.period')}</span>
+                <Seg size="sm" label={t('abuse.period')} items={REPORT_PERIODS.map((p) => ({ key: p, label: p === 'all' ? t('rep.all') : t(`range.${p}`), current: p === period, disabled: busy, onClick: () => void load(p, lines) }))} /></div>
+              <div className="field"><span>{t('abuse.lines')}</span>
+                <Seg size="sm" label={t('abuse.lines')} items={ABUSE_LINES.map((l) => ({ key: String(l), label: String(l), current: l === lines, disabled: busy, onClick: () => void load(period, l) }))} /></div>
+            </div>
             {busy ? <p className="muted">{t('abuse.busy')}</p> : null}
             {error ? <p className="c-bad">{error}</p> : null}
             {report && !busy ? (
@@ -81,16 +98,18 @@ export function AbuseReport({ ip, buttonClass = 'btn' }: { ip: string; buttonCla
                 </div>
                 <div className="field">
                   <label htmlFor={`${id}-x`}>{t('abuse.report')}</label>
-                  <span className="small faint">{t('abuse.englishNote')}</span>
-                  <textarea id={`${id}-x`} lang="en" ref={textRef} readOnly value={report.text} rows={16} className="input"
+                  <span className="small faint">{t('abuse.englishNote')} {t('abuse.editNote')}</span>
+                  <textarea id={`${id}-x`} lang="en" ref={textRef} value={text} onChange={(e) => setText(e.target.value)} rows={16} className="input"
                     style={{ width: '100%', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12.5, lineHeight: 1.5, whiteSpace: 'pre', resize: 'vertical', height: 'auto' }} />
+                  <span className="small faint">{t('abuse.csvNote')}</span>
                 </div>
               </>
             ) : null}
             <div className="actions">
-              {report && to ? <a className="btn" href={`mailto:${report.contact!.emails.map(encodeURIComponent).join(',')}?subject=${encodeURIComponent(report.subject)}`}>{t('abuse.openMail')}</a> : null}
+              {report && !busy && !report.empty ? <a className="btn" href={`/api/abuse?ip=${encodeURIComponent(ip)}&p=${period}`} download>{t('abuse.csv')}</a> : null}
+              {report && !busy && to ? <a className="btn" href={`mailto:${report.contact!.emails.map(encodeURIComponent).join(',')}?subject=${encodeURIComponent(report.subject)}`}>{t('abuse.openMail')}</a> : null}
               <button type="button" className="btn" onClick={() => setOpen(false)}>{t('ui.close')}</button>
-              {report ? <button type="button" className="btn primary" onClick={() => copy('text', report.text)}>{copied === 'text' ? t('ui.copied') : t('abuse.copyReport')}</button> : null}
+              {report && !busy ? <button type="button" className="btn primary" onClick={() => copy('text', text)}>{copied === 'text' ? t('ui.copied') : t('abuse.copyReport')}</button> : null}
             </div>
           </div>
         </div></Portal>

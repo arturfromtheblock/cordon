@@ -68,8 +68,11 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
 - Requests can be exported as CSV: every row of the current filter and range, not just the page shown. The Site column
   marks host names that belong to no site ("foreign host") and the proxy's own public addresses ("own line", e.g. a
   scanner calling the main or failover connection by its IP), set under Settings › System › Monitor.
-- An IP page per address: timeline, paths it tried, clients, network and abuse contact (RDAP), and a ready-to-send
-  abuse report.
+- An IP page per address: timeline, paths it tried, clients, WAF hits, bans, network and abuse contact (RDAP).
+  **Full report** shows everything stored about the address on one page for a chosen period, to print or save as PDF.
+  The abuse report is ready to send: kinds of attack, activity per day and log lines in UTC, with values that look like
+  secrets masked, and the evidence as a CSV file to attach.
+- Long lists are tables with 10 to 200 rows per page.
 - Time ranges 1 h, 24 h, 7 days, 30 days. Light, dark or following the system.
 - Fully usable on a phone, with four navigation styles to choose from.
 
@@ -308,7 +311,7 @@ settings:
 | WAF | `on`, `detect` (log only), `off` |
 | Body limit | 1–1024 MB |
 | Certificate | `shared` (the main certificate, e.g. with several names) or `own` |
-| Additional request methods | `PUT`, `PATCH` and `DELETE`, each on its own; default none. GET, HEAD, POST and OPTIONS always pass, any other method is refused by the WAF (rule 911100, 403). A ticked method only skips this one rule, every other rule still checks the request. Webhook paths stay POST only, download paths do not take these methods, and upload paths take every method because the WAF is off there. On login paths they count like POST for the rate limit and for failed sign-ins. The site form shows how often the WAF refused one of them in the last 30 days (counted from v1.2.3 on; fewer days when the logs are kept for a shorter time). A version before v1.2.3 drops the ticks as soon as a site is saved there |
+| Additional request methods | `PUT`, `PATCH` and `DELETE`, each on its own; default none. GET, HEAD, POST and OPTIONS always pass, any other method is refused by the WAF (rule 911100, 403). A ticked method only skips this one rule, every other rule still checks the request. Webhook paths pass on POST only, download paths do not take these methods, and upload paths take every method because the WAF is off there. On login paths they count like POST for the rate limit and for failed sign-ins. The site form shows how often the WAF refused one of them in the last 30 days (counted from v1.2.3 on; fewer days when the logs are kept for a shorter time). A version before v1.2.3 drops the ticks as soon as a site is saved there |
 | Login paths | up to 10 prefixes with a strict rate limit for POST, PUT, PATCH and DELETE |
 | Failed sign-in | which answers to a POST, PUT, PATCH or DELETE on a login path count as a failed sign-in (400, 401, 403, 422; default 401 and 403). nginx marks them in the access log (`login=1`), Fail2Ban's jail `cordon-auth` bans on the mark – on every site |
 | Local network only | the site answers only addresses from the [local networks](#local-networks), the same ones lockdown and maintenance let through. Every other connection is closed without an answer (444), the allowlist included; webhook paths too. The certificate is issued via DNS-01 and stays valid. An ingest host of the site keeps its own access rules. Default off; the Sites list marks such a site `LAN only` |
@@ -321,7 +324,7 @@ settings:
 | User-agent rules | whether the rules under Bans › User agents apply to this site (default on) |
 | Sign-in in front of the site | `None` (default), `Whole site` with up to 20 free paths, or `Only paths` with up to 20 protected paths and everything below them. How it behaves: [Sign-in in front of a site](#sign-in-in-front-of-a-site); setting it up: [App sign-in](#app-sign-in) |
 | Bot check | `off` (default), `suspicious visitors` or `all visitors`; how long a passed check stays valid (1–168 hours, default 24); up to 20 paths without check (webhooks, public API, feeds) |
-| Special paths | up to 20 upload paths (WAF off, no buffering, up to 16 GB, long timeout), download paths (no buffering) or webhook paths (POST only, WAF and bot check off, 1–16 MB, 5–120 s timeout, own rate limit of 50 requests per second with bursts up to 500 per address; the proxy answers 503 with Retry-After instead of 429, so senders retry) |
+| Special paths | up to 20 upload paths (WAF off, no buffering, up to 16 GB, long timeout), download paths (no buffering) or webhook paths (POST only; HEAD, which some services use to check the address, is answered with 200 by the proxy itself; WAF and bot check off, 1–16 MB, 5–120 s timeout, own rate limit of 50 requests per second with bursts up to 500 per address; the proxy answers 503 with Retry-After instead of 429, so senders retry) |
 
 Sites are stored in `data/control/sites.json`. The control agent renders one nginx server block per site, runs
 `nginx -t`, reloads, and restores the previous files if the test fails. Without any site, nginx serves the app from

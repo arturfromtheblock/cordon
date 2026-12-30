@@ -194,14 +194,14 @@ test('test route: a channel with a stored secret is not tested without MONITOR_S
   assert.equal(r.status, 409);
 });
 
-test('recent: newest first, at most 50, no payload, folded rows are shown as digested', () => {
+test('recent: newest first, at most 200, no payload, folded rows are shown as digested', () => {
   reset();
   const ins = d.prepare("INSERT INTO notifications(ts, event, subject, channel_id, channel_name, kind, recovered, attempts, next_try, result, error, payload) VALUES (?,?,?,?,?,?,0,1,NULL,?,?,'SECRET-PAYLOAD')");
-  for (let i = 0; i < 55; i++) ins.run(1000 + i, 'target_down', 'site', 'c1', 'Ops', 'email', 'sent', null);
+  for (let i = 0; i < 205; i++) ins.run(1000 + i, 'target_down', 'site', 'c1', 'Ops', 'email', 'sent', null);
   ins.run(5000, 'target_down', 'site', 'c1', 'Ops', 'email', 'sent', 'digest');
   ins.run(5001, 'digest', null, 'c1', 'Ops', 'email', 'sent', null);
   const rows = recent.recentNotifications(d) as unknown as Record<string, unknown>[];
-  assert.equal(rows.length, 50);
+  assert.equal(rows.length, 200);
   assert.equal(rows[0].event, 'digest');
   assert.equal(rows[0].status, 'sent');
   assert.equal(rows[1].status, 'digested');

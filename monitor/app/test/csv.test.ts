@@ -40,3 +40,9 @@ test('time in the given zone, readable by spreadsheets; file name only safe char
   assert.equal(csvTime(Date.UTC(2026, 6, 1, 22, 0, 0), 'Europe/Berlin'), '2026-07-02 00:00:00', 'summer time, midnight as 00');
   assert.equal(csvFileName('cordon-requests', ms, 'UTC'), 'cordon-requests-2026-12-17-08-52-32.csv');
 });
+
+test('formula injection behind the other separator is defused too', () => {
+  assert.equal(csvCell("/x;=cmd|'/c calc'!A1", ','), "/x;'=cmd|'/c calc'!A1");
+  assert.equal(csvCell('/x?a=1, @b', ';'), "/x?a=1, '@b");
+  assert.equal(csvCell('Mozilla/5.0 (X11; Linux)', ','), 'Mozilla/5.0 (X11; Linux)');
+});

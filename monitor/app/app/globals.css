@@ -675,7 +675,7 @@ table.t .sub { display: block; font-size: 13px; color: var(--faint); margin-top:
   /* narrow screens: switches wrap instead of hiding items behind a scroll */
   .seg { flex-wrap: wrap; overflow: visible; }
 }
-@media (max-width: 900px) {
+@media screen and (max-width: 900px) {
   .navtabs { display: none; }
   .main { padding: 16px 16px 104px; gap: 16px; }
   .top { padding: 0 16px; min-height: 56px; gap: 8px; }
@@ -2012,15 +2012,6 @@ html .vl-self { display: flex; flex-direction: column; gap: 8px; padding-top: 16
 .dt-end { margin-top: auto; }
 .dt-paths td { overflow-wrap: anywhere; }
 .dt-paths td.right, .dt-paths th.right { white-space: nowrap; width: 1%; }
-.dt-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
-.dt-chips li { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; max-width: 100%; padding: 0 4px 0 10px; border-radius: 8px; background: var(--raised); font-size: 13px; }
-.dt-chips li > .mono { min-width: 0; overflow-wrap: anywhere; }
-.dt-chips li > .n { color: var(--waf-text); font-variant-numeric: tabular-nums; }
-.dt-chips li > button { flex: none; width: 28px; height: 28px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 17px; line-height: 1; cursor: pointer; }
-.dt-chips li > :last-child:not(button) { margin-right: 6px; }
-.dt-chips li > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-@media (hover: hover) and (pointer: fine) { .dt-chips li > button:hover { color: var(--text); background: var(--line); } }
-@media (pointer: coarse) { .dt-chips li { min-height: 40px; } .dt-chips li > button { width: 36px; height: 40px; } }
 .dt-add { display: flex; align-items: flex-end; gap: 10px; }
 .dt-add .field { flex: 1 1 auto; }
 .dt-add .btn { height: 40px; }
@@ -2110,4 +2101,49 @@ table.t.al-t td { height: auto; padding-block: 10px; vertical-align: top; white-
   .setup-cname .link-row { flex-wrap: wrap; }
   .setup-cname .link-row .input { flex: 1 1 100%; }
   .setup-todo .setup-cname { margin-left: -42px; }
+}
+
+/* v1.2.4: tables of an address and its report; long values wrap instead of widening the card */
+button.pager-btn { border: 0; background: none; font: inherit; font-size: 14px; cursor: pointer; }
+button.pager-btn:disabled { opacity: .4; cursor: default; }
+/* rows per page and page numbers: the current one stands out by weight and line, without a filled background */
+html .pager-btn[aria-current='page'] { background: none; box-shadow: inset 0 0 0 1px var(--text); }
+html .pager-per .seg { height: auto; min-height: 0; padding: 0; box-shadow: none; }
+html .pager-per .seg .ind { display: none; }
+html .pager-per .seg a[aria-current='true'], html .pager-per .seg button[aria-pressed='true'] { background: none; color: var(--text); font-weight: 700; }
+html .seg.sm { align-items: center; }
+button.pager-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) { button.pager-btn:not(:disabled):hover { color: var(--text); background: color-mix(in srgb, var(--raised) 60%, transparent); } }
+table.t td.any { overflow-wrap: anywhere; line-height: 1.45; }
+table.t.ip-t td, table.t.rep-t td { height: auto; padding-block: 10px; vertical-align: top; }
+table.t.dt-names td { height: auto; padding-block: 7px; }
+table.t.dt-names td:last-child { width: 1%; }
+html .rep-bar .meter:not(.stacked) > span { background: var(--text) !important; animation: none; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+table.t.rep-t td.rep-bar { width: 50%; vertical-align: middle; }
+.only-phone { display: none; }
+.rep { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+.rep-acts { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.rep-pair > .card { flex: 1 1 420px; }
+.rep-facts dt { flex: 0 1 150px; }
+.rep-facts dd { flex: 1 1 200px; }
+.rep-codes { display: flex; flex-wrap: wrap; gap: 6px; }
+.abuse-opts { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+@media screen { table.t.rep-t tr.off { display: none; } }
+@media screen and (max-width: 900px) {
+  .only-phone { display: inline; }
+  table.t.stack.rep-t td { padding: 0; }
+  table.t.stack.rep-t td.rep-bar { flex: 1 1 40px; width: auto; }
+}
+@page { size: A4 landscape; margin: 12mm; }
+@media print {
+  .top-wrap, .mnav, .hubseg, .foot, .pager, .no-print { display: none !important; }
+  html, body, .main { background: #fff !important; }
+  .main { padding: 0 !important; max-width: none !important; }
+  .rep .card, .rep .kpi { break-inside: auto; box-shadow: none; border: 1px solid var(--line); }
+  .rep .kpi, .rep-pair > .card, .rep tr { break-inside: avoid; }
+  .rep .kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .rep h2 { break-after: avoid; }
+  .rep .badge { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .rep thead { display: table-header-group; }
+  table.t.rep-t td { padding-block: 5px; font-size: 11px; }
 }

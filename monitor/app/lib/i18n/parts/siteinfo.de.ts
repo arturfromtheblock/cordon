@@ -68,7 +68,7 @@ export const deSiteInfo: Record<keyof typeof enSiteInfo, string> = {
   'siteInfo.hiddenPaths.what': 'Pfade, die die Anwendung hat, die über den Proxy aber nicht erreichbar sein sollen. Der Proxy beantwortet sie mit 404, als gäbe es sie nicht.',
   'siteInfo.hiddenPaths.enter': 'Interne Pfade wie Health-Check, Metriken oder eine Admin-API, z. B. „/api/health“ oder „/metrics“. Alles darunter ist ebenfalls versteckt.',
   'siteInfo.hiddenPaths.default': 'Keine.',
-  'siteInfo.special.what': 'Pfade mit eigenen Regeln: große Uploads (ohne Firewall-Prüfung, ohne Puffern), lange Downloads oder Webhooks anderer Dienste (nur POST, ohne Firewall- und Bot-Prüfung, eigenes Ratenlimit).',
+  'siteInfo.special.what': 'Pfade mit eigenen Regeln: große Uploads (ohne Firewall-Prüfung, ohne Puffern), lange Downloads oder Webhooks anderer Dienste (nur POST wird weitergegeben, ohne Firewall- und Bot-Prüfung, eigenes Ratenlimit).',
   'siteInfo.special.enter': 'Nur wenn ein Pfad es braucht: genauer Pfad („*“ für einen Abschnitt), Art, Größengrenze und wie lange eine Anfrage dauern darf. Jede Art trägt passende Werte vor.',
   'siteInfo.special.default': 'Keine.',
   'siteInfo.cert.what': 'Das TLS-Zertifikat, mit dem die Site per https erreichbar ist.',

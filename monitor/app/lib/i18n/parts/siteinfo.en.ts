@@ -67,7 +67,7 @@ export const enSiteInfo = {
   'siteInfo.hiddenPaths.what': 'Paths the application has but that should not be reachable through the proxy. The proxy answers them with 404, as if they did not exist.',
   'siteInfo.hiddenPaths.enter': 'Internal paths such as a health check, metrics or an admin API, e.g. “/api/health” or “/metrics”. Everything below such a path is hidden too.',
   'siteInfo.hiddenPaths.default': 'None.',
-  'siteInfo.special.what': 'Paths with their own rules: large uploads (no firewall check, no buffering), long downloads, or webhooks of other services (POST only, no firewall and bot check, own rate limit).',
+  'siteInfo.special.what': 'Paths with their own rules: large uploads (no firewall check, no buffering), long downloads, or webhooks of other services (only POST is passed on, no firewall and bot check, own rate limit).',
   'siteInfo.special.enter': 'Only when a path needs it: the exact path (“*” for one segment), its kind, the size limit and how long a request may take. Each kind fills in suitable values.',
   'siteInfo.special.default': 'None.',
   'siteInfo.cert.what': 'The TLS certificate that makes the site reachable via https.',

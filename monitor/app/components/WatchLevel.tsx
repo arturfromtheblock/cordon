@@ -7,7 +7,7 @@ import { getT } from '@/lib/i18n/server';
 import { agent } from '@/lib/control';
 import { db } from '@/lib/db';
 import { pct } from '@/lib/format';
-import { paginate, parsePaging } from '@/lib/paging';
+import { pageSlice, paginate, pagingSuffix, parsePaging } from '@/lib/paging';
 import { statusTone } from '@/lib/explain';
 import type { Range } from '@/lib/range';
 import { readDetect } from '@/lib/detect-run';
@@ -19,7 +19,9 @@ export async function WatchLevel({ r, sp, rule, ip }: { r: Range; sp: Record<str
   const n = f.n;
   const d = db();
   const total = watchTotals(d, r.from, r.to);
-  const rules = watchRules(d, r.from, r.to);
+  const rules = watchRules(d, r.from, r.to, 1000);
+  const { rows: ruleRows, page: rulePage } = pageSlice(rules, parsePaging(sp, 'u'));
+  const keep = pagingSuffix(sp, 'u');
   const ips = watchIps(d, r.from, r.to);
   const page = paginate(watchCount(d, r.from, r.to, { rule, ip }), parsePaging(sp));
   const hits = watchList(d, r.from, r.to, { rule, ip, limit: page.per, offset: page.offset });
@@ -47,13 +49,14 @@ export async function WatchLevel({ r, sp, rule, ip }: { r: Range; sp: Record<str
         <section className="card" style={{ flex: '1 1 380px' }}>
           <div className="card-head"><h2>{t('fw.rules')}</h2><span className="small faint">{t('fw.shown', { n: n(rules.length) })}</span></div>
           <div className="card-body">
-            {rules.length === 0 ? <p className="empty">{t('fww.empty')}</p> : rules.map((x) => (
-              <Link key={x.rule_id} className="rule" aria-current={rule === x.rule_id ? 'true' : undefined} href={rule === x.rule_id ? to('') : byRule(x.rule_id)}>
+            {rules.length === 0 ? <p className="empty">{t('fww.empty')}</p> : ruleRows.map((x) => (
+              <Link key={x.rule_id} className="rule" aria-current={rule === x.rule_id ? 'true' : undefined} href={(rule === x.rule_id ? to('') : byRule(x.rule_id)) + keep}>
                 <span className="line"><span className="c-accent">{x.rule_id}</span><span className="ellipsis" style={{ flex: '1 1 auto' }} title={wafRuleText(x.rule_id, x.msg, t)}>{wafRuleText(x.rule_id, x.msg, t)}</span><span className="muted nowrap">{n(x.n)}</span></span>
                 <span className="meter"><span style={{ width: `${pct(x.n, max)}%`, background: 'var(--faint)' }} /></span>
                 <span className="small faint">{addr(x.ips)}</span>
               </Link>
             ))}
+            <Pager page={rulePage} sp={sp} k="u" label={t('fw.rules')} />
             {ips.length ? (
               <>
                 <h2 style={{ fontSize: 15, margin: '20px 0 6px' }}>{t('fww.topIps')}</h2>

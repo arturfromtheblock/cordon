@@ -3,7 +3,7 @@
 // "Add rule" dialog with its preview (how many requests of the last 24 hours the text would have matched). Every change
 // asks for the password; the server checks the permission "ban_rules" and the rule again (lib/ua-rules-run.ts). Dates
 // and the hit figures come formatted from the server (no date formatting here).
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useT } from '@/lib/i18n/client';
 import { UA_ACTIONS, UA_NOTE_MAX, UA_TAB, UA_TEXT_MAX, UA_TEXT_MIN, type UaAction } from '@/lib/ua-limits';
@@ -92,14 +92,16 @@ function AddRule({ open, onClose, prefill, onAdded }: { open: boolean; onClose: 
   );
 }
 
-export function UaRulesAdmin({ blockEmpty, emptyHits, rows, presets, canEdit, prefill, max }: {
+/** `rows`: the rules of the page shown; `total`: number of all rules; `pager`: the bar under the table (components/Pager.tsx) */
+export function UaRulesAdmin({ blockEmpty, emptyHits, rows, total, presets, canEdit, prefill, max, pager }: {
   blockEmpty: boolean;
   /** requests without a User-Agent blocked in the last 24 hours (formatted) – null while the switch is off */
   emptyHits: string | null;
-  rows: UaRow[]; presets: UaPresetView[]; canEdit: boolean;
+  rows: UaRow[]; total: number; presets: UaPresetView[]; canEdit: boolean;
   /** text for "Add rule" taken over from a request (?ua=…); the dialog then opens at once */
   prefill: string;
   max: number;
+  pager?: ReactNode;
 }) {
   const router = useRouter();
   const { t } = useT();
@@ -107,7 +109,7 @@ export function UaRulesAdmin({ blockEmpty, emptyHits, rows, presets, canEdit, pr
   const [emptyOpen, setEmptyOpen] = useState(false);
   const [group, setGroup] = useState<UaPresetView | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const full = rows.length >= max;
+  const full = total >= max;
   // coming from a request ("Block this user agent"): open the dialog with the text filled in
   useEffect(() => { if (prefill && canEdit) setAdding(true); }, [prefill, canEdit]);
 
@@ -182,6 +184,7 @@ export function UaRulesAdmin({ blockEmpty, emptyHits, rows, presets, canEdit, pr
           </tbody>
         </table>
       )}
+      {pager}
 
       {canEdit ? (
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 14px' }}>

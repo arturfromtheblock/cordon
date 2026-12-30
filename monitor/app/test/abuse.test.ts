@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { abuseSubject, abuseText, clean, utc, type AbuseData } from '../lib/abuse-text.ts';
+import { abuseSubject, abuseText, attackKinds, clean, EVIDENCE_HEAD, evidenceRows, maskSecrets, utc, type AbuseData } from '../lib/abuse-text.ts';
 import { parseRdapAbuse } from '../lib/rdap.ts';
 
 const base: AbuseData = {
@@ -91,4 +91,44 @@ test('RDAP lookup: one request per address at a time, oversized answers cut off 
     assert.equal(await abuseContact('10.0.0.1', () => true), null);
     assert.equal(calls, 2);
   } finally { globalThis.fetch = real; }
+});
+
+test('extended report: details, kinds of attack, days, paths, block lists, log lines with host', () => {
+  const t = abuseText({ ...base, created: Date.UTC(2026, 9, 22), rdns: 'vm7.example.net', limited: 4, hosts: ['app.example.org', 'www.example.org'],
+    methods: [{ method: 'GET', n: 2 }, { method: 'POST', n: 1 }], lists: ['Example list'],
+    days: [{ day: '2026-10-21', n: 1200, stopped: 1100 }, { day: '2026-10-09', n: 1, stopped: 1 }],
+    rules: [{ rule_id: '932235', n: 3 }, { rule_id: '930120', n: 1 }, { rule_id: '930130', n: 4 }, { rule_id: '10123', n: 9 }],
+    requests: [{ ts: base.first!, method: 'GET', uri: '/wp-config.php', status: 444, ua: null, host: 'www.example.org' }] });
+  for (const x of ['  Reverse DNS:   vm7.example.net', '  Target:        app.example.org, www.example.org', '  Report made:   2026-10-22 00:00:00',
+    '  - types of attack: access to protected files / path traversal (5), remote command execution (3)', '  - 4 requests above our rate limit (429)',
+    '  - the address is on a public block list: Example list', '  - HTTP methods: GET × 2, POST × 1', '  2026-10-21  1,200 requests, 1,100 rejected or blocked',
+    '       2 ×  /wp-config.php', '  2026-10-09 17:16:31  GET www.example.org/wp-config.php  444']) assert.ok(t.split('\n').includes(x), x);
+  assert.deepEqual(attackKinds([]), []);
+});
+
+test('secrets in logged addresses are masked in the text and in the evidence file', () => {
+  assert.equal(maskSecrets('/reset?token=abc&lang=de&api_key=xyz&page=2'), '/reset?token=***&lang=de&api_key=***&page=2');
+  assert.equal(maskSecrets('/cb?code=1&state=2#x'), '/cb?code=***&state=***#x');
+  assert.equal(maskSecrets('/shop?monkey=1&barcode=2&id=1 OR 1=1'), '/shop?monkey=1&barcode=2&id=1 OR 1=1');
+  for (const [name, hidden] of [['pass', 'h'], ['pw', 'h'], ['passwort', 'h'], ['otp', 'h'], ['ticket', 'h'], ['access_key', 'h'], ['X-Amz-Credential', 'h'], ['X-Amz-Signature', 'h'], ['SAMLResponse', 'h'],
+    ['authorization', 'Bearer%20h'], ['user[password]', 'h'], ['user%5Bpassword%5D', 'h'], ['token[]', 'h'], ['%74oken', 'h'], ['token', 'ab"h'], ['next', '/x%3Ftoken%3Dh']] as const) assert.equal(maskSecrets(`/a?b=1&${name}=${hidden}`), `/a?b=1&${name}=***`, name);
+  assert.equal(maskSecrets('/reset/3f9c1b2a4d5e6f708192a3b4c5d6e7f8?x=1'), '/reset/***?x=1');
+  for (const same of ['/wp-content/plugins/wp-file-manager-2024/readme.txt', '/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php', '/index.php?s=/Index/%5Cthink%5Capp/invokefunction&vars[0]=md5', '/x?keyword=a&decode=b&a==']) assert.equal(maskSecrets(same), same);
+  const uri = '/api/auth/verify?token=s3cret', r = { ts: 1, method: 'GET', uri, status: 403, ua: 'x' };
+  assert.ok(!abuseText({ ...base, paths: [{ uri, n: 1 }, { uri: '/', n: 1 }], requests: [r], waf: [{ ...base.waf[0], uri }] }).includes('s3cret'));
+  const rows = evidenceRows('203.0.113.42', [r], [{ ...base.waf[0], uri, host: 'app.example.org' }]);
+  assert.equal(rows[0], EVIDENCE_HEAD);
+  assert.ok(rows.every((x) => x.length === EVIDENCE_HEAD.length) && !JSON.stringify(rows).includes('s3cret'));
+  assert.deepEqual(rows.map((x) => x[2]), ['type', 'firewall', 'request']); // newest first
+});
+
+test('masking hostile addresses takes time in proportion to their length', () => {
+  const t0 = Date.now();
+  for (const w of ['token', 'pwd', 'a.', '/', '=', '%3d', '?a=%3D']) for (let i = 0; i < 300; i++) maskSecrets(`/x?${w.repeat(2000 / w.length)}`);
+  assert.ok(Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
+});
+
+test('the summary and the days count rejected requests alike', () => {
+  const t = abuseText({ ...base, total: 10, rejected: 0, stopped: 10, waf: [], days: [{ day: '2026-10-21', n: 5, stopped: 5 }, { day: '2026-10-20', n: 5, stopped: 5 }] });
+  assert.match(t, /10 requests in total, all rejected or blocked/);
 });

@@ -8,6 +8,7 @@ import { useRouter } from 'next/navigation';
 import { useT } from '@/lib/i18n/client';
 import { BOT_GROUPS, DT_NOTE_MAX, MAX_DECOY_NAMES, MAX_TRIPWIRES, NAME_MAX, NAME_MIN, NAME_SUGGESTIONS, type BotGroup } from '@/lib/detect-limits';
 import { CopyField } from './IngestForm';
+import { usePaged } from './ListPager';
 import { StepUpButton, StepUpDialog, send } from './StepUp';
 
 export interface DetectProps {
@@ -96,6 +97,7 @@ function BotsCard(p: DetectProps) {
 function PathCard(p: DetectProps) {
   const { t } = useT();
   const [on, setOn] = useDraft(p.decoyPath);
+  const shown = usePaged(p.paths, t('dt.path.title'));
   const [saved, setSaved] = useState(false);
   return (
     <section className="card" aria-labelledby="dt-path">
@@ -105,9 +107,10 @@ function PathCard(p: DetectProps) {
       {p.paths.length === 0 ? <p className="empty">{t('dt.path.none')}</p> : (
         <table className="t dt-paths">
           <thead><tr><th>{t('dt.path.site')}</th><th>{t('dt.path.path')}</th><th className="right">{t('dt.path.hits')}</th></tr></thead>
-          <tbody>{p.paths.map((x) => <tr key={x.site}><td>{x.site}</td><td className="mono">{x.path}</td><td className="right">{x.hits}</td></tr>)}</tbody>
+          <tbody>{shown.rows.map((x) => <tr key={x.site}><td>{x.site}</td><td className="mono">{x.path}</td><td className="right">{x.hits}</td></tr>)}</tbody>
         </table>
       )}
+      {shown.bar}
       <SaveBar canEdit={p.canEdit} changed={on !== p.decoyPath} payload={{ decoyPath: on }} saved={saved} onSaved={() => setSaved(true)} />
     </section>
   );
@@ -121,6 +124,7 @@ function NamesCard(p: DetectProps) {
   const [adding, setAdding] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const shown = usePaged(p.names, t('dt.names.title'));
   const has = (n: string) => p.names.some((x) => x.name.toLowerCase() === n.toLowerCase());
   const full = p.names.length >= MAX_DECOY_NAMES;
   const name = value.trim();
@@ -131,15 +135,20 @@ function NamesCard(p: DetectProps) {
       <div className="card-head"><h3 id="dt-names">{t('dt.names.title')}</h3><span className="small faint">{p.names.length} / {MAX_DECOY_NAMES}</span></div>
       <p className="muted small dt-lead">{t('dt.names.lead')}</p>
       {p.names.length === 0 ? <p className="empty">{t('dt.names.empty')}</p> : (
-        <ul className="dt-chips">
-          {p.names.map((x) => (
-            <li key={x.name} title={t('dt.names.hits', { name: x.name, n: f.n(x.hits) })}>
-              <span className="mono">{x.name}</span>{x.hits ? <span className="n">{f.n(x.hits)}<span className="sr-only"> {t('dt.path.hits')}</span></span> : null}
-              {p.canEdit ? <button type="button" aria-label={t('dt.names.removeAria', { name: x.name })} onClick={() => { setMsg(null); setRemoving(x.name); }}>×</button> : null}
-            </li>
-          ))}
-        </ul>
+        <table className="t dt-names">
+          <thead><tr><th>{t('dt.wire.name')}</th><th className="right">{t('dt.path.hits')}</th>{p.canEdit ? <th /> : null}</tr></thead>
+          <tbody>
+            {shown.rows.map((x) => (
+              <tr key={x.name}>
+                <td className="mono any">{x.name}</td>
+                <td className="right nowrap">{f.n(x.hits)}</td>
+                {p.canEdit ? <td className="right"><button type="button" className="btn xs danger" aria-label={t('dt.names.removeAria', { name: x.name })} onClick={() => { setMsg(null); setRemoving(x.name); }}>{t('ui.remove')}</button></td> : null}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
+      {shown.bar}
       {p.canEdit ? (
         <>
           <form className="dt-add" onSubmit={(e) => { e.preventDefault(); if (name.length >= NAME_MIN) open(name); }}>
@@ -159,7 +168,7 @@ function NamesCard(p: DetectProps) {
           <p className="small c-warn dt-lead">{t('dt.names.warn')}</p>
         </>
       ) : null}
-      <p className="card-foot">{p.namesNote}{p.names.some((x) => x.hits > 0) ? ` ${t('dt.names.figure')}` : ''}</p>
+      <p className="card-foot">{p.namesNote}</p>
       <StepUpDialog area="ban_rules" open={adding !== null} onClose={() => setAdding(null)} title={t('dt.names.addTitle', { name: adding ?? '' })} confirmLabel={t('ui.add')}
         description={<>{t('dt.names.addDesc')} {t('dt.names.warn')}</>}
         onConfirm={(password) => change({ op: 'addNames', names: [adding], password }, () => { setMsg(t('dt.names.added', { name: adding ?? '' })); if (adding === name) setValue(''); })} />
@@ -183,6 +192,7 @@ function TripwireCard(p: DetectProps) {
   const [note, setNote] = useState('');
   const [made, setMade] = useState<{ name: string; password: string } | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const shown = usePaged(p.tripwires, t('dt.wire.title'));
   const full = p.tripwires.length >= MAX_TRIPWIRES;
   return (
     <section className="card" aria-labelledby="dt-wire">
@@ -199,7 +209,7 @@ function TripwireCard(p: DetectProps) {
       ) : null}
       {p.tripwires.length === 0 ? <p className="empty">{t('dt.wire.empty')}</p> : (
         <ul className="dt-wires">
-          {p.tripwires.map((w) => (
+          {shown.rows.map((w) => (
             <li key={w.name}>
               <span className="dt-w">
                 <span className="mono">{w.name}</span>
@@ -215,6 +225,7 @@ function TripwireCard(p: DetectProps) {
           ))}
         </ul>
       )}
+      {shown.bar}
       {p.canEdit ? (
         <div className="site-acts dt-end">
           <button type="button" className="btn primary" disabled={full} onClick={() => { setMsg(null); setNote(''); setAdding(true); }}>{t('dt.wire.create')}</button>

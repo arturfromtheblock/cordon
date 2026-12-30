@@ -1,4 +1,4 @@
-import { paginate, pageSlice, parsePaging } from '@/lib/paging';
+import { pageSlice, paginate, pagingSuffix, parsePaging } from '@/lib/paging';
 import { Pager } from '@/components/Pager';
 import Link from 'next/link';
 import { getRange } from '@/lib/range';
@@ -35,7 +35,9 @@ export default async function Firewall({ searchParams }: { searchParams: Promise
   const ip = sp.ip;
   const k = kpis(r);
   const rq = typeof sp.rq === 'string' ? sp.rq.slice(0, 60) : undefined;
-  const rules = topRules(r, rq ? 100 : 30, rq);
+  const rules = topRules(r, 1000, rq);
+  const { rows: ruleRows, page: rulePage } = pageSlice(rules, parsePaging(sp, 'u'));
+  const keep = pagingSuffix(sp, 'u'); // choosing a rule keeps the page of the rule list
   const hitPage = paginate(wafCount(r, { rule, ip }), parsePaging(sp));
   const hits = wafList(r, { rule, ip, limit: hitPage.per, offset: hitPage.offset });
   const internal = internalWafHits(r);
@@ -102,14 +104,15 @@ export default async function Firewall({ searchParams }: { searchParams: Promise
             </form>
           </div>
           <div className="card-body">
-            {rules.length === 0 ? <p className="empty">{t('fw.noHitsPeriod')}</p> : rules.map((x) => (
+            {rules.length === 0 ? <p className="empty">{t('fw.noHitsPeriod')}</p> : ruleRows.map((x) => (
               <Link key={x.rule_id} className="rule" aria-current={rule === x.rule_id ? 'true' : undefined}
-                href={rule === x.rule_id ? `?r=${r.key}` : `?r=${r.key}&rule=${encodeURIComponent(x.rule_id)}`}>
+                href={`?r=${r.key}${rule === x.rule_id ? '' : `&rule=${encodeURIComponent(x.rule_id)}`}${rq ? `&rq=${encodeURIComponent(rq)}` : ''}${keep}`}>
                 <span className="line"><span className="c-accent">{x.rule_id}</span><span className="ellipsis" style={{ flex: '1 1 auto' }} title={wafRuleText(x.rule_id, x.msg, t)}>{wafRuleText(x.rule_id, x.msg, t)}</span><span className="muted nowrap">{n(x.n)}</span></span>
                 <span className="meter"><span style={{ width: `${pct(x.n, rMax)}%`, background: 'var(--warn)' }} /></span>
                 <span className="small faint">{addr(x.ips)}</span>
               </Link>
             ))}
+            <Pager page={rulePage} sp={sp} k="u" label={t('fw.rules')} />
             {ips.length ? (
               <>
                 <h2 style={{ fontSize: 15, margin: '20px 0 6px' }}>{t('fw.topIps')}</h2>

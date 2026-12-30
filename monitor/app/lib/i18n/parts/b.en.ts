@@ -314,11 +314,6 @@ export const enB = {
   'ip.paths': 'Paths it tried',
   'ip.noPaths': 'No paths stored.',
   'ip.noUa': 'No user agent sent.',
-  'ip.uaCount': '({n} requests)',
-  'ip.uaCount.one': '(1 request)',
-  'ip.rulesBans': 'Rules and bans',
-  'ip.noRulesBans': 'No WAF hits and no bans.',
-  'ip.histBan': 'banned',
 
   'evt.tlsNoSni': 'TLS without domain name (IP scan)',
   'evt.rateLimit': 'Rate limit',

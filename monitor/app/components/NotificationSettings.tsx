@@ -12,6 +12,7 @@ import type { TKey } from '@/lib/i18n';
 import { useT } from '@/lib/i18n/client';
 import { destinationMoved, secretHint } from '@/lib/notify/secret-hint';
 import { Seg } from './Seg';
+import { usePaged } from './ListPager';
 import { StepUpButton, StepUpDialog, send, useAsksPassword } from './StepUp';
 import { NavIcon } from './NavIcon';
 
@@ -369,6 +370,7 @@ function ThresholdsCard({ admin }: { admin: NotifyAdmin }) {
 
 function Recent({ rows }: { rows: RecentView[] }) {
   const { t } = useT();
+  const { rows: shown, bar } = usePaged(rows, t('nset.recent'));
   return (
     <section className="card" aria-labelledby="nrec-h">
       <div className="card-head"><h3 id="nrec-h">{t('nset.recent')}</h3><span className="faint small">{t('nset.recentSub')}</span></div>
@@ -377,7 +379,7 @@ function Recent({ rows }: { rows: RecentView[] }) {
           <table className="t stack nrec">
             <thead><tr><th>{t('nset.col.time')}</th><th>{t('nset.col.event')}</th><th>{t('nset.col.detail')}</th><th>{t('nset.col.channel')}</th><th>{t('nset.col.result')}</th></tr></thead>
             <tbody>
-              {rows.map((r) => (
+              {shown.map((r) => (
                 <tr key={r.id}>
                   <td className="time">{r.time}</td>
                   <td className="evn"><span className="ev-name">{r.event}</span></td>
@@ -390,6 +392,7 @@ function Recent({ rows }: { rows: RecentView[] }) {
           </table>
         </div>
       ) : <p className="muted">{t('nset.recentEmpty')}</p>}
+      {bar}
       <p className="card-foot">{t('nset.recentFoot')}</p>
     </section>
   );

@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useT } from '@/lib/i18n/client';
 import { isRefresh, type Appearance } from '@/lib/appearance';
 
@@ -11,6 +11,8 @@ export function AutoRefresh({ seconds: initial = 5 }: { seconds?: number }) {
   const { t } = useT();
   const [paused, setPaused] = useState(false);
   const [seconds, setSeconds] = useState(initial);
+  // the report of an address is a snapshot with its time on it, and reading it again every few seconds would be heavy
+  const still = /^\/ip\/[^/]+\/report$/.test(usePathname());
   // the setting changes at once, without a reload
   useEffect(() => {
     const on = (e: Event) => { const r = (e as CustomEvent<Appearance>).detail?.refresh; if (isRefresh(r)) setSeconds(r); };
@@ -18,10 +20,11 @@ export function AutoRefresh({ seconds: initial = 5 }: { seconds?: number }) {
     return () => window.removeEventListener('cordon-appearance', on);
   }, []);
   useEffect(() => {
-    if (paused) return;
+    if (paused || still) return;
     const id = setInterval(() => { if (document.visibilityState === 'visible' && !document.querySelector('[data-dialog-open]')) router.refresh(); }, seconds * 1000);
     return () => clearInterval(id);
-  }, [paused, router, seconds]);
+  }, [paused, router, seconds, still]);
+  if (still) return null;
   const live = seconds <= 2;
   return (
     <button type="button" className="live" onClick={() => setPaused((p) => !p)} aria-pressed={paused} title={paused ? t('refresh.resume') : t('refresh.pause')}>

@@ -127,7 +127,7 @@ export const enSites = {
   'sites.wafRawBody': 'Paths without body check',
   'sites.wafRawBodyHelp': 'The WAF does not read the body of requests to these paths; URL, query string and headers are still checked. Only for uploads the application checks itself. The path must match exactly; "*" stands for one segment.',
   'sites.special': 'Special paths',
-  'sites.specialHelp': 'Large uploads (no WAF check, no buffering), long downloads, or webhooks from another service (POST only, no WAF check and no bot check, own limit of 50 requests per second with bursts up to 500; when exceeded the proxy answers 503 so the sender retries). The path must match exactly; "*" stands for one segment.',
+  'sites.specialHelp': 'Large uploads (no WAF check, no buffering), long downloads, or webhooks from another service (only POST is passed on, no WAF check and no bot check, own limit of 50 requests per second with bursts up to 500; when exceeded the proxy answers 503 so the sender retries). The path must match exactly; "*" stands for one segment.',
   'sites.specialPath': 'Path',
   'sites.specialPathN': 'Special path {n}',
   'sites.specialKind': 'Kind',

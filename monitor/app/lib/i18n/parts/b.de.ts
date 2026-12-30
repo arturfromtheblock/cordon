@@ -314,11 +314,6 @@ export const deB: Record<keyof typeof enB, string> = {
   'ip.paths': 'Versuchte Pfade',
   'ip.noPaths': 'Keine Pfade gespeichert.',
   'ip.noUa': 'Kein User-Agent gesendet.',
-  'ip.uaCount': '({n} Anfragen)',
-  'ip.uaCount.one': '(1 Anfrage)',
-  'ip.rulesBans': 'Regeln und Sperren',
-  'ip.noRulesBans': 'Keine WAF-Treffer und keine Sperren.',
-  'ip.histBan': 'gesperrt',
 
   'evt.tlsNoSni': 'TLS ohne Domainnamen (IP-Scan)',
   'evt.rateLimit': 'Ratenlimit',

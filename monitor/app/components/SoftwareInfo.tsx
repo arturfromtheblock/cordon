@@ -5,6 +5,7 @@
 import Link from 'next/link';
 import type { SoftwareView } from '@/lib/vulns-view';
 import { useT } from '@/lib/i18n/client';
+import { usePaged } from './ListPager';
 
 const TONE = { critical: 'bad', high: 'warn', medium: 'neutral', low: 'neutral', unknown: 'neutral' } as const;
 
@@ -16,6 +17,7 @@ export function SoftwareHead({ v, short = false }: { v: SoftwareView; short?: bo
 
 export function SoftwareInfo({ v, onEdit, inCard = false, inForm = false, self = false }: { v: SoftwareView; onEdit?: () => void; inCard?: boolean; inForm?: boolean; self?: boolean }) {
   const { t } = useT();
+  const { rows, bar } = usePaged(v.groups, t('vuln.packages'));
   return (
     <div className="vl">
       {inCard ? null : <p className="vl-head"><SoftwareHead v={v} /></p>}
@@ -23,7 +25,7 @@ export function SoftwareInfo({ v, onEdit, inCard = false, inForm = false, self =
       {v.notes.map((n) => <p key={n} className="small muted">{n}</p>)}
       {v.groups.length ? (
         <ul className="vl-list">
-          {v.groups.map((g) => (
+          {rows.map((g) => (
             <li key={g.key}>
               <div className="vl-pkg">
                 <span className="mono vl-name">{g.package}</span>
@@ -53,6 +55,7 @@ export function SoftwareInfo({ v, onEdit, inCard = false, inForm = false, self =
           ))}
         </ul>
       ) : null}
+      {bar}
       {v.counts.exploited && !self ? (
         <div className="note bad vl-act">
           <span>{t('vuln.act')}</span>

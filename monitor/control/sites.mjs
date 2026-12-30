@@ -1217,7 +1217,12 @@ export function renderSite(raw, { ownCert = false, detect = null, logins = [] } 
       // Senders retry on 5xx and time-outs, a 4xx may end the delivery – so the edge's own limits answer 503.
       L.push(
         '        modsecurity off;',
-        '        limit_except POST { deny all; }',
+        // some services look at the address with HEAD before they deliver (or when it is saved there); a 403 makes them
+        // give up, and a few in a row look like an attack to Fail2Ban. The edge answers itself: the application often
+        // knows only POST. HEAD stays in limit_except, without it the "if" would not apply to such a request.
+        // Bans, country, lockdown and local-only are decided before the location. No rate limit: the answer is empty.
+        '        if ($request_method = HEAD) { return 200; }',
+        '        limit_except POST HEAD { deny all; }',
         `        client_max_body_size ${sp.maxBodyMB}m;`,
         `        client_body_timeout ${sp.timeoutS}s;`,
         `        proxy_read_timeout ${sp.timeoutS}s;`,

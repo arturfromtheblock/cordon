@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { startRegistration } from '@simplewebauthn/browser';
 import { useT } from '@/lib/i18n/client';
+import { usePaged } from './ListPager';
 
 interface P { id: string; name: string; created: string; used: string }
 
@@ -14,6 +15,8 @@ export function PasskeyAdmin({ passkeys, enabled, reason, rule = false }: { pass
   const [pw, setPw] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const { rows, bar } = usePaged(passkeys, t('pk.list'));
 
   async function post(body: unknown, method = 'POST') {
     const res = await fetch('/api/passkeys', { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -56,7 +59,7 @@ export function PasskeyAdmin({ passkeys, enabled, reason, rule = false }: { pass
       <p className="muted" style={{ lineHeight: 1.5 }}>{t(rule ? 'pk.introRule' : 'pk.introOn')}</p>
       {passkeys.length === 0 ? <p className="empty" style={{ padding: 0 }}>{t('pk.none')}</p> : (
         <div className="list">
-          {passkeys.map((p) => (
+          {rows.map((p) => (
             <div key={p.id} className="li">
               <span style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 auto', minWidth: 0 }}>
                 <span className="ellipsis">{p.name}</span><span className="small faint">{t('pk.line', { created: p.created, used: p.used })}</span>
@@ -66,6 +69,7 @@ export function PasskeyAdmin({ passkeys, enabled, reason, rule = false }: { pass
           ))}
         </div>
       )}
+      {bar}
       <form className="toolbar" onSubmit={add} style={{ paddingTop: 14, borderTop: '1px solid var(--line)' }}>
         <div className="field" style={{ flex: '1 1 160px' }}><label htmlFor="pk-name">{t('ui.name')}</label>
           <input id="pk-name" className="input sm" maxLength={60} placeholder={t('pk.namePlaceholder')} value={name} onChange={(e) => setName(e.target.value)} /></div>

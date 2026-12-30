@@ -62,6 +62,7 @@ export default async function Bans({ searchParams }: { searchParams: Promise<Rec
   const onAgents = tab === UA_TAB;
   const [uaSet, botState] = onAgents ? await Promise.all([readUaRules(agent), readBotState(agent)]) : (['unavailable', 'unknown'] as const);
   const uaHits = uaSet === 'unavailable' ? null : uaRuleHits(db(), uaSet.rules, Date.now());
+  const uaPage = pageSlice(uaSet === 'unavailable' ? [] : [...uaSet.rules].reverse(), parsePaging(sp, 'u')); // newest first
   // ban paths: also only on their own tab
   const onPaths = tab === BP_TAB;
   const bpSet = onPaths ? await readBanPaths(agent) : 'unavailable';
@@ -188,10 +189,11 @@ export default async function Bans({ searchParams }: { searchParams: Promise<Rec
           <section className="card" aria-label={t('uar.title')}>
             {uaSet === 'unavailable' || uaHits === null ? <p className="note">{t('uar.unavailable')}</p> : (
               <>
-                <UaRulesAdmin blockEmpty={uaSet.blockEmpty} emptyHits={uaSet.blockEmpty ? n(uaHits.empty) : null} canEdit={canRules} max={MAX_UA_RULES}
+                <UaRulesAdmin blockEmpty={uaSet.blockEmpty} emptyHits={uaSet.blockEmpty ? n(uaHits.empty) : null} canEdit={canRules} max={MAX_UA_RULES} total={uaSet.rules.length}
+                  pager={<Pager page={uaPage.page} sp={sp} k="u" label={t('uar.title')} />}
                   prefill={canRules ? uaPrefill(sp[UA_PARAM]) : ''}
                   presets={UA_PRESETS.map((p) => ({ id: p.id, label: t(p.labelKey), warn: p.warn, missing: presetMissing(p, uaSet.rules) }))}
-                  rows={uaSet.rules.map((r) => {
+                  rows={uaPage.rows.map((r) => {
                     const at = r.at ? Date.parse(r.at) : NaN;
                     return { text: r.text, action: r.action, note: r.note, hits: n(uaHits.byRule.get(r.text.toLowerCase()) ?? 0),
                       added: [r.by, Number.isNaN(at) ? '' : f.day(at)].filter(Boolean).join(' · ') || '–' };

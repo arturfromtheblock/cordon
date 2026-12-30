@@ -216,7 +216,7 @@ export const enNotify = {
   'nset.saveThresholdsTitle': 'Save thresholds',
   'nset.eventsFoot': 'During a channel’s quiet hours only the urgent events are sent at once; everything else is held and sent as one summary when the quiet hours end. A recovery (“reachable again”, “running again”) is sent like its event.',
   'nset.recent': 'Recent notifications',
-  'nset.recentSub': 'Last 50 deliveries',
+  'nset.recentSub': 'Last 200 deliveries',
   'nset.col.time': 'Time',
   'nset.col.event': 'Event',
   'nset.col.detail': 'Site or detail',

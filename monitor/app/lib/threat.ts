@@ -80,6 +80,17 @@ export async function refreshList(id: number): Promise<{ ok: boolean; error?: st
   }
 }
 
+/** names of the lists that contain an address – every downloaded list, also a paused one, before exceptions */
+export function threatListsWith(ip: string): string[] {
+  const a = parseNet(ip);
+  if (!a) return [];
+  return listThreatLists().filter((l) => {
+    let text = '';
+    try { text = fs.readFileSync(cacheFile(l.id), 'utf8'); } catch { return false; }
+    return text.split('\n').some((x) => { const n = x ? parseNet(x) : null; return !!n && overlaps(n, a); });
+  }).map((l) => l.name);
+}
+
 export function removeListCache(id: number) {
   try { fs.rmSync(cacheFile(id), { force: true }); } catch {}
 }

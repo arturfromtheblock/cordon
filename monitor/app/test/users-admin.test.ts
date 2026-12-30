@@ -366,14 +366,21 @@ test('race: two threads, two handles, opposing demotions at the same moment -> e
     const ready: Promise<void>[] = [];
     const run = (actor: number, target: number) => new Promise<string>((resolve, reject) => {
       const w = new Worker(new URL('./users-admin-race.worker.ts', import.meta.url), { workerData: { file, actor, target, gate } });
-      ready.push(new Promise((r) => w.once('message', () => { w.once('message', resolve); r(); })));
+      ready.push(new Promise((r, fail) => {
+        w.once('message', () => { w.once('message', resolve); r(); });
+        w.once('error', fail); // a worker that dies before it is ready must fail the test, not hang it
+      }));
       w.once('error', reject);
     });
     const both = Promise.all([run(a, b), run(b, a)]);
-    await Promise.all(ready); // both handles are open and about to park at the gate
-    Atomics.store(gate, 0, 1);
-    Atomics.notify(gate, 0);
-    const results = await both;
+    let results: string[];
+    try {
+      await Promise.all(ready); // both handles are open and about to park at the gate
+    } finally {
+      Atomics.store(gate, 0, 1); // also on failure, or the other worker would wait for ever
+      Atomics.notify(gate, 0);
+      results = await both;
+    }
     try {
       // the loser waited for the write lock, then saw that it is no longer an admin
       assert.deepEqual([...results].sort(), ['not_admin', 'ok'], `round ${round}: ${results}`);

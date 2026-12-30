@@ -1,11 +1,15 @@
 import net from 'node:net';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ipStatuses, ipSummary, liveEvents, f2bHistory, wafList, type LiveEvent } from '@/lib/queries';
+import { ipStatuses, ipSummary, liveEvents, type LiveEvent } from '@/lib/queries';
+import { db } from '@/lib/db';
+import { ipBanCount, ipBans, ipPathPage, ipUaPage, ipWaf, ipWafCount } from '@/lib/ip-report';
+import { paginate, parsePaging } from '@/lib/paging';
+import { Pager } from '@/components/Pager';
 import { activeBans } from '@/lib/bans';
 import { country } from '@/lib/geo';
 import { countryName, flagEmoji } from '@/lib/country';
-import { getRange } from '@/lib/range';
+import { firstParams } from '@/lib/range';
 import { ConfirmAction } from '@/components/ConfirmAction';
 import { FitList } from '@/components/FitList';
 import { AbuseReport } from '@/components/AbuseReport';
@@ -33,7 +37,7 @@ function story(e: LiveEvent, t: T['t']): { title: string; detail: string } {
   return { title: `${head} (${e.kind})`, detail: rest.join(' · ') || '' };
 }
 
-export default async function IpPage({ params }: { params: Promise<{ ip: string }> }) {
+export default async function IpPage({ params, searchParams }: { params: Promise<{ ip: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const me = await pageUser();
   if (!me) return null; // every page checks the session itself – client navigation skips the layout
   const { t, f, locale } = await getT();
@@ -49,8 +53,12 @@ export default async function IpPage({ params }: { params: Promise<{ ip: string 
   const ban = activeBans().find((b) => b.ip === ip);
   const cc = s.cc ?? country(ip);
   const events = liveEvents(40, Date.now() - 90 * 86400000, ip, t);
-  const hist = f2bHistory(20, ip);
-  const waf = wafList(getRange('30d'), { ip, limit: 6 });
+  // one page of rows per table: p paths, u user agents, w WAF hits, b bans (?ppage=2 …)
+  const sp = firstParams(await searchParams), d = db();
+  const { rows: paths, page: pathPage } = ipPathPage(d, ip, parsePaging(sp, 'p'));
+  const { rows: uas, page: uaPage } = ipUaPage(d, ip, parsePaging(sp, 'u'));
+  const wafPage = paginate(ipWafCount(d, ip), parsePaging(sp, 'w')), waf = ipWaf(d, ip, { limit: wafPage.per, offset: wafPage.offset });
+  const banPage = paginate(ipBanCount(d, ip), parsePaging(sp, 'b')), hist = ipBans(d, ip, { limit: banPage.per, offset: banPage.offset });
   const statuses = ipStatuses(ip);
   // newest first in `events`; shown oldest → newest. FitList keeps the newest ones that fit (rank = age), at least 10 rows
   const timeline = events.slice(0, 40).map((e, rank) => ({ e, rank })).reverse();
@@ -76,7 +84,8 @@ export default async function IpPage({ params }: { params: Promise<{ ip: string 
           {ban && canBan ? (
             <ConfirmAction label={t('ip.unban')} title={t('bans.unbanTitle', { ip })} description={t('bans.unbanDesc')} payload={{ action: 'unban', ip }} confirmLabel={t('bans.unban')} noPassword askReason />
           ) : null}
-          {me.perms.has('abuse') && !isPrivate(ip) && (s.total || s.waf || s.bans) ? <AbuseReport ip={ip} /> : null}
+          <Link href={`/ip/${encodeURIComponent(ip)}/report`} className="btn">{t('ip.report')}</Link>
+          {me.perms.has('abuse') && !isPrivate(ip) && (s.total || wafPage.total || s.bans) ? <AbuseReport ip={ip} /> : null}
           {me.perms.has('allowlist') && isAllowable(ip) ? <Link href={`/allowlist?ip=${encodeURIComponent(ip)}`} className="btn">{t('ip.addAllowlist')}</Link> : null}
           {canBan && (!ban || ban.kind === 'temporary') ? (
             <ConfirmAction label={t('ip.banButton')} buttonClass="btn danger" variant="danger" title={t('banForm.title', { ip })}
@@ -89,7 +98,7 @@ export default async function IpPage({ params }: { params: Promise<{ ip: string 
         <div className="kpi"><span className="value">{n(s.total)}</span><span className="label">{t('ip.kpiRequests')}</span></div>
         <div className="kpi"><span className="value c-warn">{n(s.rejected ?? 0)}</span><span className="label">{t('ip.kpiRejected')}</span></div>
         <div className="kpi"><span className="value">{n(s.ok ?? 0)}</span><span className="label">{t('ip.kpiValid')}</span></div>
-        <div className="kpi"><span className="value">{n(s.waf)}</span><span className="label">{t('ip.kpiWaf')}</span></div>
+        <div className="kpi"><span className="value">{n(wafPage.total)}</span><span className="label">{t('ip.kpiWaf')}</span></div>
         <div className="kpi"><span className={`value${s.bans ? ' c-bad' : ''}`}>{n(s.bans)}</span><span className="label">{t('ip.kpiBans')}</span></div>
       </section>
 
@@ -116,37 +125,78 @@ export default async function IpPage({ params }: { params: Promise<{ ip: string 
 
         <div className="stack-col" style={{ flex: '2 1 360px' }}>
           <section className="card">
-            <h2>{t('ip.paths')}</h2>
-            {s.paths.length === 0 ? <p className="empty">{t('ip.noPaths')}</p> : (
-              <div className="list">
-                {s.paths.slice(0, 6).map((p) => (
-                  <div key={p.uri} className="li" style={{ minHeight: 38, justifyContent: 'space-between' }}>
-                    <span className="ellipsis" title={p.uri}>{p.uri}</span><span className="muted nowrap">{n(p.n)} × {p.status}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-          <section className="card">
             <h2>{t('rq.client')}</h2>
-            {s.uas.length === 0 ? <p className="empty">{t('ip.noUa')}</p> : s.uas.map((u) => <p key={u.ua} style={{ wordBreak: 'break-word', lineHeight: 1.5 }}>{u.ua} <span className="faint">{t('ip.uaCount', { n: n(u.n) })}</span></p>)}
+            {uas.length === 0 ? <p className="empty">{t('ip.noUa')}</p> : (
+              <table className="t ip-t">
+                <thead><tr><th>{t('ip.colUa')}</th><th className="right">{t('ip.colCount')}</th></tr></thead>
+                <tbody>{uas.map((u) => <tr key={u.ua}><td className="any">{u.ua}</td><td className="right nowrap">{n(u.n)}</td></tr>)}</tbody>
+              </table>
+            )}
+            <Pager page={uaPage} sp={sp} k="u" label={t('rq.client')} />
             {statuses.length ? (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }} role="group" aria-label={t('ip.answers')}>
                 {statuses.map((x) => <span key={x.status} className={`badge ${statusTone(x.status)}`}>{x.status} × {n(x.n)}</span>)}
               </div>
             ) : null}
           </section>
           <section className="card">
-            <div className="card-head"><h2>{t('ip.rulesBans')}</h2>{waf.length ? <Link href={`/firewall?r=30d&ip=${encodeURIComponent(ip)}`}>{t('fw.title')}</Link> : null}</div>
-            {waf.length === 0 && hist.length === 0 ? <p className="empty">{t('ip.noRulesBans')}</p> : (
-              <div className="list">
-                {waf.map((w) => <div key={`w${w.id}`} className="li" style={{ minHeight: 38 }}><span className="c-accent">{w.rule_id}</span><span className="ellipsis muted" style={{ flex: '1 1 0' }} title={wafRuleText(w.rule_id, w.msg, t) || undefined}>{wafRuleText(w.rule_id, w.msg, t)}</span></div>)}
-                {hist.slice(0, 6).map((h) => <div key={`h${h.id}`} className="li" style={{ minHeight: 38 }}><span className="faint nowrap">{f.when(h.ts)}</span><span>{h.action === 'unban' ? t('evt.banLifted') : t('ip.histBan')}</span><span className="muted ellipsis" title={jailHint(h.jail) ? `${h.jail} – ${t(jailHint(h.jail)!)}` : h.jail}>{h.jail}{jailHint(h.jail) ? ` · ${t(jailHint(h.jail)!)}` : ''}</span></div>)}
-              </div>
+            <h2>{t('ip.bansTitle')}</h2>
+            {hist.length === 0 ? <p className="empty">{t('ip.noBans')}</p> : (
+              <table className="t ip-t">
+                <thead><tr><th>{t('bview.time')}</th><th>{t('ip.colAction')}</th><th>Jail</th></tr></thead>
+                <tbody>{hist.map((h) => (
+                  <tr key={h.id}>
+                    <td className="faint nowrap">{f.when(h.ts)}</td>
+                    <td><span className={`badge ${h.action === 'unban' ? 'ok' : 'ban'}`}>{t(h.action === 'unban' ? 'bans.histUnban' : h.action === 'restore' ? 'bans.histRestore' : 'bans.histBan')}</span></td>
+                    <td className="muted any">{h.jail}{jailHint(h.jail) ? <span className="sub">{t(jailHint(h.jail)!)}</span> : null}</td>
+                  </tr>))}
+                </tbody>
+              </table>
             )}
+            <Pager page={banPage} sp={sp} k="b" label={t('ip.bansTitle')} />
           </section>
         </div>
       </div>
+
+      <section className="card">
+        <h2>{t('ip.paths')}</h2>
+        {paths.length === 0 ? <p className="empty">{t('ip.noPaths')}</p> : (
+          <table className="t stack rep-t">
+            <thead><tr><th>{t('ip.colPath')}</th><th>{t('ip.colAnswer')}</th><th className="right">{t('ip.colCount')}</th><th>{t('ip.colLast')}</th></tr></thead>
+            <tbody>
+              {paths.map((p) => (
+                <tr key={`${p.status} ${p.uri}`}>
+                  <td className="any full mono">{p.uri}</td>
+                  <td><span className={`badge ${statusTone(p.status)}`}>{p.status}</span></td>
+                  <td className="right nowrap">{n(p.n)}<span className="only-phone faint"> ×</span></td>
+                  <td className="faint nowrap">{f.when(p.last)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <Pager page={pathPage} sp={sp} k="p" label={t('ip.paths')} />
+      </section>
+
+      <section className="card">
+        <div className="card-head"><h2>{t('ip.wafTitle')}</h2>{waf.length ? <Link href={`/firewall?r=30d&ip=${encodeURIComponent(ip)}`}>{t('fw.title')}</Link> : null}</div>
+        {waf.length === 0 ? <p className="empty">{t('ip.noWaf')}</p> : (
+          <table className="t stack rep-t">
+            <thead><tr><th>{t('bview.time')}</th><th>{t('fw.requestMatch')}</th><th>{t('ip.colAnswer')}</th></tr></thead>
+            <tbody>
+              {waf.map((w) => (
+                <tr key={w.id}>
+                  <td className="faint nowrap">{f.when(w.ts)}</td>
+                  <td className="any full"><span><span className="faint">{w.method}</span> {w.uri}</span>
+                    <span className="sub">{w.rule_id} · {wafRuleText(w.rule_id, w.msg, t)}{w.data ? `: ${w.data.slice(0, 160)}` : ''}</span></td>
+                  <td>{w.http_code === null ? '–' : <span className={`badge ${statusTone(w.http_code)}`}>{w.http_code}</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <Pager page={wafPage} sp={sp} k="w" label={t('ip.wafTitle')} />
+      </section>
     </>
   );
 }

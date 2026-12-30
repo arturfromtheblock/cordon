@@ -4,6 +4,7 @@
 // dashboard. Everything comes ready from the server (lib/app-login-view.ts); every change goes through /api/app-login,
 // login addresses through /api/sites. The setup assistant shows the same component.
 import { useEffect, useId, useRef, useState } from 'react';
+import { usePaged } from './ListPager';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { AppLoginView } from '@/lib/app-login-view';
@@ -218,6 +219,7 @@ function People({ v }: { v: AppLoginView }) {
   const { t } = useT();
   const [edit, setEdit] = useState<string | null>(null);
   const [sent, setSent] = useState<Sent | null>(null);
+  const shown = usePaged(v.people, t('appLogin.people'));
   const hosts = new Map(v.apps.map((a) => [a.id, a.host]));
   const cur = v.people.find((p) => p.id === edit) ?? null;
   const open = (id: string) => { setSent(null); setEdit(id); };
@@ -228,7 +230,7 @@ function People({ v }: { v: AppLoginView }) {
         <table className="t stack al-t">
           <thead><tr><th>{t('appLogin.name')}</th><th>{t('appLogin.email')}</th><th>{t('appLogin.mayOpen')}</th><th>{t('appLogin.passkeys')}</th><th>{t('appLogin.status')}</th><th><span className="sr-only">{t('sites.edit')}</span></th></tr></thead>
           <tbody>
-            {v.people.map((p) => (
+            {shown.rows.map((p) => (
               <tr key={p.id}>
                 <td className="al-who"><span className="al-any">{p.name}</span><span className="small faint al-any al-block mono">{p.user}</span></td>
                 <td className="full al-any">{p.email}</td>
@@ -241,6 +243,7 @@ function People({ v }: { v: AppLoginView }) {
           </tbody>
         </table>
       ) : edit ? null : <p className="empty">{t('appLogin.noPeople')}</p>}
+      {shown.bar}
       {sent ? <SentNote s={sent} /> : null}
       {edit ? <PersonForm key={edit} v={v} initial={cur} onSent={setSent} onDone={() => setEdit(null)} />
         : v.people.length < MAX_PEOPLE ? <div><button type="button" className="btn sm" onClick={() => open('+')}>{t('appLogin.addPerson')}</button></div> : null}

@@ -20,6 +20,7 @@ import { deForward } from './parts/forward.de.ts';
 import { deNets } from './parts/nets.de.ts';
 import { deDns } from './parts/dns.de.ts';
 import { deAppLogin } from './parts/applogin.de.ts';
+import { deReport } from './parts/report.de.ts';
 import { deSetup } from './parts/setup.de.ts';
 
 const core = {
@@ -118,4 +119,4 @@ const core = {
   'language.unknown': 'Unbekannte Sprache',
 };
 
-export const de: Record<TKey, string> = { ...core, ...deA, ...deB, ...deC, ...deSites, ...deDemo, ...deNotify, ...deUa, ...deBp, ...deSiteInfo, ...deFailover, ...deBackup, ...deWaf, ...deVulns, ...deDetect, ...deLogin, ...deForward, ...deNets, ...deDns, ...deSetup, ...deAppLogin };
+export const de: Record<TKey, string> = { ...core, ...deA, ...deB, ...deC, ...deSites, ...deDemo, ...deNotify, ...deUa, ...deBp, ...deSiteInfo, ...deFailover, ...deBackup, ...deWaf, ...deVulns, ...deDetect, ...deLogin, ...deForward, ...deNets, ...deDns, ...deSetup, ...deAppLogin, ...deReport };

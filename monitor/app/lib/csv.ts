@@ -13,13 +13,15 @@ export const sepFor = (locale: string): Sep => (locale === 'de' ? ';' : ',');
 export const BOM = '﻿';
 
 const FORMULA = /^[=+\-@\t\r]/;
+/** the same behind a separator: a program that splits at the other one (";" or ",") would start a new cell there */
+const INNER = /([;,\t]\s*)(?=[=+\-@])/g;
 
 /** one cell: null/undefined → empty; text that could start a formula is defused; quoted when it holds the separator,
  *  a quote or a line break. Numbers are written as they are (a negative number stays a number). */
 export function csvCell(v: string | number | null | undefined, sep: Sep): string {
   if (v === null || v === undefined) return '';
   if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '';
-  let s = v;
+  let s = v.replace(INNER, "$1'");
   if (FORMULA.test(s)) s = `'${s}`;
   return s.includes(sep) || /["\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }

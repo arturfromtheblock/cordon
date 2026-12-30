@@ -167,7 +167,7 @@ test('renderSite: webhook path – POST only, own rate zone, no WAF, 503 instead
   const at = L.indexOf('location ~ ^/api/hooks/[^/]+$ {');
   assert.ok(at > 0);
   const b = L.slice(at, L.indexOf('}', at + 2) + 1);
-  for (const l of ['modsecurity off;', 'limit_except POST { deny all; }', 'client_max_body_size 1m;', 'client_body_timeout 30s;',
+  for (const l of ['modsecurity off;', 'if ($request_method = HEAD) { return 200; }', 'limit_except POST HEAD { deny all; }', 'client_max_body_size 1m;', 'client_body_timeout 30s;',
     'proxy_read_timeout 30s;', 'proxy_send_timeout 30s;', 'limit_req zone=cordon_hook_my_app burst=500 nodelay;',
     // senders retry on 5xx and time-outs, a 4xx can end the delivery – the edge's limits answer 503
     'limit_req_status 503;', 'limit_conn_status 503;', 'proxy_pass $app_up;', 'include /etc/nginx/cordon/proxy.conf;']) assert.ok(b.includes(l), l);
@@ -653,7 +653,7 @@ test('additional methods: download paths refuse them, webhook paths stay POST on
   assert.ok(loc(renderSite(s), 'location ~ ^/files/').includes(no));
   assert.equal(renderSite(s).split(no).length, 2);
   for (const x of [{ methods: [] }, { waf: 'off' }, { waf: 'detect' }]) assert.ok(!renderSite({ ...s, ...x }).includes('$request_method ~'), JSON.stringify(x));
-  assert.ok(renderSite(s).includes('limit_except POST { deny all; }'));
+  assert.ok(renderSite(s).includes('limit_except POST HEAD { deny all; }'));
   // the longest possible list: every rule still fits, no id is used twice or reaches the raw-body rules
   const seg = (i) => `/${'a'.repeat(190)}${i}`;
   const all = wafRules(checkSite(build({ ...NO_WAF_X, methods: [...EXTRA_METHODS], wafRawBodyPaths: Array.from({ length: MAX_WAF_PATHS }, (_, i) => `/r${i}${'b'.repeat(180)}`),
