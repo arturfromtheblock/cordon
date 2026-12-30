@@ -4,6 +4,7 @@ import type { enNets } from './nets.en.ts';
 export const deNets: Record<keyof typeof enNets, string> = {
   'nets.title': 'Lokale Netze',
   'nets.lead': 'Adressen aus diesen Netzen zählen als lokal: keine Ratenlimits, keine Bot-Prüfung, und Lockdown, Wartung und Sites mit „Nur aus dem lokalen Netz“ lassen sie durch. Die Art bestimmt den Namen im Dashboard: eigenes Netz oder VPN.',
+  'nets.lead.hosted': 'Auf diesem Server zählt nichts als lokal, bis hier ein VPN eingetragen ist.',
   'nets.foot': 'Alles andere zählt als Internet, auch private Netze; nur der Länderfilter lässt diese immer durch. Docker-Netze, die sich der Proxy mit Anwendungen teilt, sind nie lokal. Was Fail2Ban nie sperrt, ist ein eigenes Feld unter Firewall-Vorgaben.',
   'nets.default': 'Standard',
   'nets.net': 'Netz',
@@ -23,6 +24,7 @@ export const deNets: Record<keyof typeof enNets, string> = {
   'nets.leftOut': 'Nicht lokal, weil Anwendungen es mitbenutzen: {nets}',
   'nets.rest': 'Diese VPN-Präfixe ergeben kein ganzes Netz und entfallen mit dem Speichern der Tabelle: {list}',
   'nets.damaged': 'Die gespeicherte Liste ist beschädigt. Zurzeit ist nur das Subnetz des Proxys lokal. Die Tabelle zeigt den Standard; Speichern repariert die Liste.',
+  'nets.damaged.hosted': 'Die gespeicherte Liste ist beschädigt. Zurzeit ist kein Netz lokal. Die Tabelle zeigt den Standard; Speichern repariert die Liste.',
   'nets.missMe': 'Die eigene Adresse {ip} liegt in keinem dieser Netze. Sie wird dann wie jede andere aus dem Internet behandelt.',
   'nets.missLan': 'Das Subnetz des Proxys {net} ist nicht vollständig in der Liste. Geräte, die darin fehlen, werden dann wie aus dem Internet behandelt.',
   'nets.saveTitle': 'Lokale Netze speichern',
@@ -31,6 +33,7 @@ export const deNets: Record<keyof typeof enNets, string> = {
   'nets.reset': 'Auf Standard zurücksetzen',
   'nets.resetTitle': 'Lokale Netze zurücksetzen?',
   'nets.resetDesc': 'Die Tabelle wird entfernt. Es gelten wieder die privaten Netze und die Werte aus .env.',
+  'nets.resetDesc.hosted': 'Die Tabelle wird entfernt. Es gelten wieder nur die Werte aus .env.',
   'nets.resetDone': 'Zurückgesetzt. Es gilt der Standard.',
   'nets.unavailable': 'Die lokalen Netze sind nicht lesbar ({error}).',
   'nets.err.invalid': 'Eine Adresse oder ein Netz eingeben, z. B. 192.168.1.0/24.',

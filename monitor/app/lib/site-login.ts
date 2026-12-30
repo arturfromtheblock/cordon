@@ -26,7 +26,7 @@ export function coversOf(host: string): string | null {
 export const isUnder = (host: string, covers: string) => host === covers || host.endsWith(`.${covers}`);
 
 export interface LoginAddress { site: string; host: string; covers: string; enabled: boolean }
-interface SiteLike { id: string; enabled: boolean; domains: string[]; kind?: 'login'; login?: SiteLogin | null }
+interface SiteLike { id: string; enabled: boolean; domains: string[]; kind?: 'login' | 'dashboard'; login?: SiteLogin | null }
 
 export function loginAddresses(sites: readonly SiteLike[]): LoginAddress[] {
   return sites.flatMap((s) => {

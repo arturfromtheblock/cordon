@@ -49,7 +49,7 @@ export async function runSoftwareAction(b: Record<string, unknown>, u: { id: num
   const list = await call<SitesReport>(deps.agent, 'GET', AGENT.sites, undefined, t);
   if (!list.ok) return { status: list.status, json: list.json };
   const s = list.data.sites.find((x) => x.id === site);
-  if (!s || s.kind === 'login' || !s.upstream) return bad(t('siteErr.unknownSite'), 404);
+  if (!s || s.kind || !s.upstream) return bad(t('siteErr.unknownSite'), 404);
 
   let data = null;
   if (b.action === 'upload') {

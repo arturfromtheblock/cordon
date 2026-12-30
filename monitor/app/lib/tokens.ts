@@ -88,6 +88,9 @@ export function createReset(d: DatabaseSync, a: { actorId: number; userId: numbe
     // role with "only with a passkey" (lib/passkey-rule.ts): as long as an old passkey exists the new password would be
     // refused, and the usual reason for a reset there is a lost device – the person creates a new one after the link
     d.prepare('DELETE FROM passkeys WHERE user_id = ? AND EXISTS (SELECT 1 FROM roles r WHERE r.id = ? AND r.passkey_only = 1)').run(a.userId, u.role_id);
+    // the dashboard's own domain opens with a passkey alone: whoever holds the old device must not come in there after a reset
+    d.prepare('DELETE FROM passkeys WHERE user_id = ? AND rp IS NOT NULL').run(a.userId);
+    d.prepare('DELETE FROM access_links WHERE user_id = ?').run(a.userId);
     return insertToken(d, 'reset', { email: u.email.toLowerCase(), userId: a.userId, roleId: null, actorId: a.actorId }, now);
   });
 }
@@ -97,6 +100,7 @@ export function createReset(d: DatabaseSync, a: { actorId: number; userId: numbe
 export function setUserPassword(d: DatabaseSync, userId: number, password: string, now: number = Date.now()): void {
   immediate(d, () => {
     d.prepare('UPDATE users SET pw_hash = ?, must_change = 0, updated_at = ? WHERE id = ?').run(hashPassword(password), now, userId);
+    d.prepare('DELETE FROM access_links WHERE user_id = ?').run(userId);
     revokeResets(d, userId);
   });
 }

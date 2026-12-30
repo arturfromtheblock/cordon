@@ -202,7 +202,7 @@ const API = path.join(APP, 'app', 'api');
 const files = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : e.name === 'route.ts' ? [path.join(dir, e.name)] : []));
 const NOT_REFUSED = new Map([
   ['auth/login/route.ts', 'signing in'], ['auth/logout/route.ts', 'signing out'], ['auth/passkey/route.ts', 'passkey sign-in (no passkeys in the demo)'],
-  ['invite/route.ts', 'lib/link-pages.ts refuses'], ['reset/route.ts', 'lib/link-pages.ts refuses'],
+  ['invite/route.ts', 'lib/link-pages.ts refuses'], ['reset/route.ts', 'lib/link-pages.ts refuses'], ['enroll/route.ts', 'refuses itself (isDemo), checked below'],
 ]);
 /** each exported handler's source (comments removed): from its export to the next export */
 function handlers(code: string): { method: string; body: string }[] {
@@ -215,6 +215,7 @@ function handlers(code: string): { method: string; body: string }[] {
   });
 }
 test('every write handler is refused in the demo', () => {
+  assert.match(fs.readFileSync(path.join(API, 'enroll/route.ts'), 'utf8'), /if \(isDemo\(\)\) return fail\(t\('demo\.blocked'\), 403\);/);
   let n = 0;
   for (const f of files(API)) {
     const rel = path.relative(API, f);

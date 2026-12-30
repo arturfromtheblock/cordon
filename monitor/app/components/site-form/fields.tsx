@@ -351,6 +351,12 @@ export function WafExceptionsField({ d, set, err, f }: FP) {
   );
 }
 
+/** the bot check is on, but nginx cannot run it */
+export function BotWarn({ d, botState }: { d: Draft; botState: BotState }) {
+  const { t } = useT();
+  return d.botMode !== 'off' && (botState === 'noModule' || botState === 'noKey') ? <span className="note small" role="status">{t(`sites.botWarn.${botState}`)}</span> : null;
+}
+
 /** user-agent rules (Bans › User agents) and the bot check of this site: heading, help, warnings */
 export function BotIntro({ d, f, botState }: FP & { botState: BotState }) {
   const { t } = useT();
@@ -358,7 +364,7 @@ export function BotIntro({ d, f, botState }: FP & { botState: BotState }) {
     <div className="field" role="group" aria-labelledby={f('bc-l')}>
       <span id={f('bc-l')}>{t('sites.bot')}</span>
       <span className="small faint">{t('sites.botHelp')}</span>
-      {d.botMode !== 'off' && (botState === 'noModule' || botState === 'noKey') ? <span className="note small" role="status">{t(`sites.botWarn.${botState}`)}</span> : null}
+      <BotWarn d={d} botState={botState} />
     </div>
   );
 }

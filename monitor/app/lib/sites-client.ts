@@ -66,8 +66,9 @@ export function publicSitesReport(r: SitesReport, t: Tr, log: (line: string) => 
   return { ...r, sync: r.sync ? t('sites.syncError') : null };
 }
 export type StackValue = string | null | { set: boolean };
-/** sharedNetwork: the dashboard is on nginx's macvlan network – its interface, subnet and gateway follow the edge's */
-export interface StackReport { current: Record<StackKey, StackValue>; pending: Partial<Record<StackKey, StackValue>>; sharedNetwork?: boolean }
+/** sharedNetwork: the dashboard is on nginx's macvlan network – its interface, subnet and gateway follow the edge's; hosted: rented server without a LAN
+ *  (published ports instead of LAN addresses, see stackKeyFits) */
+export interface StackReport { current: Record<StackKey, StackValue>; pending: Partial<Record<StackKey, StackValue>>; sharedNetwork?: boolean; hosted?: boolean }
 export interface AcmeReport { email: string | null; alias: string | null; defaults: { email: string | null; alias: string | null }; dns?: DnsReport }
 
 /** paths of the agent API the monitor uses, with their time limits (a certificate job only starts – it runs on) */

@@ -4,7 +4,10 @@
 import { headers } from 'next/headers';
 import { getT, readLocale } from '@/lib/i18n/server';
 import { makeT } from '@/lib/i18n';
-import { apiUser, stillAllowed } from '@/lib/auth';
+import { apiUser, requestVia, stillAllowed } from '@/lib/auth';
+import { linkDomain } from '@/lib/access';
+import { isHosted } from '@/lib/hosted';
+import { readSitesFile } from '@/lib/sites-view';
 import { audit } from '@/lib/audit';
 import { db, get } from '@/lib/db';
 import { linkFor } from '@/lib/links';
@@ -58,7 +61,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
         // self → self, actor no longer an active admin → not_admin, unknown → not_found, disabled → disabled
         const { token, expiresAt } = createReset(d, { actorId: u.id, userId: id });
         // createReset found the person (else it threw not_found), so target was loaded above
-        const link = linkFor('reset', token, (await headers()).get('host'));
+        const link = linkFor('reset', token, (await headers()).get('host'), linkDomain(await requestVia(), isHosted(), readSitesFile()));
         // the reset mail goes out in the saved language of the person it is for, else in the sender's
         const targetLocale = readLocale(id);
         const { mailed, mailError } = await deliverLink('reset', target!.email, link, { by: u.email, role: roleName(d, target!.role_id), expiresAt }, t, targetLocale ? makeT(targetLocale).t : t);

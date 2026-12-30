@@ -49,11 +49,6 @@ export const enA = {
   'notfound.back': 'Back to the overview',
 
   // sign-in, invitation, reset
-  'login.big': 'Who knocked, who got in, who is shut out.',
-  'login.lead': 'The proxy in front of your application, in one place: requests, WAF hits, bans, and the switch for lockdown.',
-  'login.pointLogs': 'nginx access and error logs',
-  'login.pointWaf': 'ModSecurity hits and Fail2Ban bans',
-  'login.pointControl': 'Lockdown, maintenance and service control',
   'login.title': 'Sign in',
   'login.subPlain': 'Reachable from the internal network only.',
   'login.subTls': 'Reachable from the internal network only, encrypted.',

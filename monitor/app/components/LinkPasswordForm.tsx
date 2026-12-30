@@ -24,9 +24,9 @@ export function LinkPasswordForm({ kind, minLength }: { kind: 'invite' | 'reset'
     try {
       const res = await fetch(`/api/${kind}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, token }) });
       const data = await res.json().catch(() => ({}));
-      return { ok: res.ok, offline: false, data: data as { email?: string; role?: string | null; error?: string } };
+      return { ok: res.ok, offline: false, data: data as { email?: string; role?: string | null; error?: string; enroll?: string } };
     } catch {
-      return { ok: false, offline: true, data: { error: UNREACHABLE } as { email?: string; role?: string | null; error?: string } };
+      return { ok: false, offline: true, data: { error: UNREACHABLE } as { email?: string; role?: string | null; error?: string; enroll?: string } };
     }
   };
 
@@ -61,6 +61,8 @@ export function LinkPasswordForm({ kind, minLength }: { kind: 'invite' | 'reset'
     const { ok, data } = await post({ step: 'accept', password: pw });
     setBusy(false);
     if (!ok) { setError(data.error || t('link.failed')); return; }
+    // under the dashboard's own domain a password opens nothing: on to the page that creates the passkey
+    if (typeof data.enroll === 'string') { window.location.assign(`/enroll#${data.enroll}`); return; }
     router.replace('/');
     router.refresh();
   }

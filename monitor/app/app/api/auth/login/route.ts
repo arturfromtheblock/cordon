@@ -1,5 +1,5 @@
 import { headers } from 'next/headers';
-import { accountJustPaused, checkCredentials, clientIp, createSession, failureDelay, sameOrigin, tooManyFailures } from '@/lib/auth';
+import { accountJustPaused, checkCredentials, clientIp, createSession, failureDelay, requestVia, sameOrigin, tooManyFailures } from '@/lib/auth';
 import { audit } from '@/lib/audit';
 import { getT } from '@/lib/i18n/server';
 
@@ -9,6 +9,8 @@ export async function POST(req: Request) {
   const h = await headers();
   const { t } = await getT(); // not signed in: the browser's language
   if (!sameOrigin(h)) return Response.json({ error: t('err.api.origin') }, { status: 403 });
+  // the dashboard's own domain opens with a passkey only; no password is even looked at there
+  if (await requestVia()) return Response.json({ error: t('err.access.passkeyOnly') }, { status: 403 });
   const body = (await req.json().catch(() => ({}))) as { email?: unknown; password?: unknown };
   const email = typeof body.email === 'string' ? body.email.trim().slice(0, 200) : '';
   const password = typeof body.password === 'string' ? body.password.slice(0, 200) : '';

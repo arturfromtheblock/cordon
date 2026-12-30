@@ -13,7 +13,7 @@ import { demoDetect } from './demo-detect.ts';
 import { demoCertificate } from './demo-cert.ts';
 import { renderGeoPolicy } from './geo-policy.ts';
 import { firstSites } from './demo-agent.ts';
-import { LOGIN_STORED_UPSTREAM, type Site } from './sites.ts';
+import { DASH_STORED_UPSTREAM, LOGIN_STORED_UPSTREAM, type Site } from './sites.ts';
 import { seedDemoVulns } from './demo-vulns.ts';
 import { LOGIN_COUNTRY_KEY } from './login-country.ts';
 import { VULN_ENABLED_KEY } from './vulns-store.ts';
@@ -47,7 +47,7 @@ function writeF2bDb(file: string, bips: Bans['bips']) {
 }
 
 /** as the control agent writes the list: a login address has a target there */
-const storedSites = (sites: Site[]) => sites.map((s) => (s.kind === 'login' ? { ...s, upstream: LOGIN_STORED_UPSTREAM } : s));
+const storedSites = (sites: Site[]) => sites.map((s) => (s.kind === 'login' ? { ...s, upstream: LOGIN_STORED_UPSTREAM } : s.kind === 'dashboard' ? { ...s, upstream: DASH_STORED_UPSTREAM } : s));
 
 /** the invented edge folders; certificates are made when the data is seeded (they carry their own dates) */
 export function writeDemoFiles(dir: string, now: number, bans: Bans, freshCerts = false) {

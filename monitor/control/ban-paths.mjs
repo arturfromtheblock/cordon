@@ -13,7 +13,7 @@
 // It is rendered as an nginx map entry in which every character that is not a letter or digit is written as \xHH –
 // nothing a rule contains can end the quoted string, start a variable or act as a regular expression operator.
 
-export const MAX_BAN_PATHS = 200;
+export const MAX_BAN_PATHS = 400;
 export const BP_PATH_MIN = 2;
 export const BP_PATH_MAX = 100;
 export const BP_NOTE_MAX = 200;

@@ -104,7 +104,10 @@ if [ "$MONITOR" = 1 ]; then
     --key-file /certs/monitor/privkey.pem --fullchain-file /certs/monitor/fullchain.pem \
     --reloadcmd "chmod 600 /certs/monitor/privkey.pem; chmod 644 /certs/monitor/fullchain.pem"
   echo "Certificate for $NAME installed. Restart the dashboard once:  (cd monitor && sudo docker compose restart monitor)"
-  echo "Then open https://$NAME (the name must point to MONITOR_IP in your local DNS)."
+  if [ "$(sed -n 's/^NET_MODE=//p' monitor/.env | tail -n 1)" = hosted ]; then
+    HP=$(sed -n 's/^MONITOR_HTTPS_PORT=//p' monitor/.env | tail -n 1)
+    echo "Then open https://$NAME:${HP:-8443} (the name must point to MONITOR_BIND; with an SSH tunnel to 127.0.0.1, port ${HP:-8443} forwarded)."
+  else echo "Then open https://$NAME (the name must point to MONITOR_IP in your local DNS)."; fi
   exit 0
 fi
 # hand over to nginx (user nginx, UID 101); the watcher in the nginx container reloads.

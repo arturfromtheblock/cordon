@@ -67,6 +67,9 @@ services:
       # HTTP/2 for the image's own http context; every HTTPS server sets it itself. Needs nginx 1.30.7 / 1.31.9 or newer
       # (CVE-2026-123007, CVE-2026-123633) – nginx/Dockerfile refuses an older base image
       HTTP2: "on"
+      # connections per worker process (default of the image: 1024): idle connections must not use them up so quickly. Every
+      # connection may need a second one to the application, hence the limit for open files below
+      WORKER_CONNECTIONS: "4096"
       # ingest host for POS agents (optional, see nginx/ingest/ingest.conf.template) – empty = disabled
       INGEST_DOMAIN: ${INGEST_DOMAIN:-}
       INGEST_PROXY_TOKEN: ${INGEST_PROXY_TOKEN:-}
@@ -96,6 +99,10 @@ services:
       - ./data/sitecerts:/etc/nginx/sitecerts:ro
       # socket of the sign-in service (empty while it is off)
       - ./data/login/run:/run/cordon-login:ro
+      # socket of the dashboard, used while it has a domain of its own (Settings › Access)
+      - ./data/dashboard/run:/run/cordon-dashboard:ro
+    ulimits:
+      nofile: { soft: 16384, hard: 16384 }
     networks:
       cordon: {}
       lan:

@@ -26,12 +26,15 @@ import { parseUpload } from './lockfile.mjs';
 import { noRoutes, readRoutes } from './routes.mjs';
 import { checkUaRules, renderUaRules } from './ua-rules.mjs';
 import { checkBanPaths, defaultBanPaths, renderBanPaths, storedBanPaths } from './ban-paths.mjs';
+import { checkFront, checkRanges, defaultFront, frontNets, renderFront, storedFront } from './front.mjs';
+import { attackOn, checkMinutes, checkProtect, defaultProtect, DROP_CONTAINER, dropFigures, dropNow, dropSpec, keepList, openHooks, startAttack, stopAttack, storedProtect } from './protect.mjs';
 import { BOT_COUNTS, checkDetect, defaultDetect, renderBotList, siteDetect, storedDetect, withPaths } from './detect.mjs';
 import { appliedState, checkLocalNets, parseLocalNets, renderLocalNets } from './local-nets.mjs';
 import { HOOK_SCRIPT, SECURE_CMD, SYNC_SCRIPT, USE_CMD, dnsRefused, domainArgs, formatDns, isProvider, maskSecrets, nextDns, parseDns, parseUse, planOf, publicDns, secretsOf, syncEnv, withoutAccess } from './dns-providers.mjs';
 import { checkLoginSites, createLogin, loginErr } from './login.mjs';
 import { loginAddresses } from './site-login.mjs';
-import { storedSites, checkSite, checkStack, checkStackMerged, checkStackValue, checkIngestToken, emailOk as emailRule, normHost, normUpstream, renderEnvAllow, renderIngest, renderSite, siteErr, STACK_KEYS } from './sites.mjs';
+import { createDevices } from './devices.mjs';
+import { storedSites, checkSite, checkStack, checkStackMerged, checkStackValue, checkIngestToken, emailOk as emailRule, normHost, normUpstream, renderEnvAllow, renderIngest, renderSite, siteErr, stackKeyFits, STACK_KEYS } from './sites.mjs';
 
 const PORT = Number(process.env.PORT || 7070);
 const TOKEN = process.env.CONTROL_TOKEN || '';
@@ -474,6 +477,156 @@ function detectSyncFailed(e) {
   if (e.message === detectSyncError) return;
   detectSyncError = e.message;
   log(`ERROR detection: list not applied, tried again every minute – ${e.message}`);
+}
+
+// ── Attack protection (control/protect.json) ──────────────────────────────────────────────────────────────────────
+// The attack mode stands in the site files (renderAll → renderSite with `attack`), so switching it writes, tests and – when
+// nginx rejects it – puts them back like every other change. It ends by itself (`until`), also when the dashboard is gone.
+// The early drop runs in a container of its own (nginx/scripts/drop.py), which exists only while it is switched on;
+// control/drop.txt says "on" and is written again every minute, so without this agent it stops within ten minutes.
+const PROTECT_JSON = path.join(CONTROL_DIR, 'protect.json');
+const DROP_TXT = path.join(CONTROL_DIR, 'drop.txt');
+const DROP_KEEP = path.join(CONTROL_DIR, 'drop-keep.txt');
+const protectJson = (p) => JSON.stringify({ version: 1, ...p }, null, 2) + '\n';
+async function getProtect() {
+  const t = await readRegular(PROTECT_JSON);
+  return t === null ? defaultProtect() : storedProtect(JSON.parse(t));
+}
+let protectProblem = null;
+/** for rendering the sites: an unreadable protect.json means no attack mode, it must not stop a site from being served */
+async function protectLenient() {
+  try { const p = await getProtect(); protectProblem = null; return p; } catch (e) {
+    if (protectProblem !== e.message) log(`ERROR attack protection: protect.json cannot be used (${e.message}) – switched off`);
+    protectProblem = e.message;
+    return defaultProtect();
+  }
+}
+/** protect.json and the site files in one go */
+async function putProtect(p, meta) {
+  const sites = await siteList();
+  if (sites) await applySites(sites, { quiet: true, meta, protect: p, extra: [{ file: PROTECT_JSON, content: protectJson(p) }] });
+  else await writeAtomic(PROTECT_JSON, protectJson(p));
+  await syncDrop(p, sites);
+}
+let dropState = { running: false, error: null };
+/** brings the container that drops, its switch and the list of addresses to keep in line with the setting. A failure is
+ *  kept for the dashboard and tried again every minute; nginx closes banned addresses itself in any case. */
+async function syncDrop(p, sites, front = null) {
+  let c;
+  try {
+    c = await docker('GET', `/containers/${DROP_CONTAINER}/json`, undefined, { timeout: 10000 }).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+    const remove = async () => { await docker('POST', `/containers/${DROP_CONTAINER}/stop?t=10`).catch(() => {}); await docker('DELETE', `/containers/${DROP_CONTAINER}?force=true`).catch((e) => { if (e.status !== 404) throw e; }); };
+    if (c && c.Config?.Labels?.['cordon.role'] !== 'drop') c = null; // not ours: left alone (creating one fails with a message)
+    if (p.drop === 'off') {
+      if (c || (await readRegular(DROP_TXT)) !== null) { await writeAtomic(DROP_TXT, 'off\n'); if (c) await remove(); await fs.rm(DROP_TXT, { force: true }); await fs.rm(DROP_KEEP, { force: true }); log('early drop: off'); }
+      dropState = { running: false, error: null };
+      return;
+    }
+    const nginx = await inspectContainer(NGINX);
+    const f = front ?? await getFront(); // unreadable: nothing is dropped, rather than everybody behind the service
+    await writeAtomic(DROP_KEEP, keepList(sites, nginx?.HostConfig?.Dns, f.enabled ? frontNets(f) : []).join('\n') + '\n');
+    await writeAtomic(DROP_TXT, dropNow(p, sites, Date.now()) ? 'on\n' : 'off\n'); // a new file each time: its age is the sign of life
+    if (!nginx?.State?.Running) { if (c) await remove(); dropState = { running: false, error: 'nginx' }; return; }
+    const spec = dropSpec(nginx, await inspectContainer(F2B), process.env.APP_VERSION || 'dev');
+    if (!spec) throw new Error('the containers of nginx and Fail2Ban do not look as expected');
+    if (!c?.State?.Running || c.Config?.Labels?.['cordon.for'] !== spec.Labels['cordon.for']) {
+      if (c) await remove();
+      await docker('POST', `/containers/create?name=${DROP_CONTAINER}`, spec);
+      await docker('POST', `/containers/${DROP_CONTAINER}/start`);
+      log('early drop: container started');
+    }
+    dropState = { running: true, error: null };
+  } catch (e) {
+    if (dropState.error !== e.message) log(`ERROR early drop: ${e.message} – tried again every minute`);
+    dropState = { running: false, error: e.message };
+  }
+}
+async function protectView() {
+  const p = await getProtect();
+  const now = Date.now();
+  const sites = await siteList().catch(() => null);
+  let figures = null, running = false;
+  if (p.drop !== 'off') {
+    const c = await inspectContainer(DROP_CONTAINER);
+    running = !!c?.State?.Running && c.Config?.Labels?.['cordon.role'] === 'drop';
+    if (running) figures = dropFigures(demux(await docker('GET', `/containers/${DROP_CONTAINER}/logs?stdout=1&stderr=1&tail=100`, undefined, { raw: true, timeout: 5000, maxBytes: 65536 }).catch(() => Buffer.alloc(0))));
+  }
+  return { auto: p.auto, perMinute: p.perMinute, skipSites: p.skipSites, drop: p.drop, updated: p.updated, updatedBy: p.updatedBy,
+    attack: attackOn(p, now) ? p.attack : null, pausedUntil: p.pausedUntil && Date.parse(p.pausedUntil) > now ? p.pausedUntil : null,
+    dropping: { on: dropNow(p, sites, now), running, failed: p.drop !== 'off' && !running, held: p.drop === 'always' && openHooks(sites), figures } };
+}
+async function saveProtect(raw, meta) {
+  const set = checkProtect(raw);
+  // an unreadable file is replaced: saving again is the way out of it
+  const cur = await getProtect().catch(() => defaultProtect());
+  const next = { ...cur, ...set, pausedUntil: set.auto ? cur.pausedUntil : null, updated: new Date().toISOString(), updatedBy: meta.by || null };
+  await putProtect(next, meta);
+  log(`attack protection: automatic ${set.auto ? `from ${set.perMinute} requests a minute` : 'off'}, early drop ${set.drop}, ${set.skipSites.length} sites left out`, by(meta));
+  return protectView();
+}
+async function switchAttack(body, meta) {
+  if (typeof body.on !== 'boolean' || (body.auto !== undefined && typeof body.auto !== 'boolean')) throw Object.assign(new Error('Invalid setting'), { status: 422, protect: true });
+  const p = await getProtect(), now = Date.now(), was = attackOn(p, now);
+  const next = body.on ? startAttack(p, { minutes: checkMinutes(body.minutes), auto: body.auto === true, by: meta.by || null }, now) : stopAttack(p, now);
+  if (next !== p) await putProtect(next, meta);
+  const is = attackOn(next, now);
+  if (is !== was) log(`attack mode ${is ? 'on' : 'off'}${is && next.attack.auto ? ' (automatic)' : ''}`, by(meta));
+  return { ...(await protectView()), switched: is !== was };
+}
+/** every minute and after a start: the attack mode ends when its time is up; the container and its switch follow */
+async function syncProtect() {
+  const p = await protectLenient();
+  if (p.attack && !attackOn(p, Date.now())) {
+    await putProtect({ ...p, attack: null }, { by: null });
+    log('attack mode off – its time is up');
+    return;
+  }
+  await syncDrop(p, await siteList().catch(() => null));
+}
+let protectSyncError = null;
+const protectTick = () => serial(syncProtect).then(() => { protectSyncError = null; }, (e) => {
+  if (e.message !== protectSyncError) log(`ERROR attack protection: ${e.message} – tried again every minute`);
+  protectSyncError = e.message;
+});
+
+// ── Protection service in front (control/front.json → control/sites/_front.conf and the site files) ────────────────
+const FRONT_JSON = path.join(CONTROL_DIR, 'front.json');
+const FRONT_CONF = path.join(CONTROL_DIR, 'sites', '_front.conf');
+const frontJson = (f) => JSON.stringify({ version: 1, ...f }, null, 2) + '\n';
+async function getFront() {
+  const t = await readRegular(FRONT_JSON);
+  if (t === null) return defaultFront();
+  // not "off": without the setting every visitor behind the service would share its addresses, and those would be banned.
+  // So nothing is rendered any more, nginx keeps what it has, until the setting is saved again
+  try { return storedFront(JSON.parse(t)); } catch (e) {
+    throw Object.assign(pubErr(409, 'The setting of the protection service in front is damaged – save it again (Settings › System)'), { detail: e.message });
+  }
+}
+async function putFront(f, meta) {
+  const sites = await siteList();
+  if (sites) await applySites(sites, { quiet: true, meta, front: f, extra: [{ file: FRONT_JSON, content: frontJson(f) }] });
+  else await writeAtomic(FRONT_JSON, frontJson(f));
+  await syncDrop(await protectLenient(), sites, f);
+}
+async function frontView() {
+  const f = await getFront();
+  return { ...f, inForce: frontNets(f) };
+}
+async function saveFront(raw, meta) {
+  const set = checkFront(raw);
+  const cur = await getFront().catch(() => defaultFront()); // saving again is the way out of a damaged file
+  await putFront({ ...cur, ...set, updated: new Date().toISOString(), updatedBy: meta.by || null }, meta);
+  log(`protection service in front: ${set.enabled ? `on (${set.provider}), ${set.only.length} sites only through it` : 'off'}`, by(meta));
+  return frontView();
+}
+/** newer networks of Cloudflare, brought by the dashboard once a day */
+async function saveRanges(raw, meta) {
+  const f = await getFront(), was = [...(f.ranges ?? frontNets({ ...f, provider: 'cloudflare' }))].sort();
+  const ranges = checkRanges(raw.nets, was);
+  if (ranges.join() === was.join()) return { changed: false };
+  await putFront({ ...f, ranges, rangesAt: new Date().toISOString() }, meta);
+  log(`protection service in front: ${ranges.length} networks (before: ${was.length})`, by(meta));
+  return { changed: true, before: was.length, now: ranges.length };
 }
 
 // ── Bot check: the key nginx signs tasks and cookies with (control/botcheck.key) ──────────────────────────────
@@ -1134,6 +1287,8 @@ const LAN_NETWORK = process.env.LAN_NETWORK || 'cordon-lan';
 const MONITOR_LAN_NETWORK = process.env.MONITOR_LAN_NETWORK || 'cordon-monitor-lan';
 const IPV4 = /^(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 const ENV_MONITOR_IP = IPV4.test(process.env.MONITOR_IP || '') ? process.env.MONITOR_IP : '';
+// rented server without a LAN: ports are published instead of addresses in the LAN (docker-compose.hosted.yml)
+const HOSTED = process.env.NET_MODE === 'hosted';
 const ENV_MONITOR_HOSTNAME = normHost(process.env.MONITOR_HOSTNAME || '') || '';
 // fallbacks written by the nginx entrypoint (stack without the monitor, or before anything was rendered here)
 const FALLBACK_SITE = '/etc/nginx/conf.d/zz-env-site.conf';
@@ -1530,7 +1685,8 @@ async function edgeIp() {
   return edgeIpCache.ip;
 }
 async function siteCtx() {
-  return { edgeIp: (await edgeIp()) || undefined, monitorIp: ENV_MONITOR_IP || undefined, monitorHostname: ENV_MONITOR_HOSTNAME || undefined };
+  const bind = HOSTED ? envOf(await inspectContainer(MONITOR_CONTAINER)).MONITOR_BIND : null;
+  return { edgeIp: (await edgeIp()) || undefined, monitorIp: ENV_MONITOR_IP || undefined, monitorBind: bind || undefined, monitorHostname: ENV_MONITOR_HOSTNAME || undefined };
 }
 
 // ── sites.json ──
@@ -1633,14 +1789,22 @@ async function ingestState(id, over = new Map()) {
   return { files, token: token !== null, tokenValue: token, complete };
 }
 /** desired derived files for a checked site list. `over`: files about to be written (path → content | null). */
-async function renderAll(sites, over = new Map(), detect = null) {
+async function renderAll(sites, over = new Map(), detect = null, protect = null, front = null) {
   const files = new Map();
   const active = new Set();
   const d = detect ?? await detectLenient(sites);
   const logins = loginAddresses(sites);
+  // device certificates: without the certificate of their authority nginx would refuse its whole configuration, so the
+  // address of the dashboard then stays closed and every other site is served
+  const asksDevice = sites.some((s) => s.enabled && s.deviceCert);
+  const canAsk = asksDevice && (await devices.publish()), serials = canAsk ? await devices.serials() : [];
+  const p = protect ?? await protectLenient();
+  const attack = attackOn(p, Date.now());
+  const f = front ?? await getFront();
   for (const s of sites) {
-    if (!s.enabled) continue;
-    files.set(path.join(SITES_DIR, `${s.id}.conf`), renderSite(s, { ownCert: s.cert === 'own' && (await hasOwnCert(s)), detect: d && siteDetect(d, s.id), logins }));
+    if (!s.enabled || (s.deviceCert && !canAsk)) continue;
+    files.set(path.join(SITES_DIR, `${s.id}.conf`), renderSite(s, { ownCert: s.cert === 'own' && (await hasOwnCert(s)), detect: d && siteDetect(d, s.id), logins, devices: serials, attack: attack && !p.skipSites.includes(s.id),
+      front: !f.enabled ? null : f.only.includes(s.id) ? 'only' : 'on' }));
     if (s.ingest?.enabled) {
       const st = await ingestState(s.id, over);
       if (!st.complete) continue;
@@ -1650,6 +1814,8 @@ async function renderAll(sites, over = new Map(), detect = null) {
       active.add(s.id);
     }
   }
+  // only next to a site: alone it would keep the fallback site of the .env from being rendered
+  if (f.enabled && files.size) files.set(FRONT_CONF, renderFront(f, sites));
   return { files, active };
 }
 // keyed: the set includes ingest.conf (proxy token) and .hash is readable by the monitor – a plain hash would let a
@@ -1720,9 +1886,9 @@ async function restartNginx(reason) {
  * and when a fallback was removed while nothing had been rendered before, nginx is restarted (the entrypoint renders
  * the fallback again). Must run inside serial().
  */
-async function applySites(sites, { extra = [], quiet = false, meta = {}, detect = null } = {}) {
+async function applySites(sites, { extra = [], quiet = false, meta = {}, detect = null, protect = null, front = null } = {}) {
   const over = new Map(extra.filter((e) => e.ingestOf).map((e) => [e.file, e.content]));
-  const { files, active } = await renderAll(sites, over, detect);
+  const { files, active } = await renderAll(sites, over, detect, protect, front);
   const hash = hashOf(files);
   const disk = await renderedOnDisk();
   const prevActive = new Set(disk.ingest.filter((f) => f.endsWith('/ingest.conf')).map((f) => path.basename(path.dirname(f))));
@@ -1733,7 +1899,7 @@ async function applySites(sites, { extra = [], quiet = false, meta = {}, detect 
     // a certificate/key of an ingest host that is (or was) live needs a reload; the token reaches nginx via ingest.conf
     const pem = e.ingestOf && path.basename(e.file) !== TOKEN_FILE;
     const nginx = !!e.nginx || !!pem && (active.has(e.ingestOf) || prevActive.has(e.ingestOf));
-    plan.set(e.file, { content: e.content, mode: e.mode ?? 0o644, nginx, rank: e.file === SITES_FILE || e.file === DETECT_JSON ? 8 : 0 });
+    plan.set(e.file, { content: e.content, mode: e.mode ?? 0o644, nginx, rank: e.file === SITES_FILE || e.file === DETECT_JSON || e.file === PROTECT_JSON || e.file === FRONT_JSON ? 8 : 0 });
   }
   plan.set(SITES_HASH, { content: `${hash}\n`, mode: 0o644, nginx: false, rank: 9 });
   // folders and targets: plain folders and regular files only (readRegular refuses links and FIFOs)
@@ -1914,6 +2080,8 @@ async function saveSite(raw, isNew, meta) {
   const checked = checkList(next, ctx);
   await loginGuard(list, checked);
   const i = idx >= 0 ? idx : checked.length - 1;
+  // asking for a certificate nobody has would only lock everybody out of this address
+  if (checked[i].deviceCert && list[idx]?.deviceCert !== true && !(await devices.serials()).length) throw siteErr('deviceCert', 'Create a device certificate first');
   // the same settings again: keep the stored date and author, so nothing changes on disk
   if (idx >= 0) { try { const old = checkSite(list[idx], [], ctx); if (sameSite(old, checked[i])) checked[i] = { ...checked[i], updated: old.updated, updatedBy: old.updatedBy }; } catch {} }
   const r = await applySites(checked, { extra: [{ file: SITES_FILE, content: sitesJson(checked) }], meta }).catch((e) => ({ error: e }));
@@ -2458,7 +2626,9 @@ async function stackCurrent() {
   }
   if (f2b) cur.F2B_IGNORE_IP = shown(envOf(f2b).F2B_IGNORE_IP);
   if (mon) {
-    cur.MONITOR_HOSTNAME = shown(envOf(mon).MONITOR_HOSTNAME) ?? '';
+    const env = envOf(mon);
+    cur.MONITOR_HOSTNAME = shown(env.MONITOR_HOSTNAME) ?? '';
+    if (HOSTED) for (const k of ['MONITOR_BIND', 'MONITOR_PORT', 'MONITOR_HTTPS_PORT']) cur[k] = shown(env[k]);
     const lan = await lanOf(mon, MONITOR_LAN_NETWORK).catch(() => null);
     if (lan) Object.assign(cur, { MONITOR_IP: shown(lan.ip), MONITOR_SUBNET: shown(lan.subnet), MONITOR_GATEWAY: shown(lan.gateway), MONITOR_PARENT: shown(lan.parent) });
   }
@@ -2488,7 +2658,7 @@ async function sharedNetwork() {
   return isObj(mon?.NetworkSettings?.Networks) && Object.hasOwn(mon.NetworkSettings.Networks, LAN_NETWORK);
 }
 async function getStack() {
-  return { current: await stackCurrent(), pending: masked(await readPending()), sharedNetwork: await sharedNetwork() };
+  return { current: await stackCurrent(), pending: masked(await readPending()), sharedNetwork: await sharedNetwork(), hosted: HOSTED };
 }
 async function setStack(values, meta, { switchLogin = false } = {}) {
   if (!isObj(values)) throw siteErr('stack', 'Values missing');
@@ -2498,6 +2668,7 @@ async function setStack(values, meta, { switchLogin = false } = {}) {
   const drop = [], upd = {};
   for (const [k, v] of Object.entries(values)) {
     if (!Object.hasOwn(STACK_KEYS, k)) throw siteErr(k, 'Unknown setting');
+    if (v !== null && !stackKeyFits(k, HOSTED)) throw siteErr(k, 'This setting does not exist in this kind of installation');
     if (v === null) drop.push(k); else upd[k] = v;
   }
   const next = { ...pending };
@@ -2548,6 +2719,29 @@ async function loginGuard(before, after) {
 /** after a change of the sites: addresses and host names of the people follow. The site is saved either way – what fails here is
  *  shown on the page of the service and tried again every minute */
 const loginFollow = (sites) => login.sync(sites).catch(() => {});
+
+// ── Device certificates for the dashboard's own address (devices.mjs) ──
+const devices = createDevices({ dir: AGENT_DIR, controlDir: CONTROL_DIR, readRegular, writeAtomic });
+/** nginx follows the list only while the address asks for certificates */
+async function devicesFollow(meta) {
+  const list = await readSitesRaw();
+  if (!list?.some((s) => s?.kind === 'dashboard' && s.deviceCert === true && s.enabled === true)) return;
+  await applySites(checkList(list, await siteCtx()), { meta });
+}
+async function addDevice(b, meta) {
+  const r = await devices.add({ name: b.name, by: meta.by });
+  try { await devicesFollow(meta); } catch (e) { await devices.remove(r.device.serial); throw e; }
+  log(`device certificate created for "${r.device.name}"`, by(meta));
+  return r;
+}
+/** off the list first: if nginx cannot be told now, the sync of the sites does it within a minute */
+async function removeDevice(b, meta) {
+  const d = await devices.remove(b.serial);
+  if (!d) throw pubErr(404, 'Unknown device');
+  log(`device certificate of "${d.name}" removed`, by(meta));
+  await devicesFollow(meta);
+  return { removed: d.name };
+}
 
 // ── HTTP ──────────────────────────────────────────────────────
 function authorized(req) {
@@ -2615,6 +2809,9 @@ const SITE_ROUTES = {
   'POST /local-nets': (b, m) => serial(() => { if (b.reset !== true && !Array.isArray(b.nets)) throw siteErr('nets', 'Networks are not a list'); return setLocalNets(b.reset === true ? null : b.nets, m); }),
   'POST /logs/rotate': (b, m) => serial(() => logsRun('rotate', m)),
   'POST /logs/purge': (b, m) => serial(() => logsRun('purge', m)),
+  'GET /devices': async () => ({ devices: await devices.list() }),
+  'POST /devices/add': (b, m) => serial(() => addDevice(b, m)),
+  'POST /devices/remove': (b, m) => serial(() => removeDevice(b, m)),
   'GET /login': () => login.view(),
   'POST /login/on': (b, m) => serial(() => login.setOn(b.on, m)),
   'POST /login/settings': (b, m) => serial(() => login.setSettings(b, m)),
@@ -2631,7 +2828,7 @@ const server = http.createServer(async (req, res) => {
   try {
     // larger bodies: the allowlist (up to 100 entries with notes), ingest PEM files (4 × 64 KB), one site, the user-agent
     // rules (up to 200 with notes)
-    const LIMITS = { '/allowlist': 262144, '/sites/ingest-files': 262144, '/sites/save': 65536, '/ua-rules': 131072, '/ban-paths': 131072, '/detect': 65536, '/local-nets': 65536, '/software/lock': 20 * 1024 * 1024 };
+    const LIMITS = { '/allowlist': 262144, '/sites/ingest-files': 262144, '/sites/save': 65536, '/ua-rules': 131072, '/ban-paths': 262144, '/detect': 65536, '/front': 65536, '/front/ranges': 65536, '/local-nets': 65536, '/software/lock': 20 * 1024 * 1024 };
     const body = req.method === 'POST' ? await readBody(req, LIMITS[url.pathname] ?? 16384) : {};
     const src = body.meta && typeof body.meta === 'object' ? body.meta : body;
     // free text from the dashboard: control and format characters become spaces, so it cannot start a fake line in
@@ -2768,6 +2965,26 @@ const server = http.createServer(async (req, res) => {
         return send(res, 500, { error: req.method === 'GET' ? 'Detection settings could not be read' : 'Not applied – check the agent log' });
       }
     }
+    if ((url.pathname === '/protect' && (req.method === 'GET' || req.method === 'POST')) || (url.pathname === '/protect/attack' && req.method === 'POST')) {
+      try {
+        if (req.method === 'GET') return send(res, 200, await serial(protectView));
+        return send(res, 200, { ok: true, ...(await serial(() => (url.pathname === '/protect' ? saveProtect(body, meta) : switchAttack(body, meta)))) });
+      } catch (e) {
+        if (e.protect || e.public) { log(`attack protection: ${e.message}`, by(meta)); return send(res, e.status, { error: e.message }); }
+        log('attack protection error:', e.message);
+        return send(res, 500, { error: req.method === 'GET' ? 'Attack protection could not be read' : 'Not applied – check the agent log' });
+      }
+    }
+    if ((url.pathname === '/front' && (req.method === 'GET' || req.method === 'POST')) || (url.pathname === '/front/ranges' && req.method === 'POST')) {
+      try {
+        if (req.method === 'GET') return send(res, 200, await serial(frontView));
+        return send(res, 200, { ok: true, ...(await serial(() => (url.pathname === '/front' ? saveFront(body, meta) : saveRanges(body, meta)))) });
+      } catch (e) {
+        if (e.front || e.public) { log(`protection service in front: ${e.message}${e.detail ? ` (${e.detail})` : ''}`, by(meta)); return send(res, e.status, { error: e.message }); }
+        log('protection service in front, error:', e.message);
+        return send(res, 500, { error: req.method === 'GET' ? 'The setting could not be read' : 'Not applied – check the agent log' });
+      }
+    }
     if (req.method === 'GET' && url.pathname === '/botcheck') return send(res, 200, await botState());
     if (req.method === 'POST' && url.pathname === '/botcheck/reset') {
       try {
@@ -2839,6 +3056,8 @@ const sitesTick = () => serial(syncSites).catch(sitesSyncFailed).then(() => seri
 await loadJobs();
 if (certJobs.some((j) => j.error === 'Interrupted (agent restarted)')) await saveJobs();
 serial(syncDetect).catch(detectSyncFailed);
+protectTick();
+setInterval(protectTick, SITES_TICK_MS).unref();
 setTimeout(sitesTick, Math.min(3000, SITES_TICK_MS)).unref();
 setInterval(sitesTick, SITES_TICK_MS).unref();
 // app sign-in: a password somebody set through the service is taken over within seconds, everything else every minute

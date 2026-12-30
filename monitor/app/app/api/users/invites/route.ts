@@ -1,6 +1,9 @@
 // Invitations: create (link, optionally by e-mail) and revoke. Admin only, password every time.
 import { headers } from 'next/headers';
-import { apiUser, stillAllowed } from '@/lib/auth';
+import { apiUser, requestVia, stillAllowed } from '@/lib/auth';
+import { linkDomain } from '@/lib/access';
+import { isHosted } from '@/lib/hosted';
+import { readSitesFile } from '@/lib/sites-view';
 import { audit } from '@/lib/audit';
 import { db } from '@/lib/db';
 import { linkFor } from '@/lib/links';
@@ -26,7 +29,7 @@ export async function POST(req: Request) {
   if (refused) return refused;
   try {
     const { token, expiresAt } = createInvite(db(), { actorId: u.id, email, roleId });
-    const link = linkFor('invite', token, (await headers()).get('host'));
+    const link = linkFor('invite', token, (await headers()).get('host'), linkDomain(await requestVia(), isHosted(), readSitesFile()));
     const role = roleName(db(), roleId);
     const { mailed, mailError } = await deliverLink('invite', email, link, { by: u.email, role, expiresAt }, t); // the invitation is written in the sender's language
     audit(u.email, label, email, null, true, mailError ?? null);

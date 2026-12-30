@@ -14,7 +14,7 @@ import type { FallbackSite } from '@/lib/sites-client';
 import type { LoginHint } from './site-form/fields';
 import { StepUpButton, StepUpDialog, send, useStepUpSkip } from './StepUp';
 
-export function OwnAddress({ value }: { value: string[] }) {
+export function OwnAddress({ value, hosted }: { value: string[]; hosted: boolean }) {
   const { t } = useT();
   const router = useRouter();
   const uid = useId();
@@ -35,7 +35,7 @@ export function OwnAddress({ value }: { value: string[] }) {
   return (
     <section className="card" aria-labelledby={`${uid}-h`}>
       <h3 id={`${uid}-h`}>{t('setup.own.title')}</h3>
-      <p className="muted small">{t('setup.own.text')}</p>
+      <p className="muted small">{t(hosted ? 'setup.own.text.hosted' : 'setup.own.text')}</p>
       <div className="field">
         <label htmlFor={`${uid}-own`}>{t('setup.own.label')}</label>
         <input id={`${uid}-own`} className="input sm mono" value={own} maxLength={500} placeholder="203.0.113.10" autoComplete="off" autoCapitalize="off" spellCheck={false}

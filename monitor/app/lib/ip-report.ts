@@ -67,6 +67,27 @@ export const ipBanCount = (d: DatabaseSync, ip: string, from = 0) => count(d, `S
 export const ipBans = (d: DatabaseSync, ip: string, s: Slice, from = 0) => many<BanRow>(d,
   `SELECT id, ts, jail, action ${BANS} ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?`, ip, from, s.limit, s.offset ?? 0);
 
+export interface HourCount { ts: number; n: number; stopped: number }
+/** requests per hour (start of the hour in ms) */
+export const ipHours = (d: DatabaseSync, ip: string, from = 0) => many<HourCount>(d,
+  `SELECT CAST(ts / 3600000 AS INTEGER) * 3600000 AS ts, COUNT(*) AS n, SUM(${REJECTED} OR ${BLOCKED_403}) AS stopped FROM requests WHERE ip = ? AND ts >= ? GROUP BY 1 ORDER BY 1`, ip, from);
+export interface RuleRow { rule_id: string; msg: string | null; n: number; blocked: number; last: number }
+export const ipRules = (d: DatabaseSync, ip: string, from = 0) => many<RuleRow>(d,
+  `SELECT rule_id, MAX(msg) AS msg, COUNT(*) AS n, SUM(COALESCE(http_code, 0) = 403) AS blocked, MAX(ts) AS last ${WAF} GROUP BY rule_id ORDER BY n DESC, rule_id`, ip, from);
+export type IpSums = Pick<IpReport, 'total' | 'rejected' | 'blocked' | 'passed' | 'errors' | 'bytes' | 'first' | 'last'>;
+export const ipSums = (d: DatabaseSync, ip: string, from = 0) => ({ ...d.prepare(
+  `SELECT COUNT(*) AS total, COALESCE(SUM(${REJECTED}), 0) AS rejected, COALESCE(SUM(${BLOCKED_403}), 0) AS blocked, COALESCE(SUM(status < 400), 0) AS passed,
+     COALESCE(SUM(status >= 500), 0) AS errors, COALESCE(SUM(bytes), 0) AS bytes, MIN(ts) AS first, MAX(ts) AS last FROM requests WHERE ip = ? AND ts >= ?`).get(ip, from) }) as unknown as IpSums;
+export const ipBanned = (d: DatabaseSync, ip: string, from = 0) => count(d, "SELECT COUNT(*) AS n FROM f2b_events WHERE ip = ? AND ts >= ? AND action = 'ban'", ip, from);
+/** requests by one column (host, method, status), the most frequent first */
+export const ipGroup = <R>(d: DatabaseSync, ip: string, col: 'host' | 'method' | 'status', from = 0) => many<R>(d,
+  `SELECT ${col}, COUNT(*) AS n FROM requests WHERE ip = ? AND ts >= ? AND ${col} IS NOT NULL AND ${col} <> '' GROUP BY ${col} ORDER BY n DESC, ${col} LIMIT 50`, ip, from);
+/** the action log about this address – only for people who may read the action log; targets are the address itself,
+ *  "address/32 …" (allowlist) or "address …" */
+export const ipActions = (d: DatabaseSync, ip: string, from = 0) => many<ActionRow>(d,
+  "SELECT id, ts, actor, action, target, reason, ok FROM audit WHERE ts >= ? AND (target = ? OR substr(target, 1, ?) IN (?, ?)) ORDER BY ts DESC, id DESC LIMIT ?",
+  from, ip, ip.length + 1, `${ip}/`, `${ip} `, REPORT_MAX.actions);
+
 // ── the report ──
 
 export interface IpReport {
@@ -74,13 +95,13 @@ export interface IpReport {
   total: number; rejected: number; blocked: number; passed: number; errors: number; bytes: number;
   first: number | null; last: number | null;
   /** requests per hour (start of the hour in ms); the page adds them up to days in its time zone */
-  hours: { ts: number; n: number; stopped: number }[];
+  hours: HourCount[];
   hosts: { host: string; n: number }[];
   methods: { method: string; n: number }[];
   statuses: { status: number; n: number }[];
   paths: PathRow[]; pathTotal: number;
   uas: UaRow[]; uaTotal: number;
-  rules: { rule_id: string; msg: string | null; n: number; blocked: number; last: number }[];
+  rules: RuleRow[];
   waf: WafRow[]; wafTotal: number;
   /** bans and unbans; `banned` counts the bans alone */
   bans: BanRow[]; banTotal: number; banned: number;
@@ -90,25 +111,18 @@ export interface IpReport {
 
 /** `actions`: also the action log about this address – only for people who may read the action log */
 export function ipReport(d: DatabaseSync, ip: string, from: number, opts: { actions: boolean }): IpReport {
-  const s = { ...d.prepare(
-    `SELECT COUNT(*) AS total, COALESCE(SUM(${REJECTED}), 0) AS rejected, COALESCE(SUM(${BLOCKED_403}), 0) AS blocked, COALESCE(SUM(status < 400), 0) AS passed,
-       COALESCE(SUM(status >= 500), 0) AS errors, COALESCE(SUM(bytes), 0) AS bytes, MIN(ts) AS first, MAX(ts) AS last FROM requests WHERE ip = ? AND ts >= ?`).get(ip, from) } as
-    Pick<IpReport, 'total' | 'rejected' | 'blocked' | 'passed' | 'errors' | 'bytes' | 'first' | 'last'>;
-  const group = <R>(col: string) => many<R>(d, `SELECT ${col}, COUNT(*) AS n FROM requests WHERE ip = ? AND ts >= ? AND ${col} IS NOT NULL AND ${col} <> '' GROUP BY ${col} ORDER BY n DESC, ${col} LIMIT 50`, ip, from);
   return {
-    from, ...s,
-    hours: many(d, `SELECT CAST(ts / 3600000 AS INTEGER) * 3600000 AS ts, COUNT(*) AS n, SUM(${REJECTED} OR ${BLOCKED_403}) AS stopped FROM requests WHERE ip = ? AND ts >= ? GROUP BY 1 ORDER BY 1`, ip, from),
-    hosts: group('host'), methods: group('method'), statuses: group('status'),
+    from, ...ipSums(d, ip, from),
+    hours: ipHours(d, ip, from),
+    hosts: ipGroup(d, ip, 'host', from), methods: ipGroup(d, ip, 'method', from), statuses: ipGroup(d, ip, 'status', from),
     paths: ipPaths(d, ip, { limit: REPORT_MAX.paths }, from), pathTotal: ipPathCount(d, ip, from),
     uas: ipUas(d, ip, { limit: REPORT_MAX.uas }, from), uaTotal: ipUaCount(d, ip, from),
-    rules: many(d, `SELECT rule_id, MAX(msg) AS msg, COUNT(*) AS n, SUM(COALESCE(http_code, 0) = 403) AS blocked, MAX(ts) AS last ${WAF} GROUP BY rule_id ORDER BY n DESC, rule_id`, ip, from),
+    rules: ipRules(d, ip, from),
     waf: ipWaf(d, ip, { limit: REPORT_MAX.waf }, from), wafTotal: ipWafCount(d, ip, from),
     bans: ipBans(d, ip, { limit: REPORT_MAX.bans }, from), banTotal: ipBanCount(d, ip, from),
-    banned: count(d, "SELECT COUNT(*) AS n FROM f2b_events WHERE ip = ? AND ts >= ? AND action = 'ban'", ip, from),
+    banned: ipBanned(d, ip, from),
     requests: many(d, 'SELECT id, ts, method, uri, status, host, ua, uar, bot FROM requests WHERE ip = ? AND ts >= ? ORDER BY ts DESC, id DESC LIMIT ?', ip, from, REPORT_MAX.requests),
-    // targets are the address itself, "address/32 …" (allowlist) or "address …"
-    actions: opts.actions ? many(d, "SELECT id, ts, actor, action, target, reason, ok FROM audit WHERE ts >= ? AND (target = ? OR substr(target, 1, ?) IN (?, ?)) ORDER BY ts DESC, id DESC LIMIT ?",
-      from, ip, ip.length + 1, `${ip}/`, `${ip} `, REPORT_MAX.actions) : [],
+    actions: opts.actions ? ipActions(d, ip, from) : [],
   };
 }
 

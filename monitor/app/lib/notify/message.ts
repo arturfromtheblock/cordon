@@ -90,6 +90,7 @@ function facts(t: Translate, f: Finding): Facts {
       return { site: subject || null, vars: { site: line(d.site, NAME_MAX) || subject, n: num(d.count), path: pathName(d.path), ip: ipOf(d.ip), time: isoSecond(d.at),
         why: t(key(`notify.hookRefused.why.${why}`)) } };
     }
+    case 'attack_mode':
     case 'forward_failed':
     case 'dns_failover':
     case 'backup_overdue':
@@ -137,6 +138,9 @@ function keysFor(event: EventKey, kind: Transition['kind'], f: Finding): { subje
       return { subject: `${p}.raised.subject`, text: d.unhealthy === 1 ? `${p}.unhealthy.text` : `${p}.raised.text` };
     case 'attack_spike':
       return { subject: `${p}.raised.subject`, text: `${p}.${f.subject === 'new_bans' ? 'newBans' : 'wafBlocks'}.text` };
+    case 'attack_mode':
+      if (kind === 'recovered') return { subject: `${p}.recovered.subject`, text: `${p}.recovered.text` };
+      return { subject: `${p}.raised.subject`, text: `${p}.${d.auto === 1 ? 'auto' : 'raised'}.text` };
     case 'update_available':
       return { subject: `${p}.raised.subject`, text: f.subject?.startsWith('images:') ? `${p}.images.text` : `${p}.raised.text` };
     case 'tripwire_hit':

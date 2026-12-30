@@ -506,7 +506,7 @@ export function createLogin(deps) {
     return change((st) => { st.mail = mail; }, meta, mail ? 'mail settings saved' : 'mail settings removed');
   }
   async function savePerson(raw, meta) {
-    const ids = (await sitesNow()).filter((s) => s.kind !== 'login').map((s) => s.id);
+    const ids = (await sitesNow()).filter((s) => !s.kind).map((s) => s.id);
     return change((st) => {
       const p = checkPerson(raw, st.people, ids);
       const at = new Date().toISOString();

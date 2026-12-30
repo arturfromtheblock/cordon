@@ -20,6 +20,9 @@ import { WatchLevel } from '@/components/WatchLevel';
 import { pickTab, tabHref } from '@/lib/tabs';
 import { db } from '@/lib/db';
 import { wafRuleText, watchTotals } from '@/lib/waf-watch';
+import { uriPath } from '@/lib/ban-path-preview';
+import { banCandidate, pathHit } from '@/lib/ban-path-suggest';
+import { BanPathHit, BanPathHits, BanPathsMany } from '@/components/BanPathHit';
 import { ExcludeHit, type ExcludeSite } from '@/components/ExcludeHit';
 
 export const dynamic = 'force-dynamic';
@@ -39,7 +42,8 @@ export default async function Firewall({ searchParams }: { searchParams: Promise
   const { rows: ruleRows, page: rulePage } = pageSlice(rules, parsePaging(sp, 'u'));
   const keep = pagingSuffix(sp, 'u'); // choosing a rule keeps the page of the rule list
   const hitPage = paginate(wafCount(r, { rule, ip }), parsePaging(sp));
-  const hits = wafList(r, { rule, ip, limit: hitPage.per, offset: hitPage.offset });
+  const hits = wafList(r, { rule, ip, limit: hitPage.per, offset: hitPage.offset }).map((x) => ({ ...x, path: banCandidate(uriPath(x.uri)) }));
+  const canRules = me.perms.has('ban_rules');
   const internal = internalWafHits(r);
   const ips = topWafIps(r, 6);
   const rMax = Math.max(1, ...rules.map((x) => x.n));
@@ -131,8 +135,8 @@ export default async function Firewall({ searchParams }: { searchParams: Promise
           <p className="card-foot">{t('fw.selectRule')}</p>
         </section>
 
-        <section className="card" style={{ flex: '2 1 560px' }}>
-          <div className="card-head"><h2>{rule ? (ip ? t('fw.titleRuleFrom', { rule, ip }) : t('fw.titleRule', { rule })) : (ip ? t('fw.titleLatestFrom', { ip }) : t('fw.titleLatest'))}</h2>{rule || ip ? <Link href={`?r=${r.key}`}>{t('fw.showAll')}</Link> : <span className="small faint">{t('fw.newest')}</span>}</div>
+        <BanPathHits paths={canRules ? hits.flatMap((x) => x.path ?? []) : []}><section className="card" style={{ flex: '2 1 560px' }}>
+          <div className="card-head"><h2>{rule ? (ip ? t('fw.titleRuleFrom', { rule, ip }) : t('fw.titleRule', { rule })) : (ip ? t('fw.titleLatestFrom', { ip }) : t('fw.titleLatest'))}</h2><span className="ip-tools">{canRules ? <BanPathsMany paths={hits.flatMap((x) => (x.path && pathHit(x.data) ? x.path : []))} note="WAF" /> : null}{rule || ip ? <Link href={`?r=${r.key}`}>{t('fw.showAll')}</Link> : <span className="small faint">{t('fw.newest')}</span>}</span></div>
           {sel ? <p className="muted" style={{ marginTop: -6 }}>{t('fw.ruleSummary', { msg: wafRuleText(sel.rule_id, sel.msg, t), n: n(sel.n), addresses: addr(sel.ips) })}</p> : null}
           <div className="card-body">
             {hits.length === 0 ? <p className="empty">{t('fw.noHits')}</p> : (
@@ -147,7 +151,7 @@ export default async function Firewall({ searchParams }: { searchParams: Promise
                         <span><span className="faint">{x.method}</span> {x.uri}</span>
                         <span className="sub">{rule ? '' : <><Link href={`?r=${r.key}&rule=${encodeURIComponent(x.rule_id)}`}>{x.rule_id}</Link> · </>}{wafRuleText(x.rule_id, x.msg, t)}{x.data ? `: ${x.data.slice(0, 160)}` : ''}</span>
                       </td>
-                      <td className="act"><span className="act-stack"><Outcome code={x.http_code} edge={x.cordon_status} t={t} /><Exclude hit={x} sites={wafSites} pick={pick} t={t} /></span></td>
+                      <td className="act"><span className="act-stack"><Outcome code={x.http_code} edge={x.cordon_status} t={t} /><span className="fw-acts"><Exclude hit={x} sites={wafSites} pick={pick} t={t} />{canRules ? <BanPathHit path={x.path} note={`WAF ${x.rule_id}, ${x.ip}`} /> : null}</span></span></td>
                     </tr>
                   ))}
                 </tbody>
@@ -155,7 +159,7 @@ export default async function Firewall({ searchParams }: { searchParams: Promise
             )}
           </div>
           <Pager page={hitPage} sp={sp} label={t('fw.titleLatest')} />
-        </section>
+        </section></BanPathHits>
       </div>
       </>}
     </>

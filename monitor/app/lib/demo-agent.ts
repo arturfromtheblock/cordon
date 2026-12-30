@@ -3,6 +3,8 @@
 // which lib/sites-client.ts and the routes turn into "Not available in the demo". Pure apart from the clock.
 import { demoAllowlist, demoBanPaths, demoSites, demoUaRules, DEMO_CORDON_IP, DEMO_MONITOR_IP } from './demo-data.ts';
 import { demoDetect } from './demo-detect.ts';
+import { PROTECT_DEFAULT } from './protect-limits.ts';
+import { FRONT_DEFAULT } from './front.ts';
 import { demoLogin } from './demo-login.ts';
 import type { Site } from './sites.ts';
 import type { LocalNetsReport } from './local-nets.ts';
@@ -105,6 +107,7 @@ function atFirstStart(p: string, a: Answer): Answer {
   if (p === '/sites') return { ...a, data: { ...d, sites: firstSites(d.sites as Site[]) } };
   if (p === '/ban-paths') return { ...a, data: { rules: [] } };
   if (p === '/detect') return { ...a, data: { ...d, bots: { attack: false, scraper: false, seo: false, ai: false }, decoyPath: false, decoyNames: [], tripwires: [], watch: false } };
+  if (p === '/protect') return { ...a, data: { ...PROTECT_DEFAULT, attack: null, pausedUntil: null, dropping: {}, updated: null, updatedBy: null } };
   if (p === '/backup') return { ...a, data: { ...d, configured: false, recipient: null, target: null, ok: null } };
   return a;
 }
@@ -129,6 +132,10 @@ function answer(method: 'GET' | 'POST', p: string, now: number): Answer {
     case '/ua-rules': return ok({ ...demoUaRules(now) });
     case '/ban-paths': return ok({ ...demoBanPaths(now) });
     case '/detect': return ok({ ...demoDetect(now) });
+    case '/devices': return ok({ devices: [] });
+    case '/protect': return ok({ auto: true, perMinute: 6000, skipSites: ['api'], drop: 'attack', attack: null, pausedUntil: null,
+      dropping: { on: false, running: true, failed: false, held: false, figures: { networks: 0, busy: 0, refused: 0 } }, updated: new Date(now - 3 * 86400000).toISOString(), updatedBy: 'demo@example.com' });
+    case '/front': return ok({ ...FRONT_DEFAULT, nets: [], only: [], inForce: Array.from({ length: 22 }, (_, i) => `203.0.113.${i + 1}`), rangesAt: null, updated: null, updatedBy: null });
     case '/login': return ok({ ...demoLogin(now) });
     case '/routes': return ok({ apps: [{ sites: ['app'], status: 'ok', routes: ['/', '/login', '/orders/[id]', '/api/orders', '/reports'], partial: false }] });
     case '/backup': return ok(backup(now));

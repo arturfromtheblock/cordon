@@ -25,8 +25,11 @@ export interface SiteIngest {
   enabled: boolean; hostname: string; paths: string[]; bodyMB: number; rate: number; allow: string[]; tokenSet: boolean;
 }
 export interface Site {
-  /** "login": a login address of the app sign-in (no target of its own); absent = an application */
-  kind?: 'login';
+  /** "login": a login address of the app sign-in (no target of its own); "dashboard": the dashboard's own domain (Settings ›
+   *  Access); absent = an application */
+  kind?: 'login' | 'dashboard';
+  /** dashboard only: nginx asks for the certificate of a device before anything answers */
+  deviceCert?: boolean;
   id: string; enabled: boolean; domains: string[]; upstream: string; profile: SiteProfile; waf: SiteWaf; maxBodyMB: number;
   cert: SiteCert; authPaths: string[];
   /** answers of the application that count as a failed sign-in on a login path (POST, PUT, PATCH, DELETE) – Fail2Ban bans on them */
@@ -56,7 +59,8 @@ export interface Site {
   ingest: SiteIngest | null;
   updated: string | null; updatedBy: string | null;
 }
-export interface SiteCtx { monitorHostname?: string; monitorIp?: string; edgeIp?: string }
+/** monitorBind: address of the server the dashboard is published on (rented server) */
+export interface SiteCtx { monitorHostname?: string; monitorIp?: string; monitorBind?: string; edgeIp?: string }
 export type SiteResult = { ok: true; site: Site } | { ok: false; field: string; message: string };
 
 export const MAX_SITES = 50;
@@ -148,6 +152,7 @@ export function normUpstream(v: unknown, ctx: SiteCtx & { ownDomains?: string[] 
     host = h;
   }
   if (ctx.monitorIp && host === ctx.monitorIp) throw err('upstream', 'This target is not allowed');
+  if (ctx.monitorBind && host === ctx.monitorBind) throw err('upstream', 'This target is not allowed');
   if (ctx.edgeIp && host === ctx.edgeIp) throw err('upstream', 'This target is not allowed');
   if (Array.isArray(ctx.ownDomains) && ctx.ownDomains.includes(host)) throw err('upstream', 'The target cannot be one of the site\'s own domains');
   if (ctx.monitorHostname && host === ctx.monitorHostname) throw err('upstream', 'This target is not allowed');
@@ -427,6 +432,19 @@ function checkLogin(v: unknown, profile: unknown): SiteLogin | null {
 /** the target sites.json has for a login address, for a version that does not know the kind (control/site-login.mjs) */
 export const LOGIN_STORED_UPSTREAM = 'cordon-login:9091';
 const isEmpty = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
+/** the same for the dashboard's own domain (control/site-dashboard.mjs) */
+export const DASH_STORED_UPSTREAM = 'cordon-dashboard:9091';
+
+/** the dashboard itself: one host name, and nothing that belongs to an application */
+function checkDashboardAddress(raw: Record<string, unknown>, others: Site[]): void {
+  if (others.some((s) => s.kind === 'dashboard')) throw err('kind', 'The dashboard has an address already');
+  if ((raw.domains as unknown[]).length !== 1) throw err('domains', 'The dashboard has exactly one domain');
+  if (raw.upstream !== DASH_STORED_UPSTREAM && !isEmpty(raw.upstream)) throw err('upstream', 'The address of the dashboard has no such setting');
+  for (const k of ['methods', 'hiddenPaths', 'special', 'ingest', 'login']) if (!isEmpty(raw[k])) throw err(k, 'The address of the dashboard has no such setting');
+  if (isObj(raw.botCheck) && raw.botCheck.mode !== undefined && raw.botCheck.mode !== 'off') throw err('botCheck', 'The address of the dashboard has no such setting');
+  if (raw.deviceCert !== undefined && typeof raw.deviceCert !== 'boolean') throw err('deviceCert', 'Invalid setting');
+}
+
 /** a login address: one host name below the domain it covers, and nothing that belongs to an application */
 function checkLoginAddress(raw: Record<string, unknown>, others: Site[]): void {
   if (loginAddresses(others).length >= MAX_LOGIN_SITES) throw err('kind', `At most ${MAX_LOGIN_SITES} login addresses`);
@@ -450,9 +468,13 @@ export function checkSite(raw: unknown, others: Site[] = [], ctx: SiteCtx = {}):
   if (others.some((o) => o.id === id)) throw err('id', 'Id already in use');
   if (typeof raw.enabled !== 'boolean') throw err('enabled', 'Invalid setting');
   if (!Array.isArray(raw.domains) || raw.domains.length < 1 || raw.domains.length > MAX_DOMAINS) throw err('domains', `1–${MAX_DOMAINS} domains`);
-  if (raw.kind !== undefined && raw.kind !== 'login') throw err('kind', 'Unknown site kind');
-  const isLogin = raw.kind === 'login';
-  if (isLogin) {
+  if (raw.kind !== undefined && raw.kind !== 'login' && raw.kind !== 'dashboard') throw err('kind', 'Unknown site kind');
+  const isLogin = raw.kind === 'login', isDash = raw.kind === 'dashboard';
+  if (isDash) {
+    checkDashboardAddress(raw, others);
+    // fixed: the dashboard is a Next.js application, takes at most 1 MB and is never found by search engines or shown in a frame
+    raw = { ...raw, profile: 'nextjs', maxBodyMB: 1, wafSets: ['nextjs'], headers: { frame: 'deny', noindex: true, permissions: false }, authPaths: [], authFail: [401], htmlNoCache: false };
+  } else if (isLogin) {
     checkLoginAddress(raw, others);
     raw = { ...raw, profile: 'generic', maxBodyMB: raw.maxBodyMB ?? 1 };
   }
@@ -469,7 +491,7 @@ export function checkSite(raw: unknown, others: Site[] = [], ctx: SiteCtx = {}):
     if (taken.has(h)) throw err('domains', 'Domain already used elsewhere');
     domains.push(h);
   }
-  const upstream = isLogin ? '' : normUpstream(raw.upstream, { ...ctx, monitorHostname: monitorHost, ownDomains: domains });
+  const upstream = isLogin || isDash ? '' : normUpstream(raw.upstream, { ...ctx, monitorHostname: monitorHost, ownDomains: domains });
   if (!(PROFILES as readonly unknown[]).includes(raw.profile)) throw err('profile', 'Unknown profile');
   if (!(WAF_MODES as readonly unknown[]).includes(raw.waf)) throw err('waf', 'Unknown WAF mode');
   if (!int(raw.maxBodyMB, 1, 1024)) throw err('maxBodyMB', 'Body size: 1–1024 MB');
@@ -501,7 +523,7 @@ export function checkSite(raw: unknown, others: Site[] = [], ctx: SiteCtx = {}):
   if (updatedBy !== null && (typeof updatedBy !== 'string' || !updatedBy || updatedBy.length > 200 || BAD_CHARS.test(updatedBy)))
     throw err('updatedBy', 'Invalid user');
   return {
-    ...(isLogin ? { kind: 'login' as const } : {}),
+    ...(isLogin ? { kind: 'login' as const } : isDash ? { kind: 'dashboard' as const, deviceCert: raw.deviceCert === true } : {}),
     id, enabled: raw.enabled as boolean, domains, upstream, profile: raw.profile as SiteProfile, waf: raw.waf as SiteWaf, maxBodyMB: raw.maxBodyMB,
     cert: raw.cert as SiteCert, authPaths, authFail, hiddenPaths, healthPath, special, ...wafX, wafExceptions, methods, headers, uaRules, botCheck, lanOnly, htmlNoCache, login, ingest, updated: updated as string | null, updatedBy: updatedBy as string | null,
   };
@@ -535,7 +557,8 @@ export const isIngestToken = (t: unknown): t is string => typeof t === 'string' 
 export type StackKey =
   | 'CORDON_IP' | 'LAN_PARENT' | 'LAN_SUBNET' | 'LAN_GATEWAY' | 'LAN_DNS_1' | 'LAN_DNS_2' | 'TZ' | 'MODSEC_RULE_ENGINE'
   | 'MODSEC_PARANOIA' | 'MODSEC_ANOMALY_INBOUND' | 'MODSEC_ANOMALY_OUTBOUND' | 'F2B_IGNORE_IP' | 'GEO_FAIL_OPEN' | 'LOCAL_NETS' | 'DESEC_TOKEN' | 'COMPOSE_PROFILES'
-  | 'MONITOR_IP' | 'MONITOR_PARENT' | 'MONITOR_SUBNET' | 'MONITOR_GATEWAY' | 'MONITOR_HOSTNAME';
+  | 'MONITOR_IP' | 'MONITOR_PARENT' | 'MONITOR_SUBNET' | 'MONITOR_GATEWAY' | 'MONITOR_HOSTNAME'
+  | 'MONITOR_BIND' | 'MONITOR_PORT' | 'MONITOR_HTTPS_PORT';
 export interface StackKeyDef { test: (v: string) => boolean; secret: boolean; file: 'edge' | 'monitor'; empty?: boolean }
 
 const ipv4 = (v: string) => IPV4_RE.test(v);
@@ -552,6 +575,13 @@ const anyAddrOrCidr = (v: string) => normCidr(v, { 4: 8, 6: 16 }) !== null;
 // count as LAN like the private networks (no country filter, no limits, lockdown and "local network only" let them in)
 const localNets = (v: string) => { const p = v.split(' '); return v.length <= 1000 && p.length >= 1 && p.length <= 20 && p.every((x) => normCidr(x, { 4: 8, 6: 16 }) === x); };
 const iface = (v: string) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,14}$/.test(v);
+// where the dashboard listens on a rented server: the server itself (SSH tunnel) or a private network or VPN, never a public address
+const bindIp = (v: string) => {
+  const p = v4parts(v);
+  if (!p) return false;
+  return v === '127.0.0.1' || p[0] === 10 || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) || (p[0] === 192 && p[1] === 168) || (p[0] === 100 && p[1] >= 64 && p[1] <= 127);
+};
+const hostPort = (v: string) => /^[1-9]\d{3,4}$/.test(v) && +v >= 1024 && +v <= 65535;
 const anomaly = (v: string) => /^(?:[1-9]|[1-9]\d|100)$/.test(v);
 
 export const STACK_KEYS: Readonly<Record<StackKey, StackKeyDef>> = Object.freeze({
@@ -579,6 +609,9 @@ export const STACK_KEYS: Readonly<Record<StackKey, StackKeyDef>> = Object.freeze
   MONITOR_SUBNET: { test: subnet4, secret: false, file: 'monitor' },
   MONITOR_GATEWAY: { test: hostIp4, secret: false, file: 'monitor' },
   MONITOR_HOSTNAME: { test: (v) => normHost(v) === v, secret: false, file: 'monitor', empty: true },
+  MONITOR_BIND: { test: bindIp, secret: false, file: 'monitor' },
+  MONITOR_PORT: { test: hostPort, secret: false, file: 'monitor' },
+  MONITOR_HTTPS_PORT: { test: hostPort, secret: false, file: 'monitor' },
 });
 export const isStackKey = (k: unknown): k is StackKey => typeof k === 'string' && Object.hasOwn(STACK_KEYS, k);
 
@@ -618,6 +651,7 @@ function stackCross(m: Partial<Record<StackKey, string>>): [StackKey, string] | 
     }
   }
   if (m.CORDON_IP && m.CORDON_IP === m.MONITOR_IP) return ['MONITOR_IP', 'Edge and dashboard need different addresses'];
+  if (m.MONITOR_PORT && m.MONITOR_PORT === m.MONITOR_HTTPS_PORT) return ['MONITOR_HTTPS_PORT', 'The two ports must differ'];
   return null;
 }
 

@@ -20,6 +20,7 @@ import { InviteSettings } from '@/components/InviteSettings';
 import { Banner, CertSection } from '@/components/SystemSettings';
 import { AGENT, call, fallbackSite, jobViews, type AcmeReport, type CertJob, type SitesReport, type StackReport } from '@/lib/sites-client';
 import type { StackKey } from '@/lib/sites';
+import { isHosted, viaTunnel } from '@/lib/hosted';
 import { localNetsView, type LocalNetsReport } from '@/lib/local-nets';
 import { monitorSettings, monitorSettingsView } from '@/lib/settings-store';
 import { readInviteSettings } from '@/lib/invite-settings';
@@ -63,7 +64,7 @@ export default async function SetupPage({ searchParams }: { searchParams: Promis
   return (
     <>
       <div className="page-head"><div><h1>{t('setup.title')}</h1>{step === 'language' ? <p className="lead">{t('setup.lead')}</p> : null}</div></div>
-      <SetupFrame step={step} lead={t(step === 'features' ? FEATURES_LEAD[await wafEngine(agent) ?? 'unknown'] : `setup.lead.${step}`)} running={running} demo={isDemo()}>
+      <SetupFrame step={step} lead={t(step === 'features' ? FEATURES_LEAD[await wafEngine(agent) ?? 'unknown'] : step === 'basics' && isHosted() ? 'setup.lead.basics.hosted' : `setup.lead.${step}`)} running={running} demo={isDemo()}>
         {step === 'language' ? <Language t={t} />
           : step === 'basics' ? await Basics(T)
           : step === 'mail' ? <Mail email={me.email} />
@@ -103,10 +104,17 @@ async function Basics({ t }: T) {
   ]);
   const cur = stack.ok ? stack.data.current : null;
   const m = monitorSettingsView();
+  const hosted = isHosted();
+  const at = `${text(cur?.MONITOR_BIND) || '127.0.0.1'}:${text(cur?.MONITOR_PORT) || '8080'}`;
   const facts: [label: string, value: string, help?: string][] = cur ? [
-    [t('setup.net.edge'), text(cur.CORDON_IP), t('setup.net.edgeHelp')],
-    [t('setup.net.dashboard'), [text(cur.MONITOR_IP), text(cur.MONITOR_HOSTNAME)].filter(Boolean).join(' · '), t('setup.net.dashboardHelp')],
-    [t('setup.net.router'), text(cur.LAN_GATEWAY)],
+    ...(hosted ? [
+      [t('setup.net.edge'), [m.ownAddresses[0], t('setup.net.edgePort')].filter(Boolean).join(' · '), t('setup.net.edgeHelp.hosted')],
+      [t('setup.net.dashboard'), [at, text(cur.MONITOR_HOSTNAME)].filter(Boolean).join(' · '), t(viaTunnel() ? 'setup.net.dashboardHelp.tunnel' : 'setup.net.dashboardHelp.vpn')],
+    ] : [
+      [t('setup.net.edge'), text(cur.CORDON_IP), t('setup.net.edgeHelp')],
+      [t('setup.net.dashboard'), [text(cur.MONITOR_IP), text(cur.MONITOR_HOSTNAME)].filter(Boolean).join(' · '), t('setup.net.dashboardHelp')],
+      [t('setup.net.router'), text(cur.LAN_GATEWAY)],
+    ]) as [string, string, string?][],
     [t('setup.net.dns'), [text(cur.LAN_DNS_1), text(cur.LAN_DNS_2)].filter(Boolean).join(', ')],
     [t('setup.net.tz'), text(cur.TZ)],
   ] : [];
@@ -124,12 +132,12 @@ async function Basics({ t }: T) {
           ) : <p className="note bad" role="status">{t('sys.stackUnavailable', { error: stack.json.error })}</p>}
           <p className="card-foot"><Link href="/settings?tab=system">{t('setup.net.change')}</Link></p>
         </section>
-        <OwnAddress value={m.ownAddresses} />
+        <OwnAddress value={m.ownAddresses} hosted={hosted} />
       </div>
       <details className="wiz-more setup-more">
-        <summary>{t('setup.nets.more')}</summary>
+        <summary>{t(hosted ? 'setup.nets.more.hosted' : 'setup.nets.more')}</summary>
         <LocalNetsSettings error={nets.ok ? null : nets.json.error}
-          v={nets.ok ? localNetsView(nets.data, { localNets: text(cur?.LOCAL_NETS), vpnPrefixes: m.vpnPrefixes, me: myIp || null, lan: text(cur?.LAN_SUBNET) || null }) : null} />
+          v={nets.ok ? localNetsView(nets.data, { localNets: text(cur?.LOCAL_NETS), vpnPrefixes: m.vpnPrefixes, me: viaTunnel() ? null : myIp || null, lan: text(cur?.LAN_SUBNET) || null, hosted }) : null} />
       </details>
     </>
   );
@@ -184,7 +192,7 @@ async function Sites({ t, f }: T) {
     : { tone: 'ok', state: t('setup.cert.ok', { day: f.day(c.notAfter) }) };
   const sites: SetupSite[] = rep.sites.map((s) => {
     const state = s.enabled ? certState(s.cert === 'own' ? siteCert(s.id) : main) : { tone: 'neutral' as const, state: t('setup.cert.off') };
-    return { id: s.id, domain: s.domains[0] ?? s.id, more: Math.max(0, s.domains.length - 1), target: s.kind === 'login' ? t('sites.loginAddressBadge') : s.upstream, ...state, request: s.enabled && s.cert === 'own' && state.tone !== 'ok' };
+    return { id: s.id, domain: s.domains[0] ?? s.id, more: Math.max(0, s.domains.length - 1), target: s.kind === 'login' ? t('sites.loginAddressBadge') : s.kind === 'dashboard' ? t('sites.dashboardBadge') : s.upstream, ...state, request: s.enabled && s.cert === 'own' && state.tone !== 'ok' };
   });
   return (
     <>
@@ -240,7 +248,8 @@ async function Finish({ t }: T) {
   const down = sites.filter((s) => siteHealth(health, s.id, now)?.state === 'down').map((s) => s.domains[0] ?? s.id);
   // the firewall's mode stands in its own card
   const open = openSetupSteps(engine, undefined, true).filter((s) => s !== 'waf');
-  const address = own.length ? own.join(', ') : t('setup.todo.dns.address');
+  const hosted = isHosted();
+  const address = own.length ? own.join(', ') : t(hosted ? 'setup.todo.dns.address.hosted' : 'setup.todo.dns.address');
   const domains = [...new Set(sites.filter((s) => !s.lanOnly).flatMap((s) => s.domains).concat(list.fallback?.domains ?? []))];
   return (
     <>
@@ -268,13 +277,14 @@ async function Finish({ t }: T) {
             <h4>{t('setup.todo.dns.title')}</h4>
             {domains.length ? (
               <>
-                <p>{t('setup.todo.dns.text')}</p>
+                <p>{t(hosted ? 'setup.todo.dns.text.hosted' : 'setup.todo.dns.text')}</p>
                 <ul className="setup-dns">{domains.map((d) => <li key={d}><span className="mono">{d}</span><span className="faint">A</span><span className={own.length ? 'mono' : 'muted'}>{address}</span></li>)}</ul>
               </>
-            ) : <p>{t('setup.todo.dns.noSite')}</p>}
+            ) : <p>{t(hosted ? 'setup.todo.dns.noSite.hosted' : 'setup.todo.dns.noSite')}</p>}
           </li>
           {cname?.names.length ? <li><h4>{t('setup.cname.title')}</h4><p>{t('setup.cname.text')} {t('setup.cname.short')}</p><CnameList {...cname} /></li> : null}
-          <li><h4>{t('setup.todo.port.title')}</h4><p>{t('setup.todo.port.text', { ip: edge || t('setup.todo.port.edge') })}</p></li>
+          {hosted ? <li><h4>{t('setup.todo.firewall.title')}</h4><p>{t('setup.todo.firewall.text')}</p></li>
+            : <li><h4>{t('setup.todo.port.title')}</h4><p>{t('setup.todo.port.text', { ip: edge || t('setup.todo.port.edge') })}</p></li>}
           <li>
             <h4>{t('setup.todo.app.title')}</h4>
             <p>{t('setup.todo.app.text')}</p>

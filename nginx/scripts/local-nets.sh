@@ -5,8 +5,10 @@
 #   cordon-local-nets.inc     what is not a private network anyway → $geo_ok
 # Where the list comes from:
 #   - control/local-nets.txt, written by the control agent (Cordon → Settings › System › Local networks): it alone decides
-#   - no such file: the private IPv4 networks and LOCAL_NETS from .env
+#   - no such file: the private IPv4 networks and LOCAL_NETS from .env; on a rented server (NET_MODE=hosted) LOCAL_NETS only –
+#     the private addresses around it may belong to other customers
 #   - the file is there but damaged: LAN_SUBNET only – nobody else gets in as local, the own LAN is not locked out
+#     (rented server: nothing is local)
 # The dashboard and the agent checked the values; they are checked here once more and written only when every line passes.
 # A network shared with applications (scripts/app-nets.sh, run before this one) is never local: that file is included after
 # this one and wins over a broader or equal entry; an entry inside such a network would win over it, so it is left out here.
@@ -19,6 +21,8 @@ INT=${2:-/etc/nginx/conf.d/cordon-internal-nets.inc}
 LIST=${3:-/etc/nginx/control/local-nets.txt}
 APPS=${4:-/etc/nginx/conf.d/cordon-app-nets.inc}
 log() { echo "[cordon-local] $*"; }
+HOSTED=0; LAN=${LAN_SUBNET:-}
+if [ "${NET_MODE:-lan}" = hosted ]; then HOSTED=1; LAN=""; fi
 OCT='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
 # IPv4 address or network /8–/32; IPv6 address or network /16–/128 (characters and shape – the agent checked the rest)
 ok4() { printf '%s\n' "$1" | grep -Eq "^($OCT\.){3}$OCT(/([89]|[12][0-9]|3[0-2]))?\$"; }
@@ -36,8 +40,8 @@ replace() {
 # none when app-nets.sh could not tell which one the LAN is
 apps6() {
   if [ ! -f "$APPS" ] || grep -q '^# none:' "$APPS"; then return 0; fi
-  _dev=$(ip -4 route show 2>/dev/null | awk -v lan="${LAN_SUBNET:-}" '$1 == lan && $2 == "dev" { print $3; exit }')
-  [ -n "$_dev" ] || return 0
+  _dev=$(ip -4 route show 2>/dev/null | awk -v lan="$LAN" '$1 == lan && $2 == "dev" { print $3; exit }')
+  [ -n "$_dev" ] || [ "$HOSTED" = 1 ] || return 0
   ip -6 route show 2>/dev/null | awk -v lan="$_dev" '$1 ~ /^[0-9a-f:]+\/[0-9]+$/ && $2 == "dev" && $3 != lan && $1 !~ /^f[ef]/ { print $1 }' | sort -u
 }
 
@@ -118,12 +122,19 @@ if [ -e "$LIST" ] || [ -L "$LIST" ]; then
   case $got in
     "N "*) n=$(printf '%s\n' "$got" | sed -n 's/^N //p'); head="# saved list: $n" ;;
     *)
-      bad="the saved list is damaged (${got#E }) – only LAN_SUBNET is local; save the list again in Cordon"
-      head="# saved list damaged (${got#E }): LAN_SUBNET only"
-      got=$(plan "# cordon local networks 1
-lan ${LAN_SUBNET:-}
+      why=${got#E }
+      if [ "$HOSTED" = 1 ]; then
+        bad="the saved list is damaged ($why) – no network is local; save the list again in Cordon"
+        head="# saved list damaged ($why): no network"
+        got=""
+      else
+        bad="the saved list is damaged ($why) – only LAN_SUBNET is local; save the list again in Cordon"
+        head="# saved list damaged ($why): LAN_SUBNET only"
+        got=$(plan "# cordon local networks 1
+lan $LAN
 end")
-      case $got in "N "*) ;; *) got=""; bad="the saved list is damaged and LAN_SUBNET is missing or invalid – no network is local; save the list again in Cordon" ;; esac ;;
+        case $got in "N "*) ;; *) got=""; bad="the saved list is damaged and LAN_SUBNET is missing or invalid – no network is local; save the list again in Cordon" ;; esac
+      fi ;;
   esac
   geo=$(printf '%s\n' "$got" | sed -n 's/^G \(.*\)$/\1 1;/p')
   int=$(printf '%s\n' "$got" | sed -n 's/^I \(.*\)$/\1 1;/p')
@@ -147,10 +158,11 @@ else
       else bad="LOCAL_NETS entry $n is invalid – none used"; geo=""; break; fi
     done
   fi
-  int="10.0.0.0/8 1;
+  if [ "$HOSTED" = 1 ]; then int=$geo; head="# default list (rented server)"
+  else int="10.0.0.0/8 1;
 172.16.0.0/12 1;
 192.168.0.0/16 1;${geo:+
-$geo}"
+$geo}"; fi
 fi
 
 top="# written by /opt/cordon/local-nets.sh – local networks (see that script)

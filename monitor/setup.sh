@@ -64,11 +64,21 @@ in_cidr() {
     BEGIN { split(net, c, "/"); b = (c[2] == "") ? 32 : c[2]; m = 1; for (i = b; i < 32; i++) m *= 2; exit !(int(n(ip) / m) == int(n(c[1]) / m)) }'
 }
 LANNET=${MONITOR_LAN_NETWORK:-cordon-monitor-lan}
+HOSTED=0; [ "${NET_MODE:-lan}" != hosted ] || HOSTED=1
 case $LANNET in
   cordon-lan|cordon-monitor-lan) ;;
   *) echo "MONITOR_LAN_NETWORK in .env must be cordon-lan or cordon-monitor-lan"; exit 1 ;;
 esac
-if [ "$LANNET" = cordon-lan ]; then
+if [ "$HOSTED" = 1 ]; then
+  # rented server: an ordinary Docker network of its own, the port is published on MONITOR_BIND (docker-compose.hosted.yml)
+  case ${MONITOR_BIND:-127.0.0.1} in
+    127.0.0.1|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*) ;;
+    *) echo "MONITOR_BIND in monitor/.env must be 127.0.0.1 or a private or VPN address of this server – never a public one"; exit 1 ;;
+  esac
+  [ "$LANNET" = cordon-monitor-lan ] || { echo "MONITOR_LAN_NETWORK in monitor/.env must be cordon-monitor-lan on a rented server"; exit 1; }
+  L "== Dashboard on ${MONITOR_BIND:-127.0.0.1}:${MONITOR_PORT:-8080}, Docker network \"cordon-monitor-lan\" (${MONITOR_SUBNET})" "== Dashboard auf ${MONITOR_BIND:-127.0.0.1}:${MONITOR_PORT:-8080}, Docker-Netz \"cordon-monitor-lan\" (${MONITOR_SUBNET})"
+  docker network inspect cordon-monitor-lan >/dev/null 2>&1 || docker network create -d bridge --subnet="${MONITOR_SUBNET}" --gateway="${MONITOR_GATEWAY}" cordon-monitor-lan
+elif [ "$LANNET" = cordon-lan ]; then
   # one macvlan network per parent interface: the dashboard joins nginx's network (created by ../setup.sh)
   L "== Own LAN IP: ${MONITOR_IP} in nginx's macvlan network \"cordon-lan\" (shared)" "== Eigene LAN-IP: ${MONITOR_IP} im macvlan-Netz \"cordon-lan\" von nginx (gemeinsam)"
   info=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}|{{.IPRange}}{{end}}' cordon-lan 2>/dev/null | sed 's/invalid Prefix//g')  # newer Docker: "invalid Prefix" = no ip-range
@@ -95,5 +105,6 @@ fi
 # the proxy folder's setup.sh (first install) prints its own summary
 if [ "${SETUP_FROM_WIZARD:-0}" != 1 ]; then
   echo
-  echo "Done. Next, in the proxy folder:  cd .. && sudo ./deploy.sh --rebuild   →   http://${MONITOR_IP}/"
+  _at=${MONITOR_IP}; [ "$HOSTED" = 0 ] || _at=${MONITOR_BIND:-127.0.0.1}:${MONITOR_PORT:-8080}
+  echo "Done. Next, in the proxy folder:  cd .. && sudo ./deploy.sh --rebuild   →   http://$_at/"
 fi

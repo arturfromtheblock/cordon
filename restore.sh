@@ -239,7 +239,12 @@ val() { awk -v k="$2" 'index($0, k "=") == 1 { v = substr($0, length(k) + 2) } E
 IFACE=$(val .env LAN_PARENT); MIF=$(val monitor/.env MONITOR_PARENT)
 echo
 echo "Restored. Before the first start:"
-echo "  1. The old server must be off or disconnected: both would use the addresses $(val .env CORDON_IP) and $(val monitor/.env MONITOR_IP)."
+if [ "$(val .env NET_MODE)" = hosted ]; then
+  B=$(val monitor/.env MONITOR_BIND)
+  echo "  1. The domains (A records) must point to the public address of this server."
+  if [ "${B:-127.0.0.1}" != 127.0.0.1 ]; then echo "     The dashboard listens on $B: this server needs that address in the VPN, or set MONITOR_BIND=127.0.0.1 in monitor/.env."; fi
+  IFACE=; MIF=
+else echo "  1. The old server must be off or disconnected: both would use the addresses $(val .env CORDON_IP) and $(val monitor/.env MONITOR_IP)."; fi
 for i in $IFACE $MIF; do
   if [ -d /sys/class/net ] && [ ! -e "/sys/class/net/$i" ]; then
     echo "     This server has no network interface \"$i\" – correct LAN_PARENT in .env and MONITOR_PARENT in monitor/.env first."; break

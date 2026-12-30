@@ -247,6 +247,20 @@ CREATE INDEX IF NOT EXISTS site_signins_ts ON site_signins(ts);`);
     if (!d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'requests'").get()) return;
     if (!(d.prepare('PRAGMA table_info(requests)').all() as { name: string }[]).some((c) => c.name === 'edge')) d.exec('ALTER TABLE requests ADD COLUMN edge INTEGER;');
   },
+  // 19: the dashboard's own domain (lib/access.ts). via/rp: null = every way there was before, else the domain a session was
+  //     opened under or a passkey was made for. Nullable without default. v1.2.6 ignores all of it: it would count a passkey
+  //     of the domain as one, but cannot be reached under that domain.
+  (d) => {
+    const add = (table: string, col: string) => {
+      if (!d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)) return;
+      if (!(d.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === col)) d.exec(`ALTER TABLE ${table} ADD COLUMN ${col} TEXT;`);
+    };
+    add('sessions', 'via'); add('passkeys', 'rp');
+    d.exec(`CREATE TABLE IF NOT EXISTS access_links (
+  id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, host TEXT NOT NULL,
+  created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER
+);`);
+  },
 ];
 
 const OLD_JAILS = ['probe', 'notfound', 'limit', 'auth', 'modsec', 'trap', 'recidive'].map((j) => `'edge-${j}'`).join(', ');

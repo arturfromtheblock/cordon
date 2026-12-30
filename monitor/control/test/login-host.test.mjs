@@ -161,6 +161,16 @@ test('… and when that fails, the sign-in is back', () => {
   assert.deepEqual(JSON.parse(read('data/control/sites.json')), SITES); assert.equal(calls(/compose up -d --no-build login$/).length, 1);
 });
 
+test("back to a version without the dashboard's own domain: that address alone goes, and is back when the update fails", () => {
+  const list = { version: 1, sites: [{ id: 'dashboard', kind: 'dashboard', enabled: true, domains: ['cordon.example.com'], upstream: 'cordon-dashboard:9091' }, SITES.sites[2]] };
+  repo('dash', list); let r = deploy(['--unsigned', 'v1.2.2']); assert.equal(r.code, 0, r.out); assert.match(r.out, /removed from the list of sites/);
+  assert.deepEqual(JSON.parse(read('data/control/sites.json')), { version: 1, sites: [SITES.sites[2]] }); assert.deepEqual(JSON.parse(read('data/agent/sites-dashboard.json')), list);
+  repo('dash-back', list); r = deploy(['--unsigned', 'v1.2.2'], { V: 'other' }); assert.equal(r.code, 1); assert.deepEqual(JSON.parse(read('data/control/sites.json')), list);
+  // together with protected sites
+  const both = { version: 1, sites: [list.sites[0], ...SITES.sites] };
+  repo('dash-both', both); r = deploy(['--unsigned', 'v1.2.2', '--open-protected-sites'], { V: 'other' }); assert.equal(r.code, 1); assert.deepEqual(JSON.parse(read('data/control/sites.json')), both);
+});
+
 test('without protected sites going back is as before', () => {
   repo('free', { version: 1, sites: [SITES.sites[2]] }); const r = deploy(['--unsigned', 'v1.2.2']); assert.equal(r.code, 0, r.out); assert.doesNotMatch(r.out, /sign-in in front/);
   repo('none', null); assert.equal(deploy(['--unsigned', 'v1.2.2']).code, 0);

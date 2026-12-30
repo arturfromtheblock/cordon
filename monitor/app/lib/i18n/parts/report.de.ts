@@ -101,4 +101,10 @@ export const deReport: Record<keyof typeof enReport, string> = {
   'abuse.csv': 'Belege als CSV',
   'abuse.editNote': 'Der Text lässt sich vor dem Kopieren ändern. Werte, die nach Passwort oder Token aussehen, sind unkenntlich gemacht; vor dem Senden bitte prüfen.',
   'abuse.csvNote': 'Der Report mit Diagrammen (als PDF) und die CSV-Datei mit bis zu 20.000 Anfragen und Firewall-Treffern lassen sich an die E-Mail anhängen.',
+
+  'ip.tabs': 'Ansichten dieser Adresse',
+  'ip.tabOverview': 'Überblick',
+  'ip.about': 'Über diese Adresse',
+  'ip.kpiPaths': 'verschiedene Pfade',
+  'ip.pathsHint': 'Ein Pfad, den keine Site braucht, lässt sich hier sperren: Wer ihn danach aufruft, wird abgewiesen.',
 };

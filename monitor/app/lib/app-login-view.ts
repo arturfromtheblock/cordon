@@ -34,7 +34,7 @@ export function appLoginView(x: { report: LoginReport | null; error: string | nu
     mailReady: x.mailReady, mailPending: !!r?.wanted && (x.mailPending || !r.mail), acmeReady: x.acmeReady,
     addresses: loginAddresses(x.sites).map((a) => ({ site: byId.get(a.site)!, host: a.host, covers: a.covers, enabled: a.enabled })),
     ids: x.sites.map((s) => s.id),
-    apps: x.sites.filter((s) => s.kind !== 'login').map((s) => ({ id: s.id, host: s.domains[0], protected: !!s.login })),
+    apps: x.sites.filter((s) => !s.kind).map((s) => ({ id: s.id, host: s.domains[0], protected: !!s.login })),
     people: (r?.people ?? []).map(({ by, at, ...p }) => {
       const ms = at ? Date.parse(at) : NaN;
       return { ...p, changed: Number.isFinite(ms) ? t('sites.updated', { when: f.ago(ms), by: by ?? '–' }) : null };

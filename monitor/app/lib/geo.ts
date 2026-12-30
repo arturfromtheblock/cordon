@@ -8,6 +8,7 @@ import { DATA_DIR } from './db';
 import { isPrivate } from './ip-private';
 import { savedLabel } from './local-nets-file.ts';
 import { monitorSettings } from './settings-store';
+import { isHosted } from './hosted.ts';
 import { isDemo } from './demo-flag.ts';
 import { demoCountry } from './demo-data.ts';
 
@@ -34,7 +35,7 @@ export function country(ip: string): string | null {
   const local = savedLabel();
   if (local) { const l = local(ip); if (l || isPrivate(ip)) return l; }
   // no list saved: private = LAN, or VPN by the VPN prefixes (default VPN_PREFIXES), read at use time
-  else if (isPrivate(ip)) return monitorSettings().vpnPrefixes.some((p) => ip.startsWith(p)) ? 'VPN' : 'LAN';
+  else if (isPrivate(ip)) return monitorSettings().vpnPrefixes.some((p) => ip.startsWith(p)) ? 'VPN' : isHosted() ? null : 'LAN'; // rented server: no LAN
   const cache = (g.__cordonGeoCache ??= new Map());
   if (cache.has(ip)) return cache.get(ip)!;
   if (g.__cordonGeo === undefined) load();

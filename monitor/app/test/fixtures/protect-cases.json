@@ -1,0 +1,19 @@
+{
+  "ok": [
+    { "in": { "auto": false, "perMinute": 3000, "skipSites": [], "drop": "off" }, "out": { "auto": false, "perMinute": 3000, "skipSites": [], "drop": "off" } },
+    { "in": { "auto": true, "perMinute": 300, "skipSites": ["shop", "api", "shop"], "drop": "attack", "extra": 1 }, "out": { "auto": true, "perMinute": 300, "skipSites": ["api", "shop"], "drop": "attack" } },
+    { "in": { "auto": true, "perMinute": 600000, "skipSites": [], "drop": "always" }, "out": { "auto": true, "perMinute": 600000, "skipSites": [], "drop": "always" } }
+  ],
+  "bad": [
+    { "in": null, "error": "Settings missing" },
+    { "in": [], "error": "Settings missing" },
+    { "in": { "perMinute": 3000, "skipSites": [], "drop": "off" }, "error": "Invalid setting" },
+    { "in": { "auto": "yes", "perMinute": 3000, "skipSites": [], "drop": "off" }, "error": "Invalid setting" },
+    { "in": { "auto": true, "perMinute": 3000, "skipSites": [], "drop": "sometimes" }, "error": "Invalid setting" },
+    { "in": { "auto": true, "perMinute": 299, "skipSites": [], "drop": "off" }, "error": "Requests per minute: 300–600000" },
+    { "in": { "auto": true, "perMinute": 3000.5, "skipSites": [], "drop": "off" }, "error": "Requests per minute: 300–600000" },
+    { "in": { "auto": true, "perMinute": "3000", "skipSites": [], "drop": "off" }, "error": "Requests per minute: 300–600000" },
+    { "in": { "auto": true, "perMinute": 3000, "skipSites": "shop", "drop": "off" }, "error": "Invalid list of sites" },
+    { "in": { "auto": true, "perMinute": 3000, "skipSites": ["../x"], "drop": "off" }, "error": "Invalid list of sites" }
+  ]
+}

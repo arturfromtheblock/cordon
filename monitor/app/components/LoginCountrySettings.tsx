@@ -23,8 +23,8 @@ export function LoginCountrySettings({ v }: { v: LoginCountryView }) {
   }
   return (
     <section className="card" id="login-country" aria-labelledby={`${uid}-h`}>
-      <div className="card-head"><h3 id={`${uid}-h`}>{t('login.title')}</h3><span className={`badge ${v.enabled ? 'ok' : 'neutral'}`}>{t(v.enabled ? 'login.stateOn' : 'login.stateOff')}</span></div>
-      <p className="muted small" style={{ margin: 0 }}>{t('login.lead')}</p>
+      <div className="card-head"><h3 id={`${uid}-h`}>{t('login.countryTitle')}</h3><span className={`badge ${v.enabled ? 'ok' : 'neutral'}`}>{t(v.enabled ? 'login.stateOn' : 'login.stateOff')}</span></div>
+      <p className="muted small" style={{ margin: 0 }}>{t('login.countryLead')}</p>
       <label className="toggle-row" htmlFor={`${uid}-on`}>
         <input id={`${uid}-on`} type="checkbox" role="switch" className="switch" checked={enabled} onChange={() => { setEnabled(!enabled); setSaved(false); }} />
         <span className="perm-t"><span>{t('login.enabled')}</span><span className="small faint">{t('login.enabledHelp')}</span></span>

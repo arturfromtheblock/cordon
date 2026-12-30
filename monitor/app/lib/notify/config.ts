@@ -14,9 +14,9 @@ import { urlProblem } from './dest.ts';
 
 export const EVENTS = ['target_down', 'cert_expiring', 'cert_renew_failed', 'service_down',
   'attack_spike', 'mode_changed', 'update_available', 'login_failures', 'dns_failover', 'backup_overdue', 'waf_update_failed', 'app_vulnerability', 'tripwire_hit',
-  'login_new_country', 'forward_failed', 'hook_new_sender', 'hook_refused'] as const;
+  'login_new_country', 'forward_failed', 'hook_new_sender', 'hook_refused', 'attack_mode'] as const;
 export type EventKey = (typeof EVENTS)[number];
-export const URGENT: ReadonlySet<EventKey> = new Set(['target_down', 'service_down', 'cert_renew_failed', 'dns_failover', 'tripwire_hit']);
+export const URGENT: ReadonlySet<EventKey> = new Set(['target_down', 'service_down', 'cert_renew_failed', 'dns_failover', 'tripwire_hit', 'attack_mode']);
 export type ChannelKind = 'email' | 'webhook' | 'ntfy';
 export interface Channel { id: string; kind: ChannelKind; name: string; enabled: boolean; lang: 'en' | 'de';
   events: EventKey[]; quiet: { from: string; to: string } | null;      // 'HH:MM', host time zone

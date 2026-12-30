@@ -1,0 +1,21 @@
+# ─────────────────────────────────────────────────────────────
+# Dashboard on a server without a LAN (rented server): added to docker-compose.yml by COMPOSE_FILE in .env, which
+# ../setup.sh writes together with NET_MODE=hosted.
+#
+# The dashboard is never published on a public address: MONITOR_BIND is 127.0.0.1 (reached through an SSH tunnel) or the
+# address of this server in a VPN. ../setup.sh and the dashboard refuse anything else.
+# The second port answers only with MONITOR_HOSTNAME and its certificate (nginx holds 443).
+# ─────────────────────────────────────────────────────────────
+services:
+  monitor:
+    environment:
+      NET_MODE: hosted
+      MONITOR_BIND: ${MONITOR_BIND:-127.0.0.1}
+      MONITOR_PORT: ${MONITOR_PORT:-8080}
+      MONITOR_HTTPS_PORT: ${MONITOR_HTTPS_PORT:-8443}
+    ports:
+      - "${MONITOR_BIND:-127.0.0.1}:${MONITOR_PORT:-8080}:80"
+      - "${MONITOR_BIND:-127.0.0.1}:${MONITOR_HTTPS_PORT:-8443}:443"
+  control:
+    environment:
+      NET_MODE: hosted

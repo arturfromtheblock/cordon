@@ -48,6 +48,8 @@ services:
       - ${CORDON_DATA_DIR:-../data}/geo:/cordon/geo:ro
       # own certificates per site (expiry display; keys are readable only by nginx)
       - ${CORDON_DATA_DIR:-../data}/sitecerts:/cordon/sitecerts:ro
+      # its socket for nginx, answered only while the dashboard has a domain of its own (Settings › Access)
+      - ${CORDON_DATA_DIR:-../data}/dashboard/run:/run/cordon-dashboard
     # reads files of other containers through normal permissions (logs, block lists, Fail2Ban DB and control files are
     # world-readable, its own certificate folder belongs to root). No DAC_READ_SEARCH: together with open_by_handle_at,
     # which nothing filters where Docker runs without seccomp, it would reach host files outside the mounts below.

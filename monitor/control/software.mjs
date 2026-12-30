@@ -266,7 +266,7 @@ export async function softwareReport({ docker, sites, nginx, self, network = 'co
   const inspect = (id) => docker('GET', `/containers/${encodeURIComponent(id)}/json`, undefined, { timeout: READ_MS }).catch(() => null);
   const targets = new Map();
   for (const s of sites) {
-    if (!s.upstream || s.kind === 'login') continue; // a login address: the sign-in service itself, no application
+    if (!s.upstream || s.kind) continue; // the address of the sign-in service or of the dashboard: no application behind it
     if (!targets.has(s.upstream)) targets.set(s.upstream, []);
     targets.get(s.upstream).push(s.id);
   }

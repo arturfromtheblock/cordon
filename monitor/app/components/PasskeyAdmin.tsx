@@ -5,7 +5,7 @@ import { startRegistration } from '@simplewebauthn/browser';
 import { useT } from '@/lib/i18n/client';
 import { usePaged } from './ListPager';
 
-interface P { id: string; name: string; created: string; used: string }
+interface P { id: string; name: string; created: string; used: string; host?: string | null }
 
 /** rule: the person's role allows sign-in only with a passkey (lib/passkey-rule.ts) */
 export function PasskeyAdmin({ passkeys, enabled, reason, rule = false }: { passkeys: P[]; enabled: boolean; reason: string | null; rule?: boolean }) {
@@ -62,7 +62,7 @@ export function PasskeyAdmin({ passkeys, enabled, reason, rule = false }: { pass
           {rows.map((p) => (
             <div key={p.id} className="li">
               <span style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 auto', minWidth: 0 }}>
-                <span className="ellipsis">{p.name}</span><span className="small faint">{t('pk.line', { created: p.created, used: p.used })}</span>
+                <span className="ellipsis">{p.name}</span><span className="small faint">{p.host ? `${t('pk.forHost', { host: p.host })} · ` : ''}{t('pk.line', { created: p.created, used: p.used })}</span>
               </span>
               <button type="button" className="btn danger" disabled={busy} onClick={() => remove(p)}>{t('ui.remove')}</button>
             </div>

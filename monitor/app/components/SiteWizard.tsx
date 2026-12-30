@@ -7,16 +7,16 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { BotState } from '@/lib/ua-rules-run';
-import { clean, isDirty, newDraft, siteIdFrom, toSite, type Draft } from '@/lib/site-draft';
+import { isDirty, newDraft, siteIdFrom, toSite, type Draft } from '@/lib/site-draft';
 import { STEPS, advancedOpen, fieldStep, upToStep, type StepKey } from '@/lib/site-steps';
-import { EXTRA_METHODS } from '@/lib/site-methods';
-import { WAF_SETS } from '@/lib/waf-sets';
+import { protectionNotes, siteSummary, type SummaryNote } from '@/lib/site-summary';
 import type { FallbackSite } from '@/lib/sites-client';
 import { useT } from '@/lib/i18n/client';
 import { StepUpButton, send } from './StepUp';
 import { IngestFields } from './IngestForm';
 import { NavIcon } from './NavIcon';
-import { Portal } from './Portal';
+import { DiscardDialog } from './DiscardDialog';
+import { Summary } from './site-form/Summary';
 import type { FieldError } from './FormBits';
 import {
   AuthFailField, AuthPathsField, BotIntro, BotModeField, BotSkipField, BotTtlField, CertField, DomainsField, EnabledSwitch, FrameField, HeaderToggles,
@@ -235,104 +235,26 @@ export function SiteWizard({ ids, wafTrial, botState, acmeReady, login = null, o
         {at > 0 ? <button type="button" className="btn lg" disabled={busy} onClick={() => { setGeneral(null); go(at - 1); }}>{t('wizard.back')}</button> : null}
       </div>
 
-      {asking ? (
-        <Portal>
-          <div className="overlay" onClick={(e) => { if (e.target === e.currentTarget) keep(); }}>
-            <DiscardDialog onKeep={keep} onDiscard={onDone} />
-          </div>
-        </Portal>
-      ) : null}
+      {asking ? <DiscardDialog title={t('wizard.discardTitle')} text={t('wizard.discardText')} onKeep={keep} onDiscard={onDone} /> : null}
     </section>
-  );
-}
-
-function DiscardDialog({ onKeep, onDiscard }: { onKeep: () => void; onDiscard: () => void }) {
-  const { t } = useT();
-  const id = useId();
-  const keep = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    keep.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onKeep(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onKeep]);
-  return (
-    <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby={`${id}-h`} aria-describedby={`${id}-d`}>
-      <h2 id={`${id}-h`}>{t('wizard.discardTitle')}</h2>
-      <p id={`${id}-d`} className="muted">{t('wizard.discardText')}</p>
-      <div className="actions">
-        <button ref={keep} type="button" className="btn" onClick={onKeep}>{t('wizard.keep')}</button>
-        <button type="button" className="btn primary" onClick={onDiscard}>{t('wizard.discard')}</button>
-      </div>
-    </div>
   );
 }
 
 /** the review: every value by step, each group with "Change", warnings and notes below */
 function Review({ d, fp, botState, acmeReady, onEdit }: { d: Draft; fp: FP; botState: BotState; acmeReady: boolean | null; onEdit: (k: StepKey) => void }) {
-  const { t, f: fmt } = useT();
-  const list = (v: string[]) => (clean(v).length ? clean(v).join(', ') : t('wizard.none'));
-  const onOff = (b: boolean) => t(b ? 'wizard.on' : 'wizard.off');
-  const special = d.special.filter((x) => x.path.trim());
-  const groups: { k: StepKey; rows: [string, string, boolean?][] }[] = [
-    { k: 'basics', rows: [[t('sites.domains'), list(d.domains), true], [t('sites.upstream'), d.upstream || '–', true], [t('sites.id'), d.id || '–', true], [t('sites.lanOnly'), onOff(d.lanOnly)]] },
-    { k: 'app', rows: [
-      [t('sites.profile'), t(`sites.profile.${d.profile}`)], [t('sites.wafMode'), t(`sites.waf.${d.waf}`)],
-      [t('sites.methods'), EXTRA_METHODS.filter((m) => d.methods.includes(m)).join(', ') || t('wizard.none')],
-      [t('sites.wafX'), WAF_SETS.filter((x) => d.wafSets.includes(x)).map((x) => t(x === 'nextjs' ? 'sites.wafSet.nextjs' : 'sites.wafSet.betterAuth')).join(', ') || t('wizard.none')],
-      ...(clean(d.wafTextArgs).length ? [[t('sites.wafTextArgs'), list(d.wafTextArgs), true] as [string, string, boolean]] : []),
-      ...(clean(d.wafRawBodyPaths).length ? [[t('sites.wafRawBody'), list(d.wafRawBodyPaths), true] as [string, string, boolean]] : []),
-    ] },
-    { k: 'login', rows: [
-      [t('sites.login'), t(`sites.login.${d.loginMode}`)],
-      ...(d.loginMode === 'all' && clean(d.loginFree).length ? [[t('sites.loginFree'), list(d.loginFree), true] as [string, string, boolean]] : []),
-      ...(d.loginMode === 'paths' ? [[t('sites.loginPaths'), list(d.loginPaths), true] as [string, string, boolean]] : []),
-      [t('sites.authPaths'), list(d.authPaths), true], [t('sites.authFail'), clean(d.authPaths).length && d.authFail.length ? [...d.authFail].sort((a, b) => a - b).join(', ') : t('wizard.none'), true],
-      [t('sites.botMode'), d.botMode === 'off' ? t('wizard.off') : `${t(`sites.botMode.${d.botMode}`)} · ${t('wizard.botTtl', { n: d.botTtlH })}`],
-      ...(d.botMode !== 'off' && clean(d.botSkip).length ? [[t('sites.botSkip'), list(d.botSkip), true] as [string, string, boolean]] : []),
-      [t('sites.uaRules'), onOff(d.uaRules)],
-    ] },
-    { k: 'paths', rows: [
-      [t('sites.maxBody'), d.maxBodyMB], [t('sites.healthPath'), d.healthPath.trim() || '/', true],
-      ...(clean(d.hiddenPaths).length ? [[t('sites.hiddenPaths'), list(d.hiddenPaths), true] as [string, string, boolean]] : []),
-      ...(special.length ? [[t('sites.special'), `${t('wizard.specialN', { n: fmt.n(special.length) })}: ${special.map((x) => `${x.path.trim()} (${t(`sites.kind.${x.kind}`)}${x.kind === 'webhook' && x.open ? `, ${t('wizard.hookOpen')}` : ''})`).join(', ')}`, true] as [string, string, boolean]] : []),
-    ] },
-    { k: 'cert', rows: [
-      [t('sites.cert'), t(`sites.certMode.${d.cert}`)], [t('sites.frame'), t(`sites.frame.${d.headers.frame}`)],
-      [t('sites.noindex'), onOff(d.headers.noindex)], [t('sites.permissions'), onOff(d.headers.permissions)], [t('sites.htmlNoCache'), onOff(d.htmlNoCache)],
-    ] },
-    { k: 'ingest', rows: [[t('ingest.title'), d.ingest ? d.ingest.hostname.trim() || '–' : t('wizard.ingestNone'), !!d.ingest]] },
-  ];
-  const notes: { warn: boolean; text: string }[] = [
-    ...(d.waf === 'off' ? [{ warn: true, text: t('wizard.warn.wafOff') }] : []),
-    ...(d.waf === 'detect' ? [{ warn: false, text: t('wizard.warn.wafDetect') }] : []),
-    ...(d.botMode !== 'off' && (botState === 'noModule' || botState === 'noKey') ? [{ warn: true, text: t(`sites.botWarn.${botState}`) }] : []),
+  const T = useT();
+  const { t } = T;
+  const v = siteSummary(d, T);
+  const rows = { basics: v.basics, app: v.app, login: [...v.login, ...v.bots], paths: v.paths, cert: v.cert, ingest: v.ingest };
+  const notes: SummaryNote[] = [
+    ...protectionNotes(d, t, botState),
     ...(d.cert === 'own' ? [{ warn: false, text: t(acmeReady === false ? 'wizard.note.certAcme' : 'wizard.note.certOwn') }] : []),
     ...(d.lanOnly ? [{ warn: false, text: t('wizard.note.lanOnly') }] : []),
     ...(d.ingest ? [{ warn: false, text: t('wizard.note.ingest') }] : []),
   ];
   return (
     <>
-      <div className="wiz-review">
-        {groups.map((g) => (
-          <section key={g.k} className="wiz-group" aria-labelledby={fp.f(`rv-${g.k}`)}>
-            <div className="wiz-group-h">
-              <h4 id={fp.f(`rv-${g.k}`)}>{t(`wizard.step.${g.k}`)}</h4>
-              <button type="button" className="btn xs" aria-label={t('wizard.changeStep', { step: t(`wizard.step.${g.k}`) })} onClick={() => onEdit(g.k)}>{t('wizard.change')}</button>
-            </div>
-            <dl>
-              {g.rows.map(([label, value, mono]) => (
-                <div key={label} className="wiz-row"><dt>{label}</dt><dd className={mono ? 'mono' : undefined}>{value}</dd></div>
-              ))}
-            </dl>
-          </section>
-        ))}
-      </div>
-      {notes.length ? (
-        <ul className="wiz-notes">
-          {notes.map((n) => <li key={n.text} className={n.warn ? 'note bad small' : 'note small'}>{n.text}</li>)}
-        </ul>
-      ) : null}
+      <Summary f={fp.f} notes={notes} boxes={(Object.keys(rows) as (keyof typeof rows)[]).map((k) => ({ key: k, title: t(`wizard.step.${k}`), rows: rows[k], onEdit: () => onEdit(k) }))} />
       <div className="field hdr-toggles"><EnabledSwitch {...fp} /></div>
     </>
   );

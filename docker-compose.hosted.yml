@@ -1,0 +1,17 @@
+# ─────────────────────────────────────────────────────────────
+# Cordon on a server without a LAN (rented server): added to docker-compose.yml by COMPOSE_FILE in .env, which
+# setup.sh writes together with NET_MODE=hosted. An own docker-compose.override.yml is then no longer read by itself – add
+# it to COMPOSE_FILE.
+#
+#   Internet → public address:443 → Docker → cordon-nginx → sites
+#
+# "cordon-lan" is an ordinary Docker network here, used by nginx alone. Docker keeps the address of the visitor.
+# IPv4 only, on purpose: visitors over IPv6 would arrive with the address of Docker's proxy, so bans, country filter and
+# limits could not tell them apart. Such requests get no answer (nginx/scripts/app-nets.sh).
+# ─────────────────────────────────────────────────────────────
+services:
+  nginx:
+    environment:
+      NET_MODE: hosted
+    ports:
+      - "${CORDON_BIND:-0.0.0.0}:443:443"

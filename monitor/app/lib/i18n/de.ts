@@ -15,6 +15,8 @@ import { deBackup } from './parts/backup.de.ts';
 import { deWaf } from './parts/waf.de.ts';
 import { deVulns } from './parts/vulns.de.ts';
 import { deDetect } from './parts/detect.de.ts';
+import { deProtect } from './parts/protect.de.ts';
+import { deFront } from './parts/front.de.ts';
 import { deLogin } from './parts/login.de.ts';
 import { deForward } from './parts/forward.de.ts';
 import { deHooks } from './parts/hooks.de.ts';
@@ -23,6 +25,7 @@ import { deDns } from './parts/dns.de.ts';
 import { deAppLogin } from './parts/applogin.de.ts';
 import { deReport } from './parts/report.de.ts';
 import { deSetup } from './parts/setup.de.ts';
+import { deAccess } from './parts/access.de.ts';
 
 const core = {
   'fmt.justNow': 'gerade eben',
@@ -120,4 +123,4 @@ const core = {
   'language.unknown': 'Unbekannte Sprache',
 };
 
-export const de: Record<TKey, string> = { ...core, ...deA, ...deB, ...deC, ...deSites, ...deDemo, ...deNotify, ...deUa, ...deBp, ...deSiteInfo, ...deFailover, ...deBackup, ...deWaf, ...deVulns, ...deDetect, ...deLogin, ...deForward, ...deHooks, ...deNets, ...deDns, ...deSetup, ...deAppLogin, ...deReport };
+export const de: Record<TKey, string> = { ...core, ...deA, ...deB, ...deC, ...deSites, ...deDemo, ...deNotify, ...deUa, ...deBp, ...deSiteInfo, ...deFailover, ...deBackup, ...deWaf, ...deVulns, ...deDetect, ...deProtect, ...deFront, ...deLogin, ...deForward, ...deHooks, ...deNets, ...deDns, ...deSetup, ...deAccess, ...deAppLogin, ...deReport };

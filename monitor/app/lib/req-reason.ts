@@ -15,6 +15,7 @@ export function reqReason(e: ReasonInput, t: T['t'], decoys: readonly string[] =
   }
   const decoy = !!e.uri && decoys.some((d) => e.uri!.startsWith(d));
   if (e.status === 429) return t('evt.rateLimit');
+  if (e.status === 421) return t('evt.notThroughService');
   // the bot check's own answers: refused without a check page (no page view), forged solution
   if (e.bot === 'd') return t('evt.botRefused');
   if (e.bot === 'f') return t('evt.botForged');

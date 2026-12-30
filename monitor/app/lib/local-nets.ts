@@ -147,10 +147,11 @@ export interface DefaultRow extends LocalNet {
   /** a VPN prefix outside what is local today: so far only the name in the dashboard; saved in the table it becomes local */
   labelOnly?: boolean;
 }
-/** what counts until the table is saved, as rows; `rest` = VPN prefixes no network stands for */
-export function defaultRows(localNets: string, vpnPrefixes: readonly string[]): { rows: DefaultRow[]; rest: string[] } {
+/** what counts until the table is saved, as rows; `rest` = VPN prefixes no network stands for. On a rented server no private network
+ *  counts by itself (nginx/scripts/local-nets.sh) */
+export function defaultRows(localNets: string, vpnPrefixes: readonly string[], hosted = false): { rows: DefaultRow[]; rest: string[] } {
   const rows = new Map<string, DefaultRow>();
-  for (const n of ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', ...localNets.split(' ')]) {
+  for (const n of [...(hosted ? [] : ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']), ...localNets.split(' ')]) {
     const net = toNet(n);
     if (net) rows.set(net.text, { net: net.text, name: '', kind: 'lan' });
   }
@@ -195,9 +196,13 @@ export interface LocalNetsView {
   leftOut: string[];
   /** address of the person who looks at the page, and LAN_SUBNET – for the warning before saving */
   me: string | null; lan: string | null;
+  /** rented server without a LAN */
+  hosted: boolean;
 }
 /** for the page: the saved list, or what counts without one. A damaged list shows the default as a start for a new one. */
-export function localNetsView(r: LocalNetsReport, now: { localNets: string; vpnPrefixes: readonly string[]; me: string | null; lan: string | null }): LocalNetsView {
-  const base = { saved: r.saved, damaged: r.damaged, leftOut: r.leftOut ?? [], me: now.me, lan: now.lan };
-  return r.saved && !r.damaged ? { ...base, rows: r.nets, rest: [] } : { ...base, ...defaultRows(now.localNets, now.vpnPrefixes) };
+export function localNetsView(r: LocalNetsReport, now: { localNets: string; vpnPrefixes: readonly string[]; me: string | null; lan: string | null; hosted?: boolean }): LocalNetsView {
+  const hosted = !!now.hosted;
+  // rented server: the proxy has no LAN
+  const base = { saved: r.saved, damaged: r.damaged, leftOut: r.leftOut ?? [], me: now.me, lan: hosted ? null : now.lan, hosted };
+  return r.saved && !r.damaged ? { ...base, rows: r.nets, rest: [] } : { ...base, ...defaultRows(now.localNets, now.vpnPrefixes, hosted) };
 }

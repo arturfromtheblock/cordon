@@ -51,7 +51,7 @@ export function roleName(d: DatabaseSync, id: number | null): string | null {
 /** Active people of a role without any passkey (addresses, sorted) */
 export function withoutPasskey(d: DatabaseSync, roleId: number): string[] {
   return (d.prepare(`SELECT u.email FROM users u WHERE u.role_id = ? AND u.disabled_at IS NULL
-    AND NOT EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = u.id) ORDER BY u.email COLLATE NOCASE`).all(roleId) as { email: string }[]).map((r) => r.email);
+    AND NOT EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = u.id AND p.rp IS NULL) ORDER BY u.email COLLATE NOCASE`).all(roleId) as { email: string }[]).map((r) => r.email);
 }
 
 export function listRoles(d: DatabaseSync): RoleRow[] {

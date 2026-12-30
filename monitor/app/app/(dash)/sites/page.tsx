@@ -61,7 +61,7 @@ export default async function SitesPage() {
   // logs are kept for a shorter time
   const keep = monitorSettings();
   const methodDays = Math.min(METHOD_DAYS, keep.keepRequestsDays, keep.keepEventsDays);
-  const refusedBy = canEdit ? methodRefusals(db(), now - methodDays * 86400000, now, sites.filter((s) => s.waf === 'on' && s.kind !== 'login')) : new Map();
+  const refusedBy = canEdit ? methodRefusals(db(), now - methodDays * 86400000, now, sites.filter((s) => s.waf === 'on' && !s.kind)) : new Map();
   // known vulnerabilities per target, from the last check (lib/vulns-run.ts)
   const vulnApps = new Map(readApps(db()).map((a) => [a.app, a]));
   const uploads = readUploads(db());
@@ -106,17 +106,17 @@ export default async function SitesPage() {
   const acmeReady = acme ? certReady(acme, tokenInEffect(stackRep?.ok ? stackRep.data : null)) : null;
   const listError = rep.ok && rep.data.error ? t('sites.listError', { site: rep.data.error.site ?? '–', message: siteMessage(rep.data.error.message, t) }) : null;
 
-  return (
+  const notes = (
     <>
-      <div className="page-head">
-        <div><h1>{t('nav.sites')}</h1><p className="lead">{t('sites.lead')}</p></div>
-      </div>
       {!rep.ok ? <p className="note bad" role="status">{t('sites.agentDown', { error: rep.json.error })}</p> : null}
       {listError ? <p className="note bad" role="status">{listError}</p> : null}
       {rep.ok && publicSitesReport(rep.data, t).sync ? <p className="note bad" role="status">{t('sites.syncError')}</p> : null}
-      <SitesAdmin sites={cards} jobs={jobViews(jobs, t, f.ago)} legacyIngest={rep.ok && rep.data.legacyIngest === true} jobsRunning={jobsRep.ok && jobsRep.data.running} canEdit={canEdit} agentOk={rep.ok}
-        managed={managed} acmeReady={acmeReady} wafTrial={engine === 'DetectionOnly'} certWarnDays={certWarnDays} botState={botState}
-        login={signIn ? { switchedOn: signIn.on && signIn.wanted, running: loginState(signIn) === 'running', addresses: loginAddresses(sites) } : null} />
     </>
+  );
+
+  return (
+    <SitesAdmin sites={cards} jobs={jobViews(jobs, t, f.ago)} legacyIngest={rep.ok && rep.data.legacyIngest === true} jobsRunning={jobsRep.ok && jobsRep.data.running} canEdit={canEdit} agentOk={rep.ok}
+      managed={managed} acmeReady={acmeReady} wafTrial={engine === 'DetectionOnly'} certWarnDays={certWarnDays} botState={botState}
+      login={signIn ? { switchedOn: signIn.on && signIn.wanted, running: loginState(signIn) === 'running', addresses: loginAddresses(sites) } : null} notes={notes} />
   );
 }

@@ -11,6 +11,7 @@
 //     within 1 hour of the last message even when it clears and recurs (a spike that lasts longer repeats hourly).
 //   - tripwire_hit: the same pause, per tripwire.
 //   - dns_failover: raised when the record moves to the failover line, `recovered` when it is back on the main line.
+//   - attack_mode: raised when the attack mode (Bans › Attack protection) comes on, `recovered` when it is off again.
 //   - backup_overdue: raised when the last good backup is older than two days, `recovered` when one worked again.
 //   - waf_update_failed: raised when the nginx/WAF update was refused, `recovered` when a later one went through.
 //   - app_vulnerability: one key per app and vulnerability, a second one once it is known to be exploited (vuln-rule.ts);
@@ -41,7 +42,7 @@ export const REMINDER_MS = DAY;
 export const PAUSE_MS = HOUR;
 /** wait before the 2nd, 3rd and 4th attempt (after the 1st, 2nd and 3rd failure); a 4th failure ends it as `failed` */
 export const RETRY_MS = [60000, 5 * 60000, 15 * 60000] as const;
-const WITH_RECOVERY: ReadonlySet<EventKey> = new Set(['target_down', 'service_down', 'cert_expiring', 'dns_failover', 'backup_overdue', 'waf_update_failed', 'forward_failed']);
+const WITH_RECOVERY: ReadonlySet<EventKey> = new Set(['target_down', 'service_down', 'cert_expiring', 'dns_failover', 'backup_overdue', 'waf_update_failed', 'forward_failed', 'attack_mode']);
 /** every finding is its own key: raised once, never again, no recovery */
 const ONE_OFF: ReadonlySet<EventKey> = new Set(['mode_changed', 'login_new_country']);
 const PAUSED: ReadonlySet<EventKey> = new Set(['attack_spike', 'login_failures', 'tripwire_hit', 'hook_new_sender', 'hook_refused']);

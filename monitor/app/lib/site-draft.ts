@@ -106,6 +106,11 @@ export function toLoginSite(d: Draft) {
     headers: s.headers, uaRules: s.uaRules, htmlNoCache: s.htmlNoCache,
   };
 }
+/** the dashboard's own domain (components/AccessSettings.tsx): what is fixed there is not sent */
+export function toDashboardSite(d: Draft, deviceCert: boolean) {
+  const s = toSite(d);
+  return { kind: 'dashboard' as const, deviceCert, id: s.id, enabled: s.enabled, domains: s.domains, waf: s.waf, cert: s.cert, lanOnly: s.lanOnly, uaRules: s.uaRules, wafExceptions: s.wafExceptions };
+}
 /** a new login address: "login", "login-2", … */
 export function newLoginDraft(ids: readonly string[]): Draft {
   let id = 'login';

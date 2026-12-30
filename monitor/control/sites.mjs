@@ -12,6 +12,8 @@ import {
   coveredParts, coversOf, isUnder, LOGIN_APP_UP, LOGIN_AUTH_PATHS, LOGIN_STORED_UPSTREAM, LOGIN_WAF_RULES, loginAddresses, loginFor, loginSiteParts, MAX_LOGIN_PATHS,
   MAX_LOGIN_SITES, protectedParts,
 } from './site-login.mjs';
+import { REFUSE_STATUS } from './front.mjs';
+import { DASH_APP_UP, DASH_AUTH_PATHS, DASH_STORED_UPSTREAM, DASH_WAF_RULES, dashboardParts, MAX_DASHBOARD_SITES } from './site-dashboard.mjs';
 
 export const MAX_SITES = 50;
 export const MAX_DOMAINS = 10;
@@ -147,6 +149,7 @@ export function normUpstream(v, ctx = {}) {
     if (FORBIDDEN_UPSTREAM_HOSTS.includes(host)) throw siteErr('upstream', 'This target is not allowed');
   }
   if (ctx.monitorIp && host === ctx.monitorIp) throw siteErr('upstream', 'This target is not allowed');
+  if (ctx.monitorBind && host === ctx.monitorBind) throw siteErr('upstream', 'This target is not allowed');
   if (ctx.edgeIp && host === ctx.edgeIp) throw siteErr('upstream', 'This target is not allowed');
   // the site's own domains would send every request back to the edge
   if (Array.isArray(ctx.ownDomains) && ctx.ownDomains.includes(host)) throw siteErr('upstream', 'The target cannot be one of the site\'s own domains');
@@ -596,6 +599,16 @@ function checkLoginAddress(raw, others) {
   if (raw.botCheck?.mode !== undefined && raw.botCheck.mode !== 'off') throw siteErr('botCheck', 'A login address has no such setting');
 }
 
+/** the dashboard itself: one host name, and nothing that belongs to an application */
+function checkDashboardAddress(raw, others) {
+  if (others.filter((s) => s.kind === 'dashboard').length >= MAX_DASHBOARD_SITES) throw siteErr('kind', 'The dashboard has an address already');
+  if (raw.domains.length !== 1) throw siteErr('domains', 'The dashboard has exactly one domain');
+  if (raw.upstream !== DASH_STORED_UPSTREAM && !isEmpty(raw.upstream)) throw siteErr('upstream', 'The address of the dashboard has no such setting');
+  for (const k of ['methods', 'hiddenPaths', 'special', 'ingest', 'login']) if (!isEmpty(raw[k])) throw siteErr(k, 'The address of the dashboard has no such setting');
+  if (raw.botCheck?.mode !== undefined && raw.botCheck.mode !== 'off') throw siteErr('botCheck', 'The address of the dashboard has no such setting');
+  if (raw.deviceCert !== undefined && typeof raw.deviceCert !== 'boolean') throw siteErr('deviceCert', 'Invalid setting');
+}
+
 /** one site → clean copy (unknown keys dropped, domains lowercased); throws siteErr(field, message).
  *  `others`: the other sites (already valid) – ids, domains and ingest host names must be unique across them and the
  *  dashboard host name (ctx.monitorHostname). */
@@ -606,8 +619,13 @@ export function checkSite(raw, others = [], ctx = {}) {
   if (typeof raw.enabled !== 'boolean') throw siteErr('enabled', 'Invalid setting');
   if (!Array.isArray(raw.domains) || raw.domains.length < 1 || raw.domains.length > MAX_DOMAINS)
     throw siteErr('domains', `1–${MAX_DOMAINS} domains`);
-  if (raw.kind !== undefined && raw.kind !== 'login') throw siteErr('kind', 'Unknown site kind');
-  const isLogin = raw.kind === 'login';
+  if (raw.kind !== undefined && raw.kind !== 'login' && raw.kind !== 'dashboard') throw siteErr('kind', 'Unknown site kind');
+  const isLogin = raw.kind === 'login', isDash = raw.kind === 'dashboard';
+  if (isDash) {
+    checkDashboardAddress(raw, others);
+    // fixed: the dashboard is a Next.js application, takes at most 1 MB and is never found by search engines or shown in a frame
+    raw = { ...raw, profile: 'nextjs', maxBodyMB: 1, wafSets: ['nextjs'], headers: { frame: 'deny', noindex: true, permissions: false }, authPaths: [], authFail: [401], htmlNoCache: false };
+  }
   if (isLogin) {
     checkLoginAddress(raw, others);
     raw = { ...raw, profile: 'generic', maxBodyMB: raw.maxBodyMB ?? 1 };
@@ -624,7 +642,7 @@ export function checkSite(raw, others = [], ctx = {}) {
     if (taken.has(h)) throw siteErr('domains', 'Domain already used elsewhere');
     domains.push(h);
   }
-  const upstream = isLogin ? '' : normUpstream(raw.upstream, { ...ctx, monitorHostname: monitorHost, ownDomains: domains });
+  const upstream = isLogin || isDash ? '' : normUpstream(raw.upstream, { ...ctx, monitorHostname: monitorHost, ownDomains: domains });
   if (!PROFILES.includes(raw.profile)) throw siteErr('profile', 'Unknown profile');
   if (!WAF_MODES.includes(raw.waf)) throw siteErr('waf', 'Unknown WAF mode');
   if (!int(raw.maxBodyMB, 1, 1024)) throw siteErr('maxBodyMB', 'Body size: 1–1024 MB');
@@ -657,7 +675,7 @@ export function checkSite(raw, others = [], ctx = {}) {
   const updatedBy = raw.updatedBy ?? null;
   if (updatedBy !== null && (typeof updatedBy !== 'string' || !updatedBy || updatedBy.length > 200 || BAD_CHARS.test(updatedBy)))
     throw siteErr('updatedBy', 'Invalid user');
-  return { ...(isLogin ? { kind: 'login' } : {}), id: raw.id, enabled: raw.enabled, domains, upstream, profile: raw.profile, waf: raw.waf, maxBodyMB: raw.maxBodyMB,
+  return { ...(isLogin ? { kind: 'login' } : isDash ? { kind: 'dashboard', deviceCert: raw.deviceCert === true } : {}), id: raw.id, enabled: raw.enabled, domains, upstream, profile: raw.profile, waf: raw.waf, maxBodyMB: raw.maxBodyMB,
     cert: raw.cert, authPaths, authFail, hiddenPaths, healthPath, special, ...wafX, wafExceptions, methods, headers, uaRules, botCheck, lanOnly, htmlNoCache, login, ingest, updated, updatedBy };
 }
 
@@ -674,7 +692,7 @@ export function checkSites(raw, ctx = {}) {
 }
 
 /** the list as it stands in sites.json: a login address gets a target there, for a version that does not know the kind */
-export const storedSites = (sites) => sites.map((s) => (s.kind === 'login' ? { ...s, upstream: LOGIN_STORED_UPSTREAM } : s));
+export const storedSites = (sites) => sites.map((s) => (s.kind === 'login' ? { ...s, upstream: LOGIN_STORED_UPSTREAM } : s.kind === 'dashboard' ? { ...s, upstream: DASH_STORED_UPSTREAM } : s));
 
 // --- rendering ---
 
@@ -959,22 +977,45 @@ export function siteHeaders(s) {
   return { lines, hide };
 }
 
+/** Attack mode: instead of includes/base.conf (the same directives, test/protect.test.mjs compares them) – connections that
+ *  send or read slowly are given up early. Upload and download paths keep their own times. */
+export const ATTACK_BASE = [
+  'server_tokens off;',
+  'client_body_timeout   15s;',
+  'client_header_timeout 10s;',
+  'keepalive_timeout     15s;',
+  'send_timeout          15s;',
+  'large_client_header_buffers 4 32k;',
+  'reset_timedout_connection on;',
+];
+/** requests per second and address in attack mode, on top of the general limit; the burst covers one page with its files */
+export const ATTACK_RATE = 8, ATTACK_BURST = 120;
+
 /** one enabled site → nginx server block. `ownCert`: the site's own certificate exists (/etc/nginx/sitecerts/<id>/).
  *  `detect`: decoy path, decoy names, tripwires and watch level for this site (siteDetect() in detect.mjs).
- *  `logins`: the login addresses of all sites (loginAddresses() in site-login.mjs). */
-export function renderSite(raw, { ownCert = false, detect = null, logins = [] } = {}) {
+ *  `logins`: the login addresses of all sites (loginAddresses() in site-login.mjs).
+ *  `devices`: serial numbers of the device certificates that open the dashboard's address (devices.mjs).
+ *  `attack`: attack mode (protect.mjs) – everybody gets the browser check, limits and timeouts are tighter.
+ *  `front`: a protection service stands in front (front.mjs) – 'on', or 'only' when the site is closed to everybody who does
+ *  not come through it. */
+export function renderSite(raw, { ownCert = false, detect = null, logins = [], devices = [], attack = false, front = null } = {}) {
   // re-check: only validated values are rendered (others = [] – uniqueness is checked by checkSites)
   const s = checkSite(raw, [], {});
+  // the login address and the dashboard have no browser check (checkSite); there only the limits and timeouts change
+  if (attack && !s.kind) s.botCheck = { ...s.botCheck, mode: 'all' };
   if (!s.enabled) throw siteErr('enabled', 'Disabled sites are not rendered');
   const isLogin = s.kind === 'login';
   if (isLogin) { s.authPaths = [...LOGIN_AUTH_PATHS]; s.authFail = [401]; }
+  const isDash = s.kind === 'dashboard';
+  if (isDash) s.authPaths = [...DASH_AUTH_PATHS];
   const cert = ownCert && s.cert === 'own'
     ? [`/etc/nginx/sitecerts/${s.id}/fullchain.pem`, `/etc/nginx/sitecerts/${s.id}/privkey.pem`]
     : ['/etc/nginx/certs/fullchain.pem', '/etc/nginx/certs/privkey.pem'];
-  const d = checkSiteDetect(detect, s);
+  // the dashboard's own requests hold rules and log lines: neither decoy names nor the watch level look at them
+  const d = checkSiteDetect(detect && isDash ? { ...detect, names: [], tripwires: [], watch: false } : detect, s);
   // the site's own rules stand in its server block: they exist for this site only and run before the global ones
   // 11000 marks the site as carrying its own exceptions – the global file's transition block is skipped for it
-  const own = s.waf === 'off' ? [] : [...(s.waf === 'detect' ? ['SecRuleEngine DetectionOnly'] : []), SITE_WAF_MARK, ...(d.watch ? WATCH_RULES : []), ...(isLogin ? LOGIN_WAF_RULES : []), ...wafRules(s)];
+  const own = s.waf === 'off' ? [] : [...(s.waf === 'detect' ? ['SecRuleEngine DetectionOnly'] : []), SITE_WAF_MARK, ...(d.watch ? WATCH_RULES : []), ...(isLogin ? LOGIN_WAF_RULES : isDash ? DASH_WAF_RULES : []), ...wafRules(s)];
   const waf = s.waf === 'off' ? ['    modsecurity off;']
     : own.length ? ['    modsecurity on;', ...modsecTokens(own).map((t) => `    modsecurity_rules ${t};`)]
     : ['    modsecurity on;'];
@@ -986,6 +1027,7 @@ export function renderSite(raw, { ownCert = false, detect = null, logins = [] } 
   const lg = isLogin ? loginSiteParts(sfx)
     : s.login ? protectedParts(s, sfx, { logins, hooks: hooks.map((h) => h.path), bot })
     : s.domains.some((h) => loginFor(h, logins)) ? coveredParts(sfx) : null;
+  const dash = isDash ? dashboardParts(sfx, s.deviceCert ? devices : null) : null;
   const proxy = (ind) => [...proxyLines(ind, hdr.hide), ...(lg?.proxy ?? []).map((l) => `${ind}${l}`)];
   // locations of the edge itself (error pages): without sign-in; and where a refusal of the sign-in leads
   const off = (lg?.off ?? []).map((l) => `        ${l}`);
@@ -1031,7 +1073,8 @@ export function renderSite(raw, { ownCert = false, detect = null, logins = [] } 
       '}');
   }
   // webhook rate limit: a zone of the site's own, so the global template (also after a rollback) need not know it
-  L.push(...(lg?.http ?? []));
+  L.push(...(lg?.http ?? []), ...(dash?.http ?? []));
+  if (attack) L.push(`limit_req_zone $cordon_limit_key zone=cordon_attack_${sfx}:10m rate=${ATTACK_RATE}r/s;`);
   if (hooks.length) L.push(`limit_req_zone $cordon_limit_key zone=cordon_hook_${sfx}:1m rate=${WEBHOOK_RATE}r/s;`);
   L.push(
     `log_format ${siteLog} '${CORDON_LOG_FORMAT[0]}'`,
@@ -1062,14 +1105,14 @@ export function renderSite(raw, { ownCert = false, detect = null, logins = [] } 
   }
   L.push('');
   L.push('server {', '    listen 443 ssl;', '    http2 on;', `    server_name ${s.domains.join(' ')};`, '');
-  L.push('    include /etc/nginx/cordon/base.conf;');
+  L.push(...(attack ? ATTACK_BASE.map((l) => `    ${l}`) : ['    include /etc/nginx/cordon/base.conf;']));
   L.push(`    ssl_certificate     ${cert[0]};`, `    ssl_certificate_key ${cert[1]};`);
-  L.push('    include /etc/nginx/cordon/tls.conf;', ...hdr.lines.map((l) => `    ${l}`), '');
+  L.push('    include /etc/nginx/cordon/tls.conf;', ...(dash?.server ?? []).map((l) => `    ${l}`), ...hdr.lines.map((l) => `    ${l}`), '');
   if (s.htmlNoCache) L.push(`    expires $cordon_html_exp_${sfx};`, '');
   L.push(`    access_log /var/log/nginx/cordon.access.log ${siteLog};`, `    access_log ${TRAP_LOG} ${siteLog} if=$cordon_trap_${sfx};`,
     `    access_log ${DECOY_LOG} cordon_decoy_${sfx} if=$cordon_decoy_${sfx};`,
     '    error_log  /var/log/nginx/cordon.error.log warn;', '');
-  L.push(`    set $app_up ${isLogin ? LOGIN_APP_UP : `http://${s.upstream}`};`, '');
+  L.push(`    set $app_up ${isLogin ? LOGIN_APP_UP : isDash ? DASH_APP_UP : `http://${s.upstream}`};`, '');
   if (lg?.server.length) L.push(...lg.server.map((l) => `    ${l}`), '');
   L.push(
     '    error_page 502 503 504 =503 /__maintenance.html;',
@@ -1116,6 +1159,9 @@ export function renderSite(raw, { ownCert = false, detect = null, logins = [] } 
   // local network only: every address outside LAN/VPN ($cordon_internal of the global template: private networks without
   // the ones shared with applications) is closed without answer, allowlist entries included. The certificate is issued
   // via DNS-01, so it stays valid without any connection from outside.
+  // protection service in front: not closed with 444, which Fail2Ban counts – the address may be forged, or belong to a visitor
+  // whose name server still knows the old address of the site
+  if (front) L.push(`    if ($cordon_front_bad) { return ${REFUSE_STATUS}; }`);
   if (s.lanOnly) L.push('    if ($cordon_internal = 0) { return 444; }');
   L.push(
     `    if ($cordon_block${siteVar})      { return 444; }`,
@@ -1125,8 +1171,9 @@ export function renderSite(raw, { ownCert = false, detect = null, logins = [] } 
     // gets the plain 404 page and is banned at the second one, search engines and link previews only get the page
     ...(d.path ? [`    if ($cordon_decoy_hit_${sfx} = 1) { return 444; }`, `    if ($cordon_decoy_hit_${sfx} ~ "[23]") { return 404; }`] : []),
     `    if ($cordon_geo_ok${siteVar} = 0) { return 444; }`,
-    '    if ($cordon_lock = 444) { return 444; }',
-    '    if ($cordon_lock = 503) { return 503; }',
+    ...(front === 'only' && !s.lanOnly ? [`    if ($cordon_front_direct) { return ${REFUSE_STATUS}; }`] : []),
+    // the dashboard stays reachable in lockdown and maintenance: they are switched off there
+    ...(isDash ? dash.check.map((l) => `    ${l}`) : ['    if ($cordon_lock = 444) { return 444; }', '    if ($cordon_lock = 503) { return 503; }']),
     // user-agent rule "block": closed without answer, like a ban
     `    if ($cordon_uar_${sfx} = 1) { return 444; }`,
     // attack tool of the shipped list: the same, and Fail2Ban bans the address (jail "cordon-decoy")
@@ -1213,7 +1260,7 @@ export function renderSite(raw, { ownCert = false, detect = null, logins = [] } 
         '    }',
       ] : []),
     ]));
-  if (lg?.locations.length) L.push(...lg.locations.map((l) => `    ${l}`));
+  for (const l of [...(lg?.locations ?? []), ...(dash?.locations ?? [])]) L.push(`    ${l}`);
   // any case ("/API/health") and with path parameters ("/api/health;x")
   for (const p of s.hiddenPaths) L.push(`    location ~* "${pathRegex(p, false)}" { return 404; }`);
   L.push('    include /etc/nginx/cordon/block-probes.conf;');
@@ -1296,6 +1343,10 @@ export function renderSite(raw, { ownCert = false, detect = null, logins = [] } 
     ...proxy('        '),
     '    }',
     '}', '');
+  if (attack) {
+    // every location with the general limit gets the tighter one as well (a location does not inherit limit_req)
+    return L.flatMap((l) => (/^        limit_req zone=cordon_general /.test(l) ? [l, `        limit_req zone=cordon_attack_${sfx} burst=${ATTACK_BURST} nodelay;`] : [l])).join('\n');
+  }
   return L.join('\n');
 }
 
@@ -1412,6 +1463,14 @@ const anyAddrOrCidr = (v) => normCidr(v, { 4: 8, 6: 16 }) !== null;
 // count as LAN like the private networks (no country filter, no limits, lockdown and "local network only" let them in)
 const localNets = (v) => { const p = v.split(' '); return v.length <= 1000 && p.length >= 1 && p.length <= 20 && p.every((x) => normCidr(x, { 4: 8, 6: 16 }) === x); };
 const iface = (v) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,14}$/.test(v);
+// where the dashboard listens on a rented server (NET_MODE=hosted): the server itself (127.0.0.1, SSH tunnel) or an address of
+// a private network or VPN – never a public one and never every address (0.0.0.0)
+const bindIp = (v) => {
+  const p = v4parts(v);
+  if (!p) return false;
+  return v === '127.0.0.1' || p[0] === 10 || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) || (p[0] === 192 && p[1] === 168) || (p[0] === 100 && p[1] >= 64 && p[1] <= 127);
+};
+const hostPort = (v) => /^[1-9]\d{3,4}$/.test(v) && +v >= 1024 && +v <= 65535;
 const anomaly = (v) => /^(?:[1-9]|[1-9]\d|100)$/.test(v);
 
 /** key → { test(value) → boolean, secret, file ('edge' = proxy .env, 'monitor' = monitor/.env), empty (value may be "") } */
@@ -1440,7 +1499,15 @@ export const STACK_KEYS = Object.freeze({
   MONITOR_SUBNET: { test: subnet4, secret: false, file: 'monitor' },
   MONITOR_GATEWAY: { test: hostIp4, secret: false, file: 'monitor' },
   MONITOR_HOSTNAME: { test: (v) => normHost(v) === v, secret: false, file: 'monitor', empty: true },
+  MONITOR_BIND: { test: bindIp, secret: false, file: 'monitor' },
+  MONITOR_PORT: { test: hostPort, secret: false, file: 'monitor' },
+  MONITOR_HTTPS_PORT: { test: hostPort, secret: false, file: 'monitor' },
 });
+// own addresses in a LAN exist only there, published ports only on a rented server – setup.sh --apply refuses the other ones
+const LAN_ONLY = ['CORDON_IP', 'LAN_PARENT', 'LAN_SUBNET', 'LAN_GATEWAY', 'MONITOR_IP', 'MONITOR_PARENT', 'MONITOR_SUBNET', 'MONITOR_GATEWAY'];
+const HOSTED_ONLY = ['MONITOR_BIND', 'MONITOR_PORT', 'MONITOR_HTTPS_PORT'];
+/** does a setting exist in this kind of installation? */
+export const stackKeyFits = (key, hosted) => !(hosted ? LAN_ONLY : HOSTED_ONLY).includes(key);
 
 function inSubnet(ip, cidr) {
   const [base, pfx] = cidr.split('/');
@@ -1464,6 +1531,7 @@ function stackCross(m) {
     }
   }
   if (m.CORDON_IP && m.CORDON_IP === m.MONITOR_IP) return ['MONITOR_IP', 'Edge and dashboard need different addresses'];
+  if (m.MONITOR_PORT && m.MONITOR_PORT === m.MONITOR_HTTPS_PORT) return ['MONITOR_HTTPS_PORT', 'The two ports must differ'];
   return null;
 }
 

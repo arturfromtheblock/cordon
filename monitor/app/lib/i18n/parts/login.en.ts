@@ -4,8 +4,8 @@ export const enLogin = {
   /** which language this is, for country names in messages */
   'login.locale': 'en',
   'login.dashboard': 'Cordon dashboard',
-  'login.title': 'Sign-in from a new country',
-  'login.lead': 'Cordon remembers for each site which countries successful sign-ins came from, and sends a message when a country appears that was not seen there for 90 days. This covers sites with login paths and the dashboard itself. Cordon sees that a sign-in worked, not who it was.',
+  'login.countryTitle': 'Sign-in from a new country',
+  'login.countryLead': 'Cordon remembers for each site which countries successful sign-ins came from, and sends a message when a country appears that was not seen there for 90 days. This covers sites with login paths and the dashboard itself. Cordon sees that a sign-in worked, not who it was.',
   'login.enabled': 'Report sign-ins from new countries',
   'login.enabledHelp': 'Off: countries are neither compared nor recorded.',
   'login.stateOn': 'on',

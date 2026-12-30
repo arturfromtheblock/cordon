@@ -15,7 +15,8 @@ import { HEALTH_MAX_AGE_MS, type Health } from './notify/rules.ts';
 export function siteCtx(): SiteCtx {
   const host = (process.env.MONITOR_HOSTNAME || '').trim().toLowerCase();
   const ip = (process.env.MONITOR_IP || '').trim();
-  return { ...(host ? { monitorHostname: host } : {}), ...(ip ? { monitorIp: ip } : {}) };
+  const bind = (process.env.MONITOR_BIND || '').trim();
+  return { ...(host ? { monitorHostname: host } : {}), ...(ip ? { monitorIp: ip } : {}), ...(bind ? { monitorBind: bind } : {}) };
 }
 
 /** the valid sites of sites.json (invalid ones skipped); null when there is no sites.json (env fallback serving) */
@@ -46,7 +47,7 @@ function readSites(strict: boolean): Site[] | null {
 
 /** the domain shown in the header: first enabled site's first domain, else CORDON_DOMAIN, else none */
 export function primaryDomain(sites: Site[] | null = readSitesFile()): string | null {
-  const s = sites?.find((x) => x.enabled && x.kind !== 'login');
+  const s = sites?.find((x) => x.enabled && !x.kind);
   if (s) return s.domains[0];
   const env = (process.env.CORDON_DOMAIN || process.env.DOMAIN || '').trim().toLowerCase();
   return /^[a-z0-9.-]{1,253}$/.test(env) ? env : null;
@@ -106,7 +107,7 @@ export const START_NEED: Record<StartStep, Permission> = {
  *  certificate the ones the enabled sites use count – true = every one is there and not self-signed */
 export function setupSteps(x: { sites: Site[] | null; cert: CertView | null; engine: WafEngine; countries: boolean; notifyReady?: boolean; siteCerts?: boolean }): StartStep[] {
   const steps: StartStep[] = [];
-  if (!x.sites?.some((s) => s.kind !== 'login')) steps.push('site');
+  if (!x.sites?.some((s) => !s.kind)) steps.push('site');
   if (x.siteCerts === false) steps.push('siteCert');
   else if (x.siteCerts === undefined && (!x.cert || x.cert.selfSigned)) steps.push('cert');
   if (x.engine === 'DetectionOnly') steps.push('waf');

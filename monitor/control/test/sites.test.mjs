@@ -58,12 +58,12 @@ test('fixture: stack values and cross-field checks', () => {
 });
 
 test('STACK_KEYS: files and secret flag', () => {
-  assert.equal(Object.keys(STACK_KEYS).length, 21);
+  assert.equal(Object.keys(STACK_KEYS).length, 24);
   // only these may be empty (no dashboard host name, no extra local networks, no optional service)
   assert.deepEqual(Object.entries(STACK_KEYS).filter(([, v]) => v.empty).map(([k]) => k), ['LOCAL_NETS', 'COMPOSE_PROFILES', 'MONITOR_HOSTNAME']);
   assert.deepEqual(Object.entries(STACK_KEYS).filter(([, v]) => v.secret).map(([k]) => k), ['DESEC_TOKEN']);
   assert.deepEqual(Object.entries(STACK_KEYS).filter(([, v]) => v.file === 'monitor').map(([k]) => k),
-    ['MONITOR_IP', 'MONITOR_PARENT', 'MONITOR_SUBNET', 'MONITOR_GATEWAY', 'MONITOR_HOSTNAME']);
+    ['MONITOR_IP', 'MONITOR_PARENT', 'MONITOR_SUBNET', 'MONITOR_GATEWAY', 'MONITOR_HOSTNAME', 'MONITOR_BIND', 'MONITOR_PORT', 'MONITOR_HTTPS_PORT']);
   for (const v of Object.values(STACK_KEYS)) assert.ok(v.file === 'edge' || v.file === 'monitor');
 });
 

@@ -1,5 +1,5 @@
 'use client';
-// Lockfile of the app behind a site (site form, section "Software"): for packages the container does not show. The file is
+// Lockfile of the app behind a site (site form, section "Vulnerabilities"): for packages the container does not show. The file is
 // read by the server and not kept; names and versions stay (lib/vulns-upload.ts).
 import { useId, useState } from 'react';
 import { useRouter } from 'next/navigation';

@@ -37,8 +37,9 @@ export function CopyField({ value, label }: { value: string; label: string }) {
   );
 }
 
-/** afterSave: the site is not saved with an ingest host yet – files and token can only be added after saving */
-export function IngestFields({ value, onChange, err, afterSave = false }: { value: IngestDraft | null; onChange: (v: IngestDraft | null) => void; err: FieldError; afterSave?: boolean }) {
+/** afterSave: the site is not saved with an ingest host yet – files and token can only be added after saving; "here" =
+ *  this form stays open and shows them then */
+export function IngestFields({ value, onChange, err, afterSave = false }: { value: IngestDraft | null; onChange: (v: IngestDraft | null) => void; err: FieldError; afterSave?: boolean | 'here' }) {
   const { t } = useT();
   const id = useId();
   const v = value;
@@ -87,7 +88,7 @@ export function IngestFields({ value, onChange, err, afterSave = false }: { valu
             <ListField id={`${id}-allow`} label={t('ingest.allow')} help={t('ingest.allowHelp')} items={v.allow} onChange={(x) => set({ allow: x })}
               placeholder="198.51.100.0/24" max={100} err={err} field="ingest.allow" mono info={<InfoTip k="ingestAllow" name={t('ingest.allow')} />} />
           </div>
-          {afterSave ? <p className="note" role="note">{t('ingest.filesAfterSave')}</p> : null}
+          {afterSave ? <p className="note" role="note">{t(afterSave === 'here' ? 'ingest.filesHere' : 'ingest.filesAfterSave')}</p> : null}
         </>
       ) : null}
     </fieldset>

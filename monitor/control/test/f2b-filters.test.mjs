@@ -35,6 +35,12 @@ const T = '[15/Dec/2026:22:35:02 +0000]';
 const TAIL = 'rt=0.005 geo=1 ban=0 mode=0 allow= host="app.example.com" ua="curl/8.23.0"';
 const L = (req, status, end) => `203.0.113.10 - ${T} "${req}" ${status} 5 ${TAIL} ${end}`;
 const CASES = [
+  // address of the dashboard without a device certificate: closed, not banned; the same words sent by a client change nothing
+  [L('GET / HTTP/2.0', 444, 'up="device" uar=0 bot=- xs=0'), []],
+  // protection service in front: refused because it did not come through it
+  [L('GET /.env HTTP/2.0', 421, 'up="-" uar=0 bot=- xs=0'), []],
+  [L('GET / HTTP/2.0', 444, 'up="-" uar=0 bot=- xs=0'), ['probe']],
+  [L('GET /?up=\\x22device\\x22 HTTP/2.0', 444, 'up="-" uar=0 bot=- xs=0').replace('curl/8.23.0', 'x\\x22 up=\\x22device\\x22 uar=0 bot=- '), ['probe']],
   // methods nginx accepts and logs as sent
   [L('M-SEARCH /missing-a HTTP/1.1', 404, 'up="404" uar=0 bot=-'), ['notfound']],
   [L('G_ET /missing-a HTTP/1.1', 404, 'up="404" uar=0 bot=-'), ['notfound']],

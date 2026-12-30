@@ -9,6 +9,8 @@
 #   sudo ./setup.sh --defaults    first install without questions – values from environment variables of the same
 #                                 names, e.g.  sudo CORDON_IP=… LAN_PARENT=… LAN_SUBNET=… LAN_GATEWAY=… MONITOR_IP=…
 #                                 ADMIN_EMAIL=… ./setup.sh --defaults
+#                                 rented server without a LAN:  sudo NET_MODE=hosted ADMIN_EMAIL=… ./setup.sh --defaults
+#                                 (optional: MONITOR_BIND, MONITOR_PORT, MONITOR_HTTPS_PORT, LAN_DNS_1/2, CORDON_BIND)
 #                                 LANG_UI=en|de sets the language of this script and the first language of the
 #                                 dashboard (the wizard asks for it; default: the language of the terminal, else en)
 #   sudo ./setup.sh --apply [--yes]
@@ -24,6 +26,9 @@
 # fixed address) when MONITOR_LAN_NETWORK=cordon-lan in monitor/.env (what a first install writes: Docker allows only
 # one macvlan network per parent interface). Older installs keep two networks (cordon-lan, cordon-monitor-lan), each
 # limited to its one address with --ip-range=<ip>/32.
+# Rented server (NET_MODE=hosted in both .env files): the same two networks are ordinary Docker networks with small subnets of
+# their own; port 443 is published on the public address, the dashboard on 127.0.0.1 (SSH tunnel) or a VPN address –
+# docker-compose.hosted.yml, added by COMPOSE_FILE in .env.
 # Backups of .env / monitor/.env before --apply and its progress marker live in .setup-state/ (root only).
 # ─────────────────────────────────────────────────────────────
 set -eu
@@ -139,6 +144,10 @@ in_net() {
   if [ "$_ni" -eq "$_nn" ] || [ "$_ni" -eq $(( _nn | (~_nm & 0xFFFFFFFF) )) ]; then return 2; fi
   return 0
 }
+# rented server: where the dashboard listens – 127.0.0.1 (SSH tunnel) or a private/VPN address, never a public one or 0.0.0.0
+v_private() { v_ipv4 "$1" && re '^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)' "$1"; }
+v_bind() { [ "$1" = 127.0.0.1 ] || v_private "$1"; }
+v_hostport() { re '^[1-9][0-9]{3,4}$' "$1" && [ "$1" -ge 1024 ] && [ "$1" -le 65535 ]; }
 v_iface() { re '^[A-Za-z0-9][A-Za-z0-9._-]{0,14}$' "$1"; }
 v_tz() { [ "${#1}" -le 64 ] && re '^[A-Za-z_]+(/[A-Za-z0-9_+-]+){0,2}$' "$1"; }
 v_dns() { v_hostip4 "$1" || v_ipv6 "$1"; }
@@ -185,7 +194,10 @@ v_upstream() {
 v_countries() { re '^[A-Z]{2}( [A-Z]{2}){0,49}$' "$1"; }
 
 CORDON_KEYS="CORDON_IP LAN_PARENT LAN_SUBNET LAN_GATEWAY LAN_DNS_1 LAN_DNS_2 TZ MODSEC_RULE_ENGINE MODSEC_PARANOIA MODSEC_ANOMALY_INBOUND MODSEC_ANOMALY_OUTBOUND F2B_IGNORE_IP GEO_FAIL_OPEN LOCAL_NETS DESEC_TOKEN COMPOSE_PROFILES"
-MON_KEYS="MONITOR_IP MONITOR_PARENT MONITOR_SUBNET MONITOR_GATEWAY MONITOR_HOSTNAME"
+MON_KEYS="MONITOR_IP MONITOR_PARENT MONITOR_SUBNET MONITOR_GATEWAY MONITOR_HOSTNAME MONITOR_BIND MONITOR_PORT MONITOR_HTTPS_PORT"
+# addresses in a LAN exist only there, published ports only on a rented server (as stackKeyFits in sites.mjs)
+LAN_ONLY="CORDON_IP LAN_PARENT LAN_SUBNET LAN_GATEWAY MONITOR_IP MONITOR_PARENT MONITOR_SUBNET MONITOR_GATEWAY"
+HOSTED_ONLY="MONITOR_BIND MONITOR_PORT MONITOR_HTTPS_PORT"
 is_stack_key() { case " $CORDON_KEYS $MON_KEYS " in *" $1 "*) return 0 ;; esac; return 1; }
 is_edge_key() { case " $CORDON_KEYS " in *" $1 "*) return 0 ;; esac; return 1; }
 # one stack value (fixed key list; "" only where the dashboard allows it)
@@ -207,6 +219,8 @@ check_stack() {
     DESEC_TOKEN) v_desec "$2" ;;
     COMPOSE_PROFILES) [ "$2" = login ] ;;
     MONITOR_HOSTNAME) v_host "$2" ;;
+    MONITOR_BIND) v_bind "$2" ;;
+    MONITOR_PORT|MONITOR_HTTPS_PORT) v_hostport "$2" ;;
     *) return 1 ;;
   esac
 }
@@ -269,7 +283,8 @@ write_ignore() { # F2B_IGNORE_IP → fail2ban/jail.d/00-ignore.local (renamed in
   chmod 644 "$_gt"; mv -fT "$_gt" "$_gf"
 }
 lan_create() { # name subnet gateway ip-range ("" = none) parent
-  if [ -n "$4" ]; then docker network create -d macvlan --subnet="$2" --gateway="$3" --ip-range="$4" -o parent="$5" "$1"
+  if [ "$HOSTED" = 1 ]; then docker network create -d bridge --subnet="$2" --gateway="$3" "$1"
+  elif [ -n "$4" ]; then docker network create -d macvlan --subnet="$2" --gateway="$3" --ip-range="$4" -o parent="$5" "$1"
   else docker network create -d macvlan --subnet="$2" --gateway="$3" -o parent="$5" "$1"; fi
 }
 # "subnet|gateway|ip-range|parent" of a network (nothing when it does not exist)
@@ -279,6 +294,44 @@ lan_get() { _lg=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}|{
 lan_is() { # name subnet gateway ip-range parent
   _lc=$(lan_get "$1") || return 2
   [ "$_lc" = "$2|$3|$4|$5" ]
+}
+# rented server without a LAN (NET_MODE in .env)
+HOSTED=0
+net_mode() { # → HOSTED from .env; anything but lan/hosted stops
+  case $(env_get .env NET_MODE) in ''|lan) HOSTED=0 ;; hosted) HOSTED=1 ;; *) die "NET_MODE in .env: lan / hosted" ;; esac
+}
+own_addr() { # is this an address of this host? (yes when that cannot be told)
+  [ "$1" = 127.0.0.1 ] && return 0
+  _oa=$(ip -4 -o addr show 2>/dev/null) || return 0
+  printf '%s\n' "$_oa" | grep -qF " inet $1/"
+}
+front_addr() { # does this address sit on the interface that leads to the internet? Many clouds map the public address to a
+  # private one there, so a dashboard on it would be public
+  [ "$1" = 127.0.0.1 ] && return 1
+  for _fi in $(ip -4 route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1) }'); do
+    ip -4 -o addr show dev "$_fi" 2>/dev/null | grep -qF " inet $1/" && return 0
+  done
+  return 1
+}
+port_used() { # does something on this host listen on the TCP port already?
+  command -v ss >/dev/null 2>&1 && ss -Hltn 2>/dev/null | awk -v p=":$1" '{ if (substr($4, length($4) - length(p) + 1) == p) f = 1 } END { exit !f }'
+}
+# how the dashboard of a rented server is opened: address, port, HTTPS port, host name ("" = none)
+dash_hint() {
+  if [ "$1" = 127.0.0.1 ]; then
+    L "  Dashboard:  only through an SSH tunnel – on your own computer:
+                ssh -L $2:127.0.0.1:$2 USER@THIS-SERVER
+              and while it is open:  http://localhost:$2/
+" "  Dashboard:  nur über einen SSH-Tunnel – auf dem eigenen Rechner:
+                ssh -L $2:127.0.0.1:$2 BENUTZER@DIESER-SERVER
+              und solange er offen ist:  http://localhost:$2/
+"
+  elif [ -n "$4" ]; then L "  Dashboard:  https://$4:$3/   (VPN only; DNS record → $1; certificate: sudo ./cert.sh --monitor – until then http://$1:$2/)
+" "  Dashboard:  https://$4:$3/   (nur im VPN; DNS-Eintrag → $1; Zertifikat: sudo ./cert.sh --monitor – bis dahin http://$1:$2/)
+"
+  else L "  Dashboard:  http://$1:$2/   (VPN only)
+" "  Dashboard:  http://$1:$2/   (nur im VPN)
+"; fi
 }
 shared_lan() { [ "$(env_get monitor/.env MONITOR_LAN_NETWORK)" = cordon-lan ]; }
 
@@ -313,6 +366,7 @@ first_start_off() {
 # ── existing behaviour: folders, files, networks from .env ──
 stack_setup() {
 . ./.env
+net_mode
 
 # older .env: the target was stored under a different name (…_UPSTREAM) → copy it to UPSTREAM
 if ! grep -q '^UPSTREAM=' .env && grep -q '^[A-Z]*_UPSTREAM=' .env; then
@@ -397,11 +451,13 @@ chmod 755 data/control
 # in data/ingest/<id>/) holds private keys and proxy tokens: root and group nginx (101) only; setgid, so folders the
 # control agent creates there get group nginx too. data/agent holds what only the control agent and this script
 # read (pending stack settings, stack.env): root only. data/login is the optional sign-in service (user 8201, group nginx):
-# settings root's, database and socket its own. Only the folders themselves are changed, never their
+# settings root's, database and socket its own. data/dashboard/run holds the socket nginx reaches the dashboard through (setgid:
+# the socket gets group nginx). Only the folders themselves are changed, never their
 # contents (existing files stay as they are).
 for spec in "data/control/sites|root:root|755" "data/sitecerts|root:root|755" "data/ingest|root:101|2750" \
             "data/agent|root:root|700" "data/login|root:root|755" "data/login/config|root:101|750" \
-            "data/login/state|8201:101|700" "data/login/run|8201:101|750"; do
+            "data/login/state|8201:101|700" "data/login/run|8201:101|750" \
+            "data/dashboard|root:root|755" "data/dashboard/run|root:101|2750"; do
   d=${spec%%|*}; rest=${spec#*|}; own=${rest%%|*}; mode=${rest#*|}
   if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then echo "$d is not a plain folder – please check it"; exit 1; fi
   mkdir -p "$d"
@@ -429,7 +485,8 @@ write_ignore "${F2B_IGNORE_IP:-127.0.0.1/8 ::1}"
 L "== Docker network \"cordon\" (nginx ↔ application)" "== Docker-Netz \"cordon\" (nginx ↔ Anwendung)"; echo
 docker network inspect cordon >/dev/null 2>&1 || docker network create cordon
 
-L "== Own LAN IP for nginx: ${CORDON_IP} on ${LAN_PARENT} (macvlan \"cordon-lan\")" "== Eigene LAN-IP für nginx: ${CORDON_IP} an ${LAN_PARENT} (macvlan \"cordon-lan\")"; echo
+if [ "$HOSTED" = 1 ]; then L "== Rented server: port 443 on the public address, Docker network \"cordon-lan\" (${LAN_SUBNET})" "== Gemieteter Server: Port 443 an der öffentlichen Adresse, Docker-Netz \"cordon-lan\" (${LAN_SUBNET})"
+else L "== Own LAN IP for nginx: ${CORDON_IP} on ${LAN_PARENT} (macvlan \"cordon-lan\")" "== Eigene LAN-IP für nginx: ${CORDON_IP} an ${LAN_PARENT} (macvlan \"cordon-lan\")"; fi; echo
 if ! docker network inspect cordon-lan >/dev/null 2>&1; then
   # shared with the dashboard: no ip-range (both containers have fixed addresses); alone: only CORDON_IP
   if shared_lan; then lan_create cordon-lan "${LAN_SUBNET}" "${LAN_GATEWAY}" "" "${LAN_PARENT}"
@@ -496,6 +553,51 @@ detect_addr() {
     DET_HOSTIP=$_da; DET_SUBNET="$(n2ip $(( $(ip2n "$_da") & $(mask "$_dp") )))/$_dp"
   fi
 }
+# ── rented server ──
+nets_meet() { # do two IPv4 networks overlap?
+  _ma=${1#*/}; _mb=${2#*/}; [ "$_ma" -le "$_mb" ] || _ma=$_mb
+  _mm=$(mask "$_ma"); [ $(( $(ip2n "${1%/*}") & _mm )) -eq $(( $(ip2n "${2%/*}") & _mm )) ]
+}
+# two small networks (/29) that neither this host nor Docker uses → W_CORDON_IP … W_MONITOR_GATEWAY
+hosted_nets() {
+  _hn=$(ip -4 route show 2>/dev/null | awk '$1 ~ /^[0-9.]+\/[0-9]+$/ { print $1 }') || _hn=
+  for _hd in $(docker network ls -q 2>/dev/null); do
+    _hn="$_hn $(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$_hd" 2>/dev/null)" || true
+  done
+  for _hb in 172.30.250 172.29.250 172.31.250 10.213.250 10.87.250 192.168.250; do
+    _hc=0
+    for _ho in $_hn; do
+      re '^[0-9.]+/([0-9]|[12][0-9]|3[0-2])$' "$_ho" && v_ipv4 "${_ho%/*}" || continue
+      [ "${_ho#*/}" = 0 ] || ! nets_meet "$_hb.0/28" "$_ho" || _hc=1
+    done
+    [ "$_hc" = 0 ] || continue
+    W_LAN_PARENT=; W_LAN_SUBNET=$_hb.0/29; W_LAN_GATEWAY=$_hb.1; W_CORDON_IP=$_hb.2
+    W_MONITOR_SUBNET=$_hb.8/29; W_MONITOR_GATEWAY=$_hb.9; W_MONITOR_IP=$_hb.10
+    return 0
+  done
+  die "$(L "No free address range for Cordon's own Docker networks – nothing written." "Kein freier Adressbereich für die Docker-Netze von Cordon – nichts geschrieben.")"
+}
+# what a rented server needs from Docker, and what gets in the way
+hosted_checks() {
+  case $(docker info -f '{{.SecurityOptions}}' 2>/dev/null) in *rootless*) die "$(L "Docker runs rootless here: nginx would not see the addresses of the visitors, so bans and filters could not work. Use Docker installed as root – nothing written." \
+    "Docker läuft hier ohne Root-Rechte (rootless): nginx sähe die Adressen der Besucher nicht, Sperren und Filter wären wirkungslos. Docker als root installieren – nichts geschrieben.")" ;; esac
+  _hv=$(docker version -f '{{.Server.Version}}' 2>/dev/null) || _hv=
+  if re '^[0-9]+\.' "$_hv" && [ "${_hv%%.*}" -lt 28 ]; then
+    L "  NOTE: Docker $_hv – up to version 27, other servers in the same network segment of the provider can reach ports that are
+  published on 127.0.0.1. The dashboard still asks for its password; Docker 28 or newer closes this.
+" "  HINWEIS: Docker $_hv – bis Version 27 erreichen andere Server im selben Netzsegment des Hosters auch Ports, die nur auf
+  127.0.0.1 veröffentlicht sind. Das Dashboard verlangt trotzdem sein Passwort; ab Docker 28 ist das behoben.
+"
+  fi
+  if port_used 443; then
+    L "  NOTE: something on this server already listens on port 443 (a web server?). Cordon needs that port – stop it before the start.
+" "  HINWEIS: Auf diesem Server lauscht schon etwas auf Port 443 (ein Webserver?). Cordon braucht den Port – vor dem Start beenden.
+"
+  fi
+}
+w_mode() { [ "$1" = 1 ] || [ "$1" = 2 ]; }
+w_bind() { v_bind "$1" && own_addr "$1" && ! front_addr "$1"; }
+w_port() { v_hostport "$1" && [ "$1" != "$W_MONITOR_HTTPS_PORT" ] && ! port_used "$1"; }
 w_iface() { v_iface "$1" && iface_exists "$1"; }
 w_subnet_ip() { v_hostip4 "$1" && in_net "$1" "$W_LAN_SUBNET"; }
 w_edge_ip() { w_subnet_ip "$1" && [ "$1" != "$W_LAN_GATEWAY" ] && [ "$1" != "${DET_HOSTIP:-}" ]; }
@@ -530,6 +632,41 @@ Hier kommt nur, was der Server zum Start braucht. Durch alles Weitere führt ein
   DET_IF=$(printf '%s\n' "$_wr" | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
   v_iface "${DET_IF:-}" || DET_IF=
   v_hostip4 "${DET_GW:-}" || DET_GW=
+  # an address of the internet on the interface itself: a rented server
+  _wd=1; DET_PUBLIC=
+  if [ -n "$DET_IF" ]; then
+    _wp=$(ip -4 -o addr show dev "$DET_IF" 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "inet") { sub(/\/.*/, "", $(i + 1)); print $(i + 1); exit } }') || _wp=
+    if v_hostip4 "${_wp:-}" && ! v_private "$_wp" && ! re '^169\.254\.' "$_wp"; then _wd=2; DET_PUBLIC=$_wp; fi
+  fi
+  L "Where does this server stand?
+  1 = in an own network behind a router (home, office)
+  2 = rented server (VPS, root server, cloud) with a public address and without a LAN
+" "Wo steht dieser Server?
+  1 = im eigenen Netz hinter einem Router (zu Hause, Büro)
+  2 = gemieteter Server (VPS, Root-Server, Cloud) mit öffentlicher Adresse und ohne LAN
+"
+  ask W_MODE "$(L "  1 or 2" "  1 oder 2")" "$_wd" w_mode "1 / 2"
+  [ "$W_MODE" != 2 ] || HOSTED=1
+  echo
+  if [ "$HOSTED" = 1 ]; then wizard_hosted; else wizard_lan; fi
+  wizard_rest
+}
+wizard_hosted() {
+  hosted_checks
+  L "The dashboard is never open to the internet. 127.0.0.1 = reachable through an SSH tunnel only (always works).
+If this server is in a VPN (WireGuard, Tailscale …), enter its address there instead. Both can be changed later.
+" "Das Dashboard ist nie aus dem Internet erreichbar. 127.0.0.1 = nur über einen SSH-Tunnel (geht immer).
+Steht dieser Server in einem VPN (WireGuard, Tailscale …), stattdessen seine Adresse dort angeben. Beides lässt sich später ändern.
+"
+  W_MONITOR_HTTPS_PORT=8443; while port_used "$W_MONITOR_HTTPS_PORT" && [ "$W_MONITOR_HTTPS_PORT" -lt 8499 ]; do W_MONITOR_HTTPS_PORT=$((W_MONITOR_HTTPS_PORT + 1)); done
+  ask W_MONITOR_BIND "$(L "  Address for the dashboard" "  Adresse für das Dashboard")" 127.0.0.1 w_bind "$(L "127.0.0.1 or an address of this server in a VPN (private range or 100.64.0.0/10), never a public one and not the one on the internet interface: some providers map the public address to it." "127.0.0.1 oder eine Adresse dieses Servers in einem VPN (privater Bereich oder 100.64.0.0/10), nie eine öffentliche und nicht die an der Internet-Schnittstelle: Manche Hoster leiten die öffentliche Adresse dorthin.")"
+  _wq=8080; while port_used "$_wq" && [ "$_wq" -lt 8099 ]; do _wq=$((_wq + 1)); done
+  ask W_MONITOR_PORT "$(L "  Port for the dashboard" "  Port für das Dashboard")" "$_wq" w_port "$(L "A free port from 1024 on, not $W_MONITOR_HTTPS_PORT." "Ein freier Port ab 1024, nicht $W_MONITOR_HTTPS_PORT.")"
+  hosted_nets
+  ask W_LAN_DNS_1 "$(L "  DNS server 1" "  DNS-Server 1")" "9.9.9.9" v_dns "$(L "IPv4 or IPv6 address." "IPv4- oder IPv6-Adresse.")"
+  ask W_LAN_DNS_2 "$(L "  DNS server 2" "  DNS-Server 2")" "1.1.1.1" v_dns "$(L "IPv4 or IPv6 address." "IPv4- oder IPv6-Adresse.")"
+}
+wizard_lan() {
   echo "$(L "Network – nginx and the dashboard get their own addresses in your LAN (macvlan)." "Netzwerk – nginx und das Dashboard bekommen je eine eigene Adresse im LAN (macvlan).")"
   ask W_LAN_PARENT "$(L "  Network interface of this host" "  Netzwerkschnittstelle dieses Rechners")" "$DET_IF" w_iface "$(L "Name of an existing interface, e.g. eth0 (see: ip -4 addr)." "Name einer vorhandenen Schnittstelle, z. B. eth0 (siehe: ip -4 addr).")"
   detect_addr "$W_LAN_PARENT"
@@ -545,6 +682,9 @@ Hier kommt nur, was der Server zum Start braucht. Durch alles Weitere führt ein
   ask_free_ip W_MONITOR_IP "$(L "  Address for the dashboard – outside the DHCP range" "  Adresse für das Dashboard – außerhalb des DHCP-Bereichs")" "$_wm" w_mon_ip "$(L ", not the nginx address" ", nicht die Adresse von nginx")"
   ask W_LAN_DNS_1 "$(L "  DNS server 1" "  DNS-Server 1")" "$W_LAN_GATEWAY" v_dns "$(L "IPv4 or IPv6 address." "IPv4- oder IPv6-Adresse.")"
   ask W_LAN_DNS_2 "$(L "  DNS server 2" "  DNS-Server 2")" "9.9.9.9" v_dns "$(L "IPv4 or IPv6 address." "IPv4- oder IPv6-Adresse.")"
+  W_MONITOR_SUBNET=$W_LAN_SUBNET; W_MONITOR_GATEWAY=$W_LAN_GATEWAY
+}
+wizard_rest() {
   echo
   ask W_TZ "$(L "Time zone" "Zeitzone")" "$(detect_tz)" v_tz "$(L "e.g. Europe/Berlin or UTC." "z. B. Europe/Berlin oder UTC.")"
   ask W_ADMIN_EMAIL "$(L "E-mail address of the first dashboard account" "E-Mail-Adresse des ersten Dashboard-Kontos")" "" v_email "$(L "A plain address such as admin@example.com." "Eine einfache Adresse wie admin@example.com.")"
@@ -581,8 +721,9 @@ Andere DNS-Anbieter (Cloudflare, Hetzner, IONOS …): hier Enter drücken, der A
 
 # --defaults: values from environment variables of the same names
 from_env() {
+  case ${NET_MODE:-lan} in lan) _req="CORDON_IP LAN_PARENT LAN_SUBNET LAN_GATEWAY MONITOR_IP ADMIN_EMAIL" ;; hosted) HOSTED=1; _req=ADMIN_EMAIL ;; *) die "NET_MODE: lan / hosted" ;; esac
   _miss=
-  for k in CORDON_IP LAN_PARENT LAN_SUBNET LAN_GATEWAY MONITOR_IP ADMIN_EMAIL; do
+  for k in $_req; do
     eval "_v=\${$k:-}"; [ -n "$_v" ] || _miss="$_miss $k"
   done
   if [ -n "${DESEC_TOKEN:-}" ]; then
@@ -591,9 +732,16 @@ from_env() {
   if [ -n "${DOMAIN:-}" ] && [ -z "${UPSTREAM:-}" ]; then _miss="$_miss UPSTREAM"; fi
   if [ -n "${UPSTREAM:-}" ] && [ -z "${DOMAIN:-}" ]; then _miss="$_miss DOMAIN"; fi
   [ -z "$_miss" ] || die "$(L "Missing required values:$_miss  (set them as environment variables, see --help) – nothing written." "Es fehlen Werte:$_miss  (als Umgebungsvariablen setzen, siehe --help) – nichts geschrieben.")"
-  W_CORDON_IP=$CORDON_IP; W_LAN_PARENT=$LAN_PARENT; W_LAN_SUBNET=$LAN_SUBNET; W_LAN_GATEWAY=$LAN_GATEWAY
-  W_MONITOR_IP=$MONITOR_IP; W_ADMIN_EMAIL=$ADMIN_EMAIL
-  W_LAN_DNS_1=${LAN_DNS_1:-$LAN_GATEWAY}; W_LAN_DNS_2=${LAN_DNS_2:-9.9.9.9}
+  if [ "$HOSTED" = 1 ]; then
+    hosted_checks; hosted_nets
+    W_MONITOR_BIND=${MONITOR_BIND:-127.0.0.1}; W_MONITOR_PORT=${MONITOR_PORT:-8080}; W_MONITOR_HTTPS_PORT=${MONITOR_HTTPS_PORT:-8443}
+    W_LAN_DNS_1=${LAN_DNS_1:-9.9.9.9}; W_LAN_DNS_2=${LAN_DNS_2:-1.1.1.1}
+  else
+    W_CORDON_IP=$CORDON_IP; W_LAN_PARENT=$LAN_PARENT; W_LAN_SUBNET=$LAN_SUBNET; W_LAN_GATEWAY=$LAN_GATEWAY
+    W_MONITOR_IP=$MONITOR_IP; W_MONITOR_SUBNET=$LAN_SUBNET; W_MONITOR_GATEWAY=$LAN_GATEWAY
+    W_LAN_DNS_1=${LAN_DNS_1:-$LAN_GATEWAY}; W_LAN_DNS_2=${LAN_DNS_2:-9.9.9.9}
+  fi
+  W_ADMIN_EMAIL=$ADMIN_EMAIL
   W_TZ=${TZ:-$(detect_tz)}; W_GEO_ALLOW=${GEO_ALLOW:-}
   W_DESEC_TOKEN=${DESEC_TOKEN:-}; W_ACME_ALIAS=${ACME_ALIAS:-}; W_LETSENCRYPT_EMAIL=${LETSENCRYPT_EMAIL:-}
   W_DOMAIN=${DOMAIN:-}; W_UPSTREAM=${UPSTREAM:-}; W_MONITOR_HOSTNAME=${MONITOR_HOSTNAME:-}
@@ -603,21 +751,27 @@ from_env() {
 # every value once more (both paths), then the cross-field rules; prints all problems
 check_new() {
   _bad=
-  for k in CORDON_IP LAN_PARENT LAN_SUBNET LAN_GATEWAY LAN_DNS_1 LAN_DNS_2 TZ MONITOR_HOSTNAME; do
+  _cl="LAN_PARENT"; [ "$HOSTED" = 0 ] || _cl=$HOSTED_ONLY
+  for k in CORDON_IP $_cl LAN_SUBNET LAN_GATEWAY LAN_DNS_1 LAN_DNS_2 TZ MONITOR_HOSTNAME; do
     eval "_cv=\$W_$k"; check_stack "$k" "$_cv" || _bad="$_bad $k"
   done
   check_stack MONITOR_IP "$W_MONITOR_IP" || _bad="$_bad MONITOR_IP"
   [ -z "$W_DESEC_TOKEN" ] || check_stack DESEC_TOKEN "$W_DESEC_TOKEN" || _bad="$_bad DESEC_TOKEN"
   v_email "$W_ADMIN_EMAIL" || _bad="$_bad ADMIN_EMAIL"
-  iface_exists "$W_LAN_PARENT" || _bad="$_bad LAN_PARENT($(L "no such interface" "Schnittstelle fehlt"))"
+  if [ "$HOSTED" = 1 ]; then
+    own_addr "$W_MONITOR_BIND" || _bad="$_bad MONITOR_BIND($(L "no address of this server" "keine Adresse dieses Servers"))"
+    ! front_addr "$W_MONITOR_BIND" || _bad="$_bad MONITOR_BIND($(L "on the internet interface, could be public" "an der Internet-Schnittstelle, könnte öffentlich sein"))"
+    [ "$W_MONITOR_PORT" != "$W_MONITOR_HTTPS_PORT" ] || _bad="$_bad MONITOR_HTTPS_PORT($(L "same as MONITOR_PORT" "gleich MONITOR_PORT"))"
+    [ -z "${CORDON_BIND:-}" ] || [ "$CORDON_BIND" = 0.0.0.0 ] || v_hostip4 "$CORDON_BIND" || _bad="$_bad CORDON_BIND"
+  else iface_exists "$W_LAN_PARENT" || _bad="$_bad LAN_PARENT($(L "no such interface" "Schnittstelle fehlt"))"; fi
   [ -z "$W_GEO_ALLOW" ] || v_countries "$W_GEO_ALLOW" || _bad="$_bad GEO_ALLOW"
   [ -z "$W_ACME_ALIAS" ] || v_host "$W_ACME_ALIAS" || _bad="$_bad ACME_ALIAS"
   [ -z "$W_LETSENCRYPT_EMAIL" ] || v_email "$W_LETSENCRYPT_EMAIL" || _bad="$_bad LETSENCRYPT_EMAIL"
   [ -z "$W_DOMAIN" ] || v_host "$W_DOMAIN" || _bad="$_bad DOMAIN"
   [ -z "$W_UPSTREAM" ] || v_upstream "$W_UPSTREAM" || _bad="$_bad UPSTREAM"
   [ -z "$_bad" ] || die "$(L "Invalid values:$_bad – nothing written." "Ungültige Werte:$_bad – nichts geschrieben.")"
-  _cx=$(cross_check "$W_CORDON_IP" "$W_LAN_GATEWAY" "$W_LAN_SUBNET" "$W_MONITOR_IP" "$W_LAN_GATEWAY" "$W_LAN_SUBNET") || die "$_cx – $(L "nothing written." "nichts geschrieben.")"
-  if [ -n "$W_UPSTREAM" ] && { [ "${W_UPSTREAM%:*}" = "$W_CORDON_IP" ] || [ "${W_UPSTREAM%:*}" = "$W_MONITOR_IP" ] || [ "${W_UPSTREAM%:*}" = "$W_DOMAIN" ]; }; then
+  _cx=$(cross_check "$W_CORDON_IP" "$W_LAN_GATEWAY" "$W_LAN_SUBNET" "$W_MONITOR_IP" "$W_MONITOR_GATEWAY" "$W_MONITOR_SUBNET") || die "$_cx – $(L "nothing written." "nichts geschrieben.")"
+  if [ -n "$W_UPSTREAM" ] && { [ "${W_UPSTREAM%:*}" = "$W_CORDON_IP" ] || [ "${W_UPSTREAM%:*}" = "$W_MONITOR_IP" ] || [ "${W_UPSTREAM%:*}" = "$W_DOMAIN" ] || [ "${W_UPSTREAM%:*}" = "${W_MONITOR_BIND:-}" ]; }; then
     die "$(L "UPSTREAM cannot be the edge, the dashboard or the site's own domain – nothing written." "UPSTREAM darf nicht nginx, das Dashboard oder die eigene Domain der Site sein – nichts geschrieben.")"
   fi
 }
@@ -631,11 +785,19 @@ row() {
 summary_new() {
   echo
   L "Summary" "Zusammenfassung"; echo
-  row "$(L "Interface" "Schnittstelle")" "$W_LAN_PARENT"
-  row "$(L "Subnet" "Subnetz")" "$W_LAN_SUBNET"
-  row "Gateway" "$W_LAN_GATEWAY"
-  row "$(L "nginx (edge) address" "Adresse von nginx")" "$W_CORDON_IP"
-  row "$(L "Dashboard address" "Adresse des Dashboards")" "$W_MONITOR_IP"
+  if [ "$HOSTED" = 1 ]; then
+    row "$(L "Kind of server" "Art des Servers")" "$(L "rented server, no LAN" "gemieteter Server, kein LAN")"
+    _sv=${CORDON_BIND:-}; [ "$_sv" != 0.0.0.0 ] || _sv=
+    row "$(L "Visitors" "Besucher")" "$(L "port 443 on ${_sv:-the public address} (IPv4)" "Port 443 an ${_sv:-der öffentlichen Adresse} (IPv4)")"
+    if [ "$W_MONITOR_BIND" = 127.0.0.1 ]; then row "Dashboard" "127.0.0.1:$W_MONITOR_PORT ($(L "SSH tunnel" "SSH-Tunnel"))"
+    else row "Dashboard" "$W_MONITOR_BIND:$W_MONITOR_PORT (VPN)"; fi
+  else
+    row "$(L "Interface" "Schnittstelle")" "$W_LAN_PARENT"
+    row "$(L "Subnet" "Subnetz")" "$W_LAN_SUBNET"
+    row "Gateway" "$W_LAN_GATEWAY"
+    row "$(L "nginx (edge) address" "Adresse von nginx")" "$W_CORDON_IP"
+    row "$(L "Dashboard address" "Adresse des Dashboards")" "$W_MONITOR_IP"
+  fi
   row "DNS" "$W_LAN_DNS_1 $W_LAN_DNS_2"
   row "$(L "Time zone" "Zeitzone")" "$W_TZ"
   if [ -n "$W_GEO_ALLOW" ]; then row "$(L "Allowed countries" "Erlaubte Länder")" "$W_GEO_ALLOW"; fi
@@ -663,6 +825,15 @@ write_new() {
   for k in CORDON_IP LAN_PARENT LAN_SUBNET LAN_GATEWAY LAN_DNS_1 LAN_DNS_2 TZ GEO_ALLOW DESEC_TOKEN ACME_ALIAS LETSENCRYPT_EMAIL DOMAIN UPSTREAM; do
     eval "upd \"\$_e\" $k \"\$W_$k\""
   done
+  # rented server: the second compose file publishes the ports. Nothing private is trusted there – the addresses around the
+  # server may belong to others
+  if [ "$HOSTED" = 1 ]; then
+    upd "$_e" NET_MODE hosted; upd "$_e" COMPOSE_FILE docker-compose.yml:docker-compose.hosted.yml
+    [ -z "${CORDON_BIND:-}" ] || upd "$_e" CORDON_BIND "$CORDON_BIND"
+    upd "$_e" F2B_IGNORE_IP "127.0.0.1/8 ::1"
+    upd "$_m" NET_MODE hosted; upd "$_m" COMPOSE_FILE docker-compose.yml:docker-compose.hosted.yml
+    for k in $HOSTED_ONLY; do eval "upd \"\$_m\" $k \"\$W_$k\""; done
+  fi
   # only the wizard asks; --defaults leaves it out (built on this server)
   if [ "$MODE" = wizard ]; then upd "$_e" READY_IMAGES "$W_READY_IMAGES"; fi
   # optional stack values for --defaults (the wizard keeps the example's values)
@@ -673,10 +844,11 @@ write_new() {
       upd "$_e" "$k" "$_v"
     done
   fi
-  # the dashboard joins nginx's macvlan network (one network per parent interface)
+  # the dashboard joins nginx's macvlan network (one network per parent interface); on a rented server it has its own
+  _mn=cordon-lan; [ "$HOSTED" = 0 ] || _mn=cordon-monitor-lan
   upd "$_m" MONITOR_IP "$W_MONITOR_IP"; upd "$_m" MONITOR_PARENT "$W_LAN_PARENT"
-  upd "$_m" MONITOR_SUBNET "$W_LAN_SUBNET"; upd "$_m" MONITOR_GATEWAY "$W_LAN_GATEWAY"
-  upd "$_m" MONITOR_LAN_NETWORK cordon-lan; upd "$_m" TZ "$W_TZ"
+  upd "$_m" MONITOR_SUBNET "$W_MONITOR_SUBNET"; upd "$_m" MONITOR_GATEWAY "$W_MONITOR_GATEWAY"
+  upd "$_m" MONITOR_LAN_NETWORK "$_mn"; upd "$_m" TZ "$W_TZ"
   upd "$_m" ADMIN_EMAIL "$W_ADMIN_EMAIL"; upd "$_m" MONITOR_HOSTNAME "$W_MONITOR_HOSTNAME"
   upd "$_m" LANG_UI "$UI"   # first language of the dashboard
   env_write .env.example .env "$_e"
@@ -696,13 +868,22 @@ finish_new() {
   if [ -n "$W_DESEC_TOKEN" ] && [ -n "$W_DOMAIN" ]; then L "  2. Certificate:        sudo ./cert.sh --test   then   sudo ./cert.sh" "  2. Zertifikat:         sudo ./cert.sh --test   dann   sudo ./cert.sh"
   else L "  2. Sign in – an assistant leads through certificates, sites and features" "  2. Anmelden – ein Assistent führt durch Zertifikate, Sites und Funktionen"; fi
   echo
-  L "  Dashboard:  http://$W_MONITOR_IP/   (LAN only)
-  Sign in:    $W_ADMIN_EMAIL  with the initial password  $_pw
-              (you choose your own password at the first sign-in)
+  if [ "$HOSTED" = 1 ]; then dash_hint "$W_MONITOR_BIND" "$W_MONITOR_PORT" "$W_MONITOR_HTTPS_PORT" "$W_MONITOR_HOSTNAME"
+  else L "  Dashboard:  http://$W_MONITOR_IP/   (LAN only)
 " "  Dashboard:  http://$W_MONITOR_IP/   (nur im LAN)
-  Anmeldung:  $W_ADMIN_EMAIL  mit dem Startpasswort  $_pw
+"; fi
+  L "  Sign in:    $W_ADMIN_EMAIL  with the initial password  $_pw
+              (you choose your own password at the first sign-in)
+" "  Anmeldung:  $W_ADMIN_EMAIL  mit dem Startpasswort  $_pw
               (bei der ersten Anmeldung wird ein eigenes Passwort gesetzt)
 "
+  if [ "$HOSTED" = 1 ]; then
+    L "  Domains:    an A record per domain to the public address of this server${DET_PUBLIC:+ ($DET_PUBLIC)}, no AAAA record (IPv4 only)
+  Firewall:   allow TCP 443 at the provider. Apps must not publish ports of their own – Docker opens them past ufw
+" "  Domains:    je Domain ein A-Eintrag auf die öffentliche Adresse dieses Servers${DET_PUBLIC:+ ($DET_PUBLIC)}, kein AAAA-Eintrag (nur IPv4)
+  Firewall:   TCP 443 beim Hoster freigeben. Apps dürfen keine eigenen Ports veröffentlichen – Docker öffnet sie an ufw vorbei
+"
+  fi
 }
 
 # ── --apply: pending system settings from the dashboard ──
@@ -754,6 +935,7 @@ login_answers() {
 }
 apply() {
   [ -f .env ] || die "No .env – set up first:  sudo ./setup.sh"
+  net_mode
   _d=data/agent; _f=$_d/stack.env
   if [ -L "$_d" ] || { [ -e "$_d" ] && [ ! -d "$_d" ]; }; then die "$_d is not a plain folder – nothing applied."; fi
   if [ ! -e "$_f" ] && [ ! -L "$_f" ]; then echo "Nothing to apply – no settings are waiting ($_f)."; exit 0; fi
@@ -774,6 +956,8 @@ apply() {
     [ "${#_line}" -le 1600 ] || die "stack.env line $_ln: too long – nothing applied."
     _key=${_line%%=*}; _val=${_line#*=}
     is_stack_key "$_key" || die "stack.env line $_ln: unknown setting – nothing applied."
+    _no=$HOSTED_ONLY; [ "$HOSTED" = 0 ] || _no=$LAN_ONLY
+    key_in "$_key" "$_no" && die "stack.env line $_ln: $_key does not exist in this kind of installation (NET_MODE) – nothing applied."
     key_in "$_key" "$_keys" && die "stack.env line $_ln: $_key appears twice – nothing applied."
     check_stack "$_key" "$_val" || die "stack.env line $_ln: invalid value for $_key – nothing applied."
     eval "NEW_$_key=\$_val"; _keys="$_keys $_key"
@@ -829,12 +1013,23 @@ apply() {
   [ "$_edge" = 1 ] && _need="CORDON_IP LAN_PARENT LAN_SUBNET LAN_GATEWAY"
   [ "$_mon" = 1 ] && _need="$_need MONITOR_IP MONITOR_PARENT MONITOR_SUBNET MONITOR_GATEWAY"
   for k in $_need; do
+    case $HOSTED:$k in 1:*_PARENT) continue ;; esac   # an ordinary Docker network has no interface
     eval "_v=\$M_$k"; [ -n "$_v" ] || die "$k is not set in .env/monitor/.env – set it in the dashboard (Settings › System) – nothing applied."
   done
   _x=$(cross_check "$M_CORDON_IP" "$M_LAN_GATEWAY" "$M_LAN_SUBNET" "$M_MONITOR_IP" "$M_MONITOR_GATEWAY" "$M_MONITOR_SUBNET") \
     || die "$_x – nothing applied."
-  if [ "$_edge" = 1 ]; then iface_exists "$M_LAN_PARENT" || die "Interface $M_LAN_PARENT does not exist on this host (LAN_PARENT) – nothing applied."; fi
-  if [ "$_mon" = 1 ]; then iface_exists "$M_MONITOR_PARENT" || die "Interface $M_MONITOR_PARENT does not exist on this host (MONITOR_PARENT) – nothing applied."; fi
+  if [ "$HOSTED" = 1 ]; then
+    if [ -n "$M_MONITOR_PORT" ] && [ "$M_MONITOR_PORT" = "$M_MONITOR_HTTPS_PORT" ]; then die "MONITOR_PORT and MONITOR_HTTPS_PORT must differ – nothing applied."; fi
+    # Docker could not start the dashboard with an address this server does not have, or on a port that is taken
+    if key_in MONITOR_BIND "$_keys"; then own_addr "$M_MONITOR_BIND" || die "$M_MONITOR_BIND is no address of this server – is the VPN running? (MONITOR_BIND) – nothing applied."
+      ! front_addr "$M_MONITOR_BIND" || die "$M_MONITOR_BIND sits on the internet interface: some providers map the public address to it, the dashboard could be public (MONITOR_BIND) – nothing applied."; fi
+    for k in MONITOR_PORT MONITOR_HTTPS_PORT; do
+      eval "_v=\$M_$k; _o=\$OLD_$k"
+      if key_in "$k" "$_keys" && [ "$_v" != "$_o" ] && port_used "$_v"; then die "Port $_v is in use on this server ($k) – nothing applied."; fi
+    done
+  fi
+  if [ "$HOSTED" = 0 ] && [ "$_edge" = 1 ]; then iface_exists "$M_LAN_PARENT" || die "Interface $M_LAN_PARENT does not exist on this host (LAN_PARENT) – nothing applied."; fi
+  if [ "$HOSTED" = 0 ] && [ "$_mon" = 1 ]; then iface_exists "$M_MONITOR_PARENT" || die "Interface $M_MONITOR_PARENT does not exist on this host (MONITOR_PARENT) – nothing applied."; fi
 
   # 3. old → new
   echo "Settings from the dashboard (data/agent/stack.env):"
@@ -930,7 +1125,11 @@ apply() {
   echo
   if [ -n "$_changed" ]; then echo "Applied:$_changed"; else echo "Applied – the values were already in .env; the containers are up to date now."; fi
   if key_in CORDON_IP "$_changed"; then echo "Router: the port forwarding (TCP 443) and internal DNS records must point to $M_CORDON_IP now."; fi
-  if key_in MONITOR_IP "$_changed" || key_in MONITOR_HOSTNAME "$_changed"; then
+  if [ "$HOSTED" = 1 ]; then
+    for k in $HOSTED_ONLY MONITOR_HOSTNAME; do
+      if key_in "$k" "$_changed"; then dash_hint "${M_MONITOR_BIND:-127.0.0.1}" "${M_MONITOR_PORT:-8080}" "${M_MONITOR_HTTPS_PORT:-8443}" "$M_MONITOR_HOSTNAME"; break; fi
+    done
+  elif key_in MONITOR_IP "$_changed" || key_in MONITOR_HOSTNAME "$_changed"; then
     if [ -n "$M_MONITOR_HOSTNAME" ]; then
       echo "Dashboard now: https://$M_MONITOR_HOSTNAME/  (local DNS record → $M_MONITOR_IP; certificate: sudo ./cert.sh --monitor)"
     else echo "Dashboard now: http://$M_MONITOR_IP/"; fi

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { SCHEMA } from '../lib/db.ts';
 import { migrate } from '../lib/schema.ts';
-import { byDay, ipBanCount, ipBans, ipPathCount, ipPathPage, ipPaths, ipReport, ipUaCount, ipUaPage, ipUas, ipWaf, ipWafCount, parsePeriod, periodStart, REPORT_MAX } from '../lib/ip-report.ts';
+import { byDay, ipBanned, ipSums, ipBanCount, ipBans, ipPathCount, ipPathPage, ipPaths, ipReport, ipUaCount, ipUaPage, ipUas, ipWaf, ipWafCount, parsePeriod, periodStart, REPORT_MAX } from '../lib/ip-report.ts';
 
 const IP = '203.0.113.7', NOW = Date.UTC(2026, 11, 30, 12), H = 3600000;
 function fill() {
@@ -59,6 +59,7 @@ test('report: sums, period, only this address; the action log only when allowed'
   const day = ipReport(d, IP, periodStart('day', NOW), { actions: false });
   assert.equal(day.total, 29); // 25 hourly ones including the one at the start of the period, and four more
   assert.deepEqual(day.actions, []);
+  assert.deepEqual([ipSums(d, IP).total, ipSums(d, IP).passed, ipBanned(d, IP)], [r.total, r.passed, r.banned]);
   const none = ipReport(d, '198.51.100.1', 0, { actions: true });
   assert.deepEqual([none.total, none.rejected, none.first, none.paths.length], [0, 0, null, 0]);
 });

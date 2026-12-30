@@ -7,7 +7,7 @@
 
 <h1 align="center">Cordon</h1>
 
-<p align="center">A hardened entry point for self-hosted web apps, with a LAN dashboard to watch and control it.</p>
+<p align="center">A hardened entry point for self-hosted web apps, with a private dashboard to watch and control it.</p>
 
 <p align="center"><a href="https://arturfromtheblock.github.io/cordon/">Website</a> · English · <a href="#deutsch">Deutsch</a></p>
 
@@ -46,6 +46,10 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
   (see [Detection](#detection)). Every part can be switched off.
 - Bot check per site: suspicious visitors, or all of them, solve a short proof-of-work task in the browser before the
   site answers. Self-hosted, no pictures to click, no third-party service.
+- Attack protection (optional, off at first): an attack mode for floods from many addresses, by hand or automatic, and
+  banned addresses dropped before they reach nginx (see [Attack protection](#attack-protection)).
+- Works behind a protection service such as Cloudflare (optional, off at first): the visitor's real address for bans, limits and
+  the country filter (see [Protection service in front](#protection-service-in-front)).
 - App sign-in (optional, off at first): a login page with password and passkey in front of apps without a good sign-in of
   their own (see [App sign-in](#app-sign-in)).
 - Local network only per site: the app keeps a valid certificate, but only LAN and VPN addresses reach it.
@@ -121,6 +125,8 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
 - Admin, Operator and Viewer, plus custom roles built from single permissions.
 - Invitations by link or e-mail, password resets, disabled accounts, session lists, passkeys.
 - Per role: sign in only with a passkey, so a stolen or guessed password opens nothing.
+- Choose how the dashboard is reached: local network, SSH tunnel, VPN, or (optional, off at first) a domain of its own that
+  opens with a passkey only, on request also only for devices with a certificate. See [Access to the dashboard](#access-to-the-dashboard).
 - Sensitive changes ask for the password again; every change is written to the action log.
 
 **Backup**
@@ -184,6 +190,7 @@ All screenshots and the tour at the top come from the demo mode with invented da
 - **cordon-control** is the only container with access to the Docker socket. It accepts requests only from the dashboard
   (bearer token), runs a fixed set of commands on the three proxy containers, and writes the generated nginx and
   Fail2Ban files.
+- **cordon-drop** exists only while [early dropping](#attack-protection) is on.
 
 ## Requirements
 
@@ -194,6 +201,8 @@ All screenshots and the tour at the top come from the demo mode with invented da
   [other DNS providers](#other-dns-providers)), and access to your domain's DNS records. Without it nginx serves a self-signed certificate.
 - A router where you can forward TCP 443.
 
+No LAN, only a public address? Then see [Rented server](#rented-server-without-a-lan); addresses, macvlan and router do not apply there.
+
 ## Quick start
 
 ```sh
@@ -202,7 +211,8 @@ sudo ./setup.sh               # the wizard: asks for the values and writes .env 
 sudo ./deploy.sh --rebuild    # builds the images and starts everything
 ```
 
-The wizard first asks for the language (English or German). It detects your interface, subnet and gateway, proposes two
+The wizard first asks for the language (English or German) and whether Cordon runs in your own network or on a
+[rented server](#rented-server-without-a-lan). In your own network it detects your interface, subnet and gateway, proposes two
 free addresses (checked with ping), and asks for DNS servers, time zone, the admin e-mail, an optional deSEC token with
 ACME alias and Let's Encrypt e-mail (another DNS provider is chosen later in the dashboard), an optional first site (domain
 and target), and whether updates [download ready-made images](#ready-made-images) (default: no, this server builds them).
@@ -236,6 +246,55 @@ site card (with another DNS provider it needs no `ACME_ALIAS`).
 
 Let the firewall only log for a few days, check the Firewall page for false positives from your own app (a hit can
 be excluded for its site right there), then switch it to Block under Settings › System and run `sudo ./setup.sh --apply`.
+
+### Rented server without a LAN
+
+Cordon also runs on a VPS or root server that has nothing but a public address. Choose "rented server" in the wizard, or
+without questions:
+
+```sh
+sudo NET_MODE=hosted ADMIN_EMAIL=you@example.com ./setup.sh --defaults
+sudo ./deploy.sh --rebuild
+```
+
+nginx then listens on port 443 of the server's public IPv4 address. The dashboard is **not public** unless you give it a
+[domain of its own](#access-to-the-dashboard) later. It listens on
+`127.0.0.1` only and is reached through an SSH tunnel from your own computer:
+
+```sh
+ssh -L 8080:127.0.0.1:8080 USER@SERVER        # leave it open, then: http://localhost:8080/
+```
+
+**Dashboard over a VPN instead** (WireGuard, Tailscale …): enter the server's address in the VPN, such as `10.8.0.1`, in
+the wizard, or later under Settings › System › Network, and run `sudo ./setup.sh --apply`. Public addresses are refused, and so is a private
+address on the internet interface, because many clouds map the public address to it. The address has
+to exist before Docker starts; if the VPN comes up later, the dashboard container does not start. A machine in the same network segment as the
+server can send packets for the VPN address straight to it and would see the sign-in page. This rule closes that (`wg0` = VPN
+interface; it does not survive a restart by itself):
+
+```sh
+iptables -I DOCKER-USER ! -i wg0 -p tcp -m conntrack --ctorigdst 10.8.0.1 --ctdir ORIGINAL -j DROP
+```
+
+What to watch on such a server:
+
+- **DNS:** an A record per domain to the public address, no AAAA record. Cordon answers over IPv4 only here.
+- **Firewall:** allow TCP 443 at the provider. Port 80 is not needed.
+- **Apps must not publish ports** (`ports:` in their compose file). Docker opens published ports past `ufw`, and visitors
+  would get around Cordon. The Docker network `cordon` is enough.
+- **Nothing counts as local** until a network is entered under [Local networks](#local-networks). Until then lockdown and
+  maintenance shut everyone out of the sites, and a site set to "Local network only" answers nobody. The dashboard is not affected.
+- **VPN clients** appear with their own address only if the VPN does not rewrite it (Tailscale as a subnet router does unless it runs with `--snat-subnet-routes=false`).
+- **A container that calls its own public domain** gets no answer (444). Let apps talk to each other by container name.
+- **Docker** 28 or newer is recommended: older versions let machines in the same network segment reach ports published on `127.0.0.1`.
+  Rootless Docker and `"iptables": false` do not work, because nginx would no longer see the visitors' addresses.
+- **Your own `docker-compose.override.yml`** has to be added to `COMPOSE_FILE` in `.env`.
+
+HTTPS and passkeys for the dashboard work here too: set a host name, point it to `127.0.0.1` (tunnel) or to the VPN address, and use
+port 8443, for example `https://cordon.example.com:8443/`.
+
+An installation keeps its kind. To move from your own network to a rented server or back, set Cordon up anew; a backup made on the
+other kind is not converted, the addresses in `.env` and `monitor/.env` have to be adjusted by hand.
 
 ### DNS for the DNS-01 challenge
 
@@ -290,8 +349,8 @@ on a site in use the untrusted test certificate replaces the real one.
 
 | Where | What | Takes effect |
 |---|---|---|
-| Dashboard | sites (with the health path), site certificates, API ingest, notification channels, events, thresholds and quiet hours, bans, ban rules, country filter, allowlist, threat lists, operating mode, users and roles, e-mail, Let's Encrypt e-mail, DNS provider for certificates with its access and ACME alias, retention, encrypted backup, local networks, location on the map, own public addresses, nightly firewall update, regular checks (new versions, known vulnerabilities), DNS failover, sign-ins from new countries, log forwarding, log rotation (size, old copies, rotate or delete now), appearance, language | at once |
-| Dashboard, then `sudo ./setup.sh --apply` | proxy and dashboard addresses, interface, subnet, gateway, DNS, time zone, WAF engine and paranoia level, anomaly thresholds, Fail2Ban exceptions, deSEC token, dashboard host name, app sign-in on or off | on the host, after `--apply` shows old → new and you confirm |
+| Dashboard | sites (with the health path), site certificates, API ingest, notification channels, events, thresholds and quiet hours, bans, ban rules, country filter, allowlist, threat lists, operating mode, users and roles, e-mail, Let's Encrypt e-mail, DNS provider for certificates with its access and ACME alias, retention, encrypted backup, local networks, location on the map, own public addresses, nightly firewall update, regular checks (new versions, known vulnerabilities), DNS failover, protection service in front, sign-ins from new countries, log forwarding, log rotation (size, old copies, rotate or delete now), appearance, language | at once |
+| Dashboard, then `sudo ./setup.sh --apply` | proxy and dashboard addresses (on a rented server: address and ports of the dashboard), interface, subnet, gateway, DNS, time zone, WAF engine and paranoia level, anomaly thresholds, Fail2Ban exceptions, deSEC token, dashboard host name, app sign-in on or off | on the host, after `--apply` shows old → new and you confirm |
 | Only on the host | `CONTROL_TOKEN`, `MONITOR_SECRET`, the initial admin password, own error pages (`PAGES_DIR`), container names | edit `.env` / `monitor/.env`, then `sudo ./deploy.sh --rebuild` |
 
 Values from Settings › System wait in `data/agent/stack.env` until you run `--apply`. `deploy.sh` reminds you while
@@ -300,8 +359,9 @@ containers only when network values changed.
 
 ## Sites and certificates
 
-A site is one app behind the proxy. New sites are added with a step-by-step wizard; existing ones are changed in the
-site form with every setting at once. Each setting has an info button (ⓘ) that explains what it does, what to enter
+A site is one app behind the proxy. New sites are added with a step-by-step wizard. "Edit" on an existing one opens its
+own view: an overview of every value, and one section each for basics, firewall, sign-in, bots, paths and sizes,
+certificate and headers, ingest host and vulnerabilities. Changes in several sections are saved together. Each setting has an info button (ⓘ) that explains what it does, what to enter
 and its default. "Next" in the wizard checks the site with the same rules as saving, without saving anything. Its
 settings:
 
@@ -398,7 +458,7 @@ packages your packages bring along. There are two ways to give it to Cordon:
    COPY package-lock.json ./
    ```
 
-2. **Upload:** Sites › Edit › Software, with the permission "Sites" and the password. For `yarn.lock` (and `package-lock.json` of npm 6 and older) choose
+2. **Upload:** Sites › Edit › Vulnerabilities, with the permission "Sites" and the password. For `yarn.lock` (and `package-lock.json` of npm 6 and older) choose
    `package.json` as well. Cordon keeps names, versions and the date, not the file. After an update of the app, upload the new file: when a
    version in it differs from one read in the container, Cordon stops using it and says so. A change that only concerns bundled packages cannot be noticed that way.
    For an app outside of Docker or on another machine there is nothing to compare with; the page then reminds you after 30 days.
@@ -415,6 +475,40 @@ settings, or use maintenance mode. Cordon does not update the apps.
 Limits: only Node.js apps. Without an uploaded lockfile the app has to run in a container on the same host, found by the site's target (container name,
 alias or address in Cordon's Docker networks). Packages of the operating system in the image are not checked. Without a lockfile only direct dependencies are
 checked, and one the build has bundled only when `package.json` names its version exactly.
+
+## Access to the dashboard
+
+Settings › Access shows every way to the dashboard and its state. They can be combined.
+
+| Way | Where | Needs |
+|---|---|---|
+| Local network | your own network | nothing, always on |
+| SSH tunnel | [rented server](#rented-server-without-a-lan) | SSH access to the server, always on |
+| VPN | your own network, or a rented server with the dashboard on its VPN address | a VPN you run |
+| Domain of its own | both, off at first | a free host name such as `cordon.example.com` with a DNS record, and a passkey |
+| Device certificate | extra lock for the domain, off at first | a certificate file on every device |
+
+**Domain of its own.** Enter the host name under Settings › Access. nginx then serves the dashboard like a site, with bans, country filter,
+firewall and limits. Differences:
+
+- Passwords are refused there. The first passkey comes from a one-time link (15 minutes, one use) that Settings › Access and
+  Settings › Your account create over one of the other ways. A passkey belongs to one address, so the one for the domain is separate.
+- Without a session only the sign-in page and its addresses answer. This is checked in front of the application as well as inside it.
+- Lockdown and maintenance do not close it, so that they can be ended. It is not exempt from the country filter: abroad it answers
+  only if that country is allowed.
+- On a rented server, invitations and password resets point to this domain. A password reset also removes the person's passkeys for it.
+- It never replaces the other way in. If something goes wrong, use the local network, the VPN or the SSH tunnel and switch it off there.
+
+**Device certificate.** Create a file per device under Settings › Access, install it with the password shown once, then switch on "Require a device
+certificate". Every other device gets no answer at all, not even the sign-in page. Certificates last two years; removing a device
+closes the domain to it at once. The key that signs them stays in `data/agent`, readable by root only.
+
+**Which to choose.** The fewer people can knock, the better: the tunnel or a VPN shows nothing to the internet. The domain is the convenient way without
+extra software, and with device certificates strangers see as little as with a VPN. The host name itself is not secret: a certificate
+of its own is listed in public certificate logs; the shared wildcard certificate does not reveal it.
+
+nginx reaches the dashboard through a socket in `data/dashboard/run`, not over a network. After an update from an earlier version, run
+the full `sudo ./deploy.sh` once so that nginx has that folder.
 
 ## User-agent rules and bot check
 
@@ -467,7 +561,7 @@ a script written to compute the task – the check filters, it does not prove a 
 
 ## Ban paths
 
-**Ban paths** (Bans › Ban paths) are one list for all sites, up to 200 rules. A request for one of these paths is closed
+**Ban paths** (Bans › Ban paths) are one list for all sites, up to 400 rules. A request for one of these paths is closed
 without an answer (444), and Fail2Ban's jail `cordon-trap` bans the address on the second hit within 10 minutes, with
 the usual stages (one request alone – a link or an image on a foreign page – does not ban). A rule
 is a path pattern, compared without regard to case after nginx has decoded the path (`/%2egit/config` hits `/.git/`):
@@ -478,6 +572,12 @@ is a path pattern, compared without regard to case after nginx has decoded the p
 | `/.git/` | (ends in `/`) the folder and everything in it |
 | `*` | any characters inside one path segment: `/.env.*`, `/*.sql` |
 | `**/` at the start | at any depth: `**/.env` also hits `/app/.env` |
+
+A path can also be banned right where it shows up: every WAF hit (Firewall and the page of an address) and every path an
+address tried has **Ban path…**, with the path filled in and, where it fits, the same file in every folder
+(`**/config.json`) or the whole hidden folder (`**/.git/`) as the wider choice. Several paths of a table can be banned in
+one go; only hits on the path itself (not on a parameter) and paths nobody answered are offered there. The check below
+applies to all of them; a path an app uses says so instead of the button.
 
 Rules come in groups that are added in one click. The setup assistant offers the version control and secret file groups (`**/.git/`,
 `**/.env`, `**/.aws/`, `**/id_rsa` …); a new installation starts without rules, one from before v1.2.3 keeps its own. More groups: WordPress, PHP tools and script files, admin consoles, products and
@@ -524,6 +624,68 @@ Bans come from the jails `cordon-decoy` (first hit) and `cordon-decoy-br` (secon
 like a browser; never permanent). Both can be changed under Bans › Rules. LAN and VPN addresses and allowlisted
 addresses are never banned by them; a decoy name is refused there as well.
 
+## Attack protection
+
+**Attack protection** (Bans › Attack protection) helps when many addresses flood the sites with requests at the same time.
+All of it is off until it is switched on. Changes need the permission for ban rules and the password.
+
+| Part | What it does |
+|---|---|
+| Attack mode | Every visitor of every site gets the [bot check](#user-agent-rules-and-bot-check), each address 8 requests per second (bursts up to 120), and slow connections are closed after 10 to 15 seconds. For 15 minutes up to 24 hours, or until it is switched off. |
+| Switch on automatically | Every 10 seconds Cordon counts the requests of the last minute from the internet (without local networks, allowlisted addresses and requests closed without an answer). Two counts in a row at or above the limit switch the attack mode on. It ends 15 minutes after the number has fallen below half the limit. The page shows the busiest minute of the last 24 hours as a guide. After switching it off by hand, the automatic waits 30 minutes. |
+| Drop banned addresses early | nginx closes a banned address only after the TLS handshake. With this, the kernel throws its first packet away: `in attack mode` or `always`. An address with more than 300 connections at once is dropped as well, for 10 minutes. |
+
+- **Not affected by the attack mode:** local networks, allowlisted addresses, webhook paths, the paths without check of a site, and login
+  addresses (they only get the tighter limits). Single sites can be left out.
+- **Programs without a browser** (an app or a script that calls an API) cannot pass the check. Leave such a site out, add the path to
+  its paths without check, or put the caller on the allowlist.
+- **How early dropping works:** the control agent starts the container `cordon-drop` in the network of cordon-nginx. It has one
+  capability (`NET_ADMIN`), read-only files and no access to Docker, and it sets a blackhole route for every address on the ban and
+  threat lists. The host's own network is not touched. It exists only while the setting is on, and removes its routes when it stops or
+  when the control agent has been silent for 10 minutes. Before `docker compose down`, switch it off or remove it with
+  `docker rm -f cordon-drop`.
+- **Dropped attempts leave no line in the request log**, so figures about banned addresses are lower while it is active.
+- **Webhook paths that accept deliveries from any address** let banned senders in as well. With such a path, `always` acts like
+  `in attack mode`.
+- **Notification** "Attack mode switched" (urgent) for on and off, by hand or automatic.
+- **What it cannot do:** when an attack fills the internet line, the packets have arrived before Cordon sees them. Only the hoster, the
+  internet provider or a protection service in front of the server can help then. See
+  [Protection service in front](#protection-service-in-front).
+
+## Protection service in front
+
+For domains that lead to a service such as Cloudflare first. nginx then sees the addresses of the service, so bans, limits and the
+country filter would hit the service and with it everybody. **Settings › System › Protection service in front** makes nginx take
+the visitor's address from the header the service sets. Off by default; without it nothing changes.
+
+**The order matters: switch it on in Cordon first, then change the DNS. Going back, change the DNS first and switch it off last.**
+
+1. Switch it on and choose the service. The networks of Cloudflare are built in; for another service enter its networks and the header
+   that carries the visitor's address.
+2. Move the DNS. With the Free and Pro plans, Cloudflare runs the whole DNS of the domain: add the domain there, compare all records
+   (mail included), switch DNSSEC off at the old provider at least 24 hours earlier, then enter its name servers at the registrar.
+   Keeping the DNS elsewhere and using a CNAME needs the Business plan. Many other services only need a CNAME or an A record.
+3. SSL/TLS mode **Full (strict)**; Cordon's Let's Encrypt certificates fit.
+4. Records of the sites: "Proxied". These stay on "DNS only": every `_acme-challenge` record, ingest hosts (mutual TLS) and a dashboard
+   domain that asks for a device certificate. A service ends the TLS connection, so a client certificate never arrives here.
+5. If certificates were requested through the DNS of the old provider, enter a Cloudflare token under Settings › System ›
+   Certificates. With an ACME alias, copying the `_acme-challenge` CNAME records is enough.
+6. "Check" asks a public name server (`dns.google`, only on click) where the domains lead, and counts requests that still carry an
+   address of the service. A site whose domains lead to the service can then be limited to it: direct requests get status 421.
+
+How it works and what it trusts:
+
+- The header counts only on connections from the networks of the service. From `X-Forwarded-For` the last address outside those
+  networks is taken; what a visitor wrote in front of it is ignored.
+- Requests that claim an address of the local network, and requests sent by a Cloudflare Worker of a foreign zone (such a script can
+  name any visitor address), are refused with status 421. No ban counts these.
+- Once a day the dashboard compares the built-in networks with `www.cloudflare.com/ips-v4` and `ips-v6`, only while the setting is on. A
+  list that differs too much is refused and noted in the action log. Without an answer the last list stays.
+- With the DNS failover, a proxied CNAME can point to the record Cordon switches.
+- "Drop banned addresses early" leaves the networks of the service out. Bans of visitors behind it still apply, in nginx.
+- Leave "Pseudo IPv4" in Cloudflare off or on "Add header": "Overwrite headers" replaces IPv6 addresses with invented ones.
+- Uploads are limited by the service (Cloudflare: 100 MB with Free and Pro), and it can read the traffic.
+
 ## API ingest for agents (mutual TLS)
 
 Some apps receive data from machine clients, for example agents or connectors on other systems. For those, a site can have an
@@ -557,7 +719,7 @@ bot check, let in by lockdown and maintenance and by sites set to "Local network
 IPv6), an optional name and a kind: the dashboard shows addresses as "own network" (LAN) or "VPN".
 
 - **Until the table is saved** it shows what counts by itself: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, the networks from
-  `LOCAL_NETS` in `.env`, and the VPN prefixes. A VPN prefix outside these networks is only a name so far; it is marked, and becomes
+  `LOCAL_NETS` in `.env`, and the VPN prefixes. On a [rented server](#rented-server-without-a-lan) only `LOCAL_NETS`. A VPN prefix outside these networks is only a name so far; it is marked, and becomes
   local when you save. A prefix that matches no whole network is listed below the table.
 - **Once saved**, only the table counts (and loopback). `LOCAL_NETS` and the VPN prefixes are no longer used. A change applies within
   seconds, without a command on the host. "Reset to default" removes the table.
@@ -572,7 +734,7 @@ IPv6), an optional name and a kind: the dashboard shows addresses as "own networ
 - The name in the dashboard changes for new entries only; stored ones keep theirs.
 
 The list is stored in `data/control/local-nets.txt` (part of the backup) and turned into nginx's files by
-`nginx/scripts/local-nets.sh`. If the file is damaged, only `LAN_SUBNET` is local until the table is saved again. A version
+`nginx/scripts/local-nets.sh`. If the file is damaged, only `LAN_SUBNET` (on a rented server nothing) is local until the table is saved again. A version
 before v1.2.3 ignores the file and goes by `LOCAL_NETS` and the VPN prefixes; after the next update the table counts again.
 
 ## DNS failover
@@ -735,8 +897,11 @@ ruleset(name="cordon") { action(type="omfile" file="/var/log/cordon.log" templat
 
 ## Security model
 
-- The dashboard is reachable only in your LAN: it has its own macvlan address and no route through the proxy. Optional
+- The dashboard is reachable only in your LAN: it has its own macvlan address and no route through the proxy, unless it is given
+  a [domain of its own](#access-to-the-dashboard) (off at first, passkey only, optionally only for devices with a certificate). Optional
   HTTPS and passkeys with a local host name (`sudo ./cert.sh --monitor`).
+- On a [rented server](#rented-server-without-a-lan) the dashboard listens on `127.0.0.1` or a VPN address, never on a public one; setup, dashboard and
+  agent each refuse that. Its own domain goes through nginx.
 - When nginx and the dashboard use the same network interface, the wizard puts both on one macvlan network
   (`cordon-lan`), so the internet-facing nginx and the dashboard share one LAN segment. Where you can, give the dashboard
   its own interface or VLAN (`MONITOR_PARENT`, `MONITOR_LAN_NETWORK=cordon-monitor-lan`).
@@ -1022,6 +1187,7 @@ checks that both dictionaries have the same keys and placeholders. Extend it to 
 | Path | Content |
 |---|---|
 | `docker-compose.yml`, `.env.example` | the proxy stack: `cordon-nginx`, `cordon-acme`, `cordon-fail2ban`, optional `cordon-login` |
+| `docker-compose.hosted.yml`, `monitor/docker-compose.hosted.yml` | additions for a rented server (`NET_MODE=hosted`) |
 | `nginx/` | image, http template, fallback site, ingest template, includes, error pages, helper scripts, the bot check (`botcheck/`) |
 | `modsecurity/` | rule exclusions before and after the Core Rule Set |
 | `fail2ban/` | jails, filters and the action that writes the block lists |
@@ -1079,6 +1245,12 @@ Was Cordon tut:
   Ködernamen und Stolperdrähte (erfundene Zugangsdaten für Passwort-Manager, Wiki oder Backup; eine Anmeldung damit löst eine
   dringende Benachrichtigung aus). Eine strengere Firewall-Stufe beobachtet nur und sperrt niemanden. Jeder Teil lässt
   sich abschalten.
+- Angriffsschutz (Sperren › Angriffsschutz, ab Werk aus): ein Angriffsmodus gegen Fluten von vielen Adressen, von Hand oder
+  automatisch, mit Browser-Prüfung für alle und engeren Limits. Auf Wunsch werden gesperrte Adressen schon vor nginx verworfen. Eine
+  überfüllte Internetleitung kann nur der Hoster oder ein Schutzdienst davor entlasten.
+- Betrieb hinter einem Schutzdienst wie Cloudflare (Einstellungen › System › Schutzdienst vor dem Server, ab Werk aus): Sperren,
+  Limits und Länderfilter gelten für die echte Besucheradresse. Zuerst in Cordon einschalten, dann das DNS umstellen (Ablauf oben
+  unter „Protection service in front“).
 - Dashboard mit Live-Weltkarte, Anfragen, Firewall-Treffern, Bans, IP-Seiten mit Abuse-Bericht, Betriebsmodi, Benutzern
   und Passkeys; auf dem Handy voll nutzbar, auf Deutsch und Englisch.
 - Anfragen lassen sich als CSV exportieren (alle Zeilen des aktiven Filters und Zeitraums). Hosts ohne Site erscheinen als
@@ -1123,7 +1295,8 @@ sudo ./setup.sh               # Assistent: fragt die Werte ab und schreibt .env 
 sudo ./deploy.sh --rebuild    # baut die Images und startet alles
 ```
 
-Der Assistent fragt zuerst nach der Sprache (Englisch oder Deutsch). `sudo ./setup.sh --defaults` läuft ohne Fragen mit
+Der Assistent fragt zuerst nach der Sprache (Englisch oder Deutsch) und danach, ob Cordon im eigenen Netz oder auf einem
+gemieteten Server läuft. `sudo ./setup.sh --defaults` läuft ohne Fragen mit
 Umgebungsvariablen, `LANG_UI=de` stellt dabei Deutsch ein.
 
 Danach das Dashboard öffnen (`http://<Dashboard-IP>/`), anmelden und ein eigenes Passwort setzen. Es öffnet sich der
@@ -1149,6 +1322,40 @@ wieder öffnen. Ein Update von einer früheren Version ändert keine Einstellung
 
 Die Firewall zuerst ein paar Tage nur protokollieren lassen, Fehlalarme der eigenen App auf der Firewall-Seite
 ausnehmen, dann unter Einstellungen › System auf „Blockieren“ stellen und `sudo ./setup.sh --apply` ausführen.
+
+### Zugang zum Dashboard
+
+Einstellungen › Zugang zeigt alle Wege zum Dashboard, sie lassen sich kombinieren: lokales Netz oder SSH-Tunnel (immer an), VPN, eine
+eigene Domain (anfangs aus, nur mit Passkey) und dazu Gerätezertifikate (anfangs aus).
+
+- Den ersten Passkey für die eigene Domain erstellt ein Einmal-Link aus Einstellungen › Zugang. Passwörter gelten dort nicht.
+- Bei Lockdown und Wartung bleibt sie erreichbar, Sperren und Länderfilter gelten auch für sie.
+- Mit „Gerätezertifikat verlangen“ bekommen alle anderen Geräte gar keine Antwort.
+- Am wenigsten sichtbar sind Tunnel und VPN. Die eigene Domain ist bequemer und braucht keine zusätzliche Software.
+
+### Gemieteter Server ohne LAN
+
+Cordon läuft auch auf einem VPS oder Root-Server, der nur eine öffentliche Adresse hat. Im Assistenten „gemieteter Server“
+wählen, oder ohne Fragen:
+
+```sh
+sudo NET_MODE=hosted LANG_UI=de ADMIN_EMAIL=admin@example.com ./setup.sh --defaults
+sudo ./deploy.sh --rebuild
+```
+
+nginx nimmt Besucher dann auf Port 443 der öffentlichen IPv4-Adresse an. Das Dashboard ist nicht öffentlich, sondern nur über
+einen SSH-Tunnel erreichbar: `ssh -L 8080:127.0.0.1:8080 BENUTZER@SERVER`, danach `http://localhost:8080/`. Für den Zugang über
+ein VPN die Adresse des Servers im VPN eintragen (im Assistenten oder unter Einstellungen › System › Netzwerk, dann
+`sudo ./setup.sh --apply`). Öffentliche Adressen werden abgelehnt. Eine eigene Domain für das Dashboard lässt sich unter
+Einstellungen › Zugang einschalten, siehe „Zugang zum Dashboard“.
+
+- Je Domain ein A-Eintrag auf die öffentliche Adresse, kein AAAA-Eintrag: Cordon antwortet dort nur über IPv4.
+- Beim Hoster TCP 443 erlauben. Apps dürfen keine eigenen Ports veröffentlichen, weil Docker sie an `ufw` vorbei öffnet.
+- Als lokal zählt nichts, bis unter „Lokale Netze“ ein VPN eingetragen ist. Bis dahin sperren Lockdown, Wartung und „Nur aus dem
+  lokalen Netz“ alle aus; das Dashboard bleibt erreichbar.
+- Docker ab Version 28 wird empfohlen, Rootless-Docker geht nicht.
+
+Weitere Hinweise, auch zum Absichern des VPN-Zugangs, stehen oben unter „Rented server without a LAN“.
 
 ### Aktualisieren
 

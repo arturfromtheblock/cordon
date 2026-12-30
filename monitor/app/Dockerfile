@@ -25,7 +25,7 @@ ENV NODE_ENV=production \
 LABEL cordon.version=${APP_VERSION}
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
-COPY --from=build /app/launch.mjs ./launch.mjs
+COPY --from=build /app/launch.mjs /app/front-gate.mjs ./
 # read by the vulnerability check: the build bundles packages whose versions nothing else in the image tells
 COPY --from=build /app/package-lock.json ./package-lock.json
 # 80 = HTTP (redirects to HTTPS once a certificate is set up), 443 = HTTPS

@@ -192,6 +192,11 @@ export function failoverFinding(f: { enabled: boolean; line: 'main' | 'failover'
   return [{ event: 'dns_failover', subject: null, active: f.line === 'failover', data: {} }];
 }
 
+/** attack_mode: on = active, off = inactive; not known (file unreadable): nothing */
+export function attackFinding(a: { on: boolean; auto: boolean } | null): Finding[] {
+  return a ? [{ event: 'attack_mode', subject: null, active: a.on, data: a.on ? { auto: a.auto ? 1 : 0 } : {} }] : [];
+}
+
 /** backup_overdue: set up, but the last good backup (or the setup, when there was none yet) is more than two days ago =
  *  active, a recent one = inactive. Not set up, agent not reachable or a time that cannot be judged: nothing. */
 export function backupFinding(s: BackupStatus | null, now: number): Finding[] {

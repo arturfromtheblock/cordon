@@ -359,6 +359,11 @@ case $TARGET in v[0-9]*.[0-9]*.[0-9]*) VERSION=$TARGET ;; *) VERSION=$(version_o
 printf '%s\n' "$VERSION" | grep -Eq '^[A-Za-z0-9.-]{1,64}$' || VERSION=$(short "$NEW")
 TAG=$(short "$NEW")   # of the images built here
 
+# rented server without a LAN (NET_MODE=hosted): a version from before that would find neither its networks nor its ports
+if [ "$(env_get .env NET_MODE)" = hosted ] && ! asowner git cat-file -e "$NEW:docker-compose.hosted.yml" 2>/dev/null; then
+  echo "$VERSION cannot run on a server without a LAN (NET_MODE=hosted in .env). Nothing was changed."; exit 1
+fi
+
 # ── Sign-in in front of apps (optional service "login", from v1.2.3) ──
 login_on() { case ",$(env_get .env COMPOSE_PROFILES | tr -d ' ')," in *,login,*) return 0 ;; esac; return 1; }
 login_ok() { docker exec cordon-nginx curl -sf -o /dev/null -m 3 --unix-socket /run/cordon-login/authelia.sock http://localhost/api/health 2>/dev/null; }
@@ -387,6 +392,15 @@ if [ -f "$SITES" ] && [ ! -L "$SITES" ] && ! asowner git cat-file -e "$NEW:monit
   DROP_LOGIN=1
 fi
 
+# ── The dashboard's own domain: a version from before that refuses the whole list of sites with it. Closing this way in opens
+# nothing; the others (LAN, SSH tunnel, VPN) stay ──
+DROP_DASHBOARD=0
+if [ -f "$SITES" ] && [ ! -L "$SITES" ] && ! asowner git cat-file -e "$NEW:monitor/control/site-dashboard.mjs" 2>/dev/null \
+   && grep -Eq '"kind"[[:space:]]*:[[:space:]]*"dashboard"' "$SITES"; then
+  echo "$VERSION cannot serve the dashboard under a domain of its own: this address is removed from the list of sites."
+  DROP_DASHBOARD=1
+fi
+
 if [ -n "$(asowner git status --porcelain)" ]; then
   [ "$WAF" = 0 ] || waf_note changes
   echo "Aborted: the folder has local changes that are not in Git:"
@@ -398,6 +412,7 @@ fi
 changed() { [ "$REBUILD" = 1 ] || ! asowner git diff --quiet "$CURRENT" "$NEW" -- "$@"; }
 STACK=0; NGINX_IMG=0; MONUP=0
 changed docker-compose.yml nginx modsecurity fail2ban && STACK=1
+[ "$(env_get .env NET_MODE)" = hosted ] && changed docker-compose.hosted.yml && STACK=1
 { changed nginx/Dockerfile || ! docker image inspect cordon-nginx:local >/dev/null 2>&1; } && NGINX_IMG=1 && STACK=1
 if [ "$MON" = 1 ]; then
   { changed monitor || [ "$(label cordon-monitor)" != "$VERSION" ]; } && MONUP=1
@@ -688,6 +703,15 @@ open_sites() {
   fi
   echo "The sign-in in front of the sites above is removed (list before: data/agent/sites-protected.json)."
 }
+# drop_dashboard → going back to a version without the dashboard's own domain: the list without it; the one before stays in data/agent
+drop_dashboard() {
+  t=$(mktemp data/control/.sites.XXXXXX) && docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint node cordon-control:latest -e '
+    const j = JSON.parse(require("fs").readFileSync(0, "utf8")), sites = (Array.isArray(j) ? j : j.sites).filter((s) => s.kind !== "dashboard");
+    console.log(JSON.stringify(Array.isArray(j) ? sites : { ...j, sites }, null, 2));' < "$SITES" > "$t" && [ -s "$t" ] || { rm -f "${t:-}"; echo "The list of sites could not be rewritten."; return 1; }
+  cp "$SITES" data/agent/sites-dashboard.json && chmod 600 data/agent/sites-dashboard.json && chmod 644 "$t" && mv -fT "$t" "$SITES" || return 1
+  DASHBOARD_DROPPED=1
+  echo "The dashboard is no longer reachable under its own domain (list before: data/agent/sites-dashboard.json)."
+}
 stack_up() {
   exec_bits
   clear_leftovers
@@ -729,6 +753,7 @@ rollback() {
   [ "$CURRENT" != "$NEW" ] && asowner git checkout -q "$CURRENT" 2>/dev/null || true
   # the sign-in in front of the sites comes back before anything of the previous version starts
   [ "$OPENED" = 1 ] && cp data/agent/sites-protected.json data/control/.sites.back && chmod 644 data/control/.sites.back && mv -fT data/control/.sites.back "$SITES"
+  [ "$DASHBOARD_DROPPED" = 1 ] && cp data/agent/sites-dashboard.json data/control/.sites.back && chmod 644 data/control/.sites.back && mv -fT data/control/.sites.back "$SITES"
   if [ "$STACK" = 1 ]; then
     [ -n "$PREV_NGINX" ] && docker tag "$PREV_NGINX" cordon-nginx:local
     stack_up || true
@@ -755,10 +780,12 @@ rollback() {
 
 NGINX_STEP=0   # 1 while a new nginx image is being put to use
 OPENED=0       # 1 once open_sites has rewritten the list of sites
+DASHBOARD_DROPPED=0   # 1 once drop_dashboard has
 LOGIN_BEFORE=0; if login_on && login_ok; then LOGIN_BEFORE=1; fi
 log "Switching code to $VERSION"
 # from here on any failing command (set -e) rolls back instead of leaving the new code half deployed
 trap 'rc=$?; [ "$rc" -ne 0 ] && rollback; finish' EXIT
+if [ "$DROP_DASHBOARD" = 1 ]; then drop_dashboard; fi
 if [ "$DROP_LOGIN" = 1 ]; then open_sites; fi
 switch_code
 # migrations of the new version (create files/folders new code relies on) – idempotent

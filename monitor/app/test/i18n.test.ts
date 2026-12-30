@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { en } from '../lib/i18n/en.ts';
 import { de } from '../lib/i18n/de.ts';
 import { interpolate, isLocale, localeFromAcceptLanguage, localeKey, makeT, placeholders } from '../lib/i18n/index.ts';
@@ -12,6 +13,16 @@ test('both dictionaries have the same keys', () => {
   const e = Object.keys(en).sort(), d = Object.keys(de).sort();
   assert.deepEqual(d.filter((k) => !(k in en)), [], 'keys only in de.ts');
   assert.deepEqual(e.filter((k) => !(k in de)), [], 'keys missing in de.ts');
+});
+
+test('no key is defined twice: the later part would silently replace the text of the earlier one', () => {
+  const dir = new URL('../lib/i18n/', import.meta.url);
+  for (const l of ['en', 'de']) {
+    const seen = new Map<string, string>();
+    for (const f of [`${l}.ts`, ...fs.readdirSync(new URL('parts/', dir)).filter((n) => n.endsWith(`.${l}.ts`)).map((n) => `parts/${n}`)]) {
+      for (const [, k] of fs.readFileSync(new URL(f, dir), 'utf8').matchAll(/^\s*'([\w.-]+)':/gm)) { assert.equal(seen.get(k), undefined, `${k} in ${f}`); seen.set(k, f); }
+    }
+  }
 });
 
 test('every key has the same placeholders in both languages', () => {

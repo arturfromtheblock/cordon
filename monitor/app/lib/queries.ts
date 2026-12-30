@@ -282,13 +282,6 @@ export function requestCounts(ips: string[], sinceMs: number): Map<string, numbe
   return m;
 }
 
-export function ipSummary(ip: string) {
-  const s = get<{ total: number; first: number | null; last: number | null; rejected: number; ok: number; cc: string | null }>(
-    `SELECT COUNT(*) AS total, MIN(ts) AS first, MAX(ts) AS last, SUM(${REJECTED}) AS rejected, SUM(status < 400) AS ok, MAX(cc) AS cc FROM requests WHERE ip = ?`, ip)!;
-  const bans = get<{ n: number }>("SELECT COUNT(*) AS n FROM f2b_events WHERE ip = ? AND action = 'ban'", ip)!.n;
-  return { ...s, bans };
-}
-
 export function certInfo(): { notAfter: number; issuer: string; subject: string } | null {
   try {
     // data/certs is writable by nginx: no links, no FIFOs (a blocking open here would stop the whole dashboard)
@@ -330,8 +323,4 @@ export function topWafIps(r: Range, limit = 6) {
   return all<{ ip: string; cc: string | null; n: number; blocked: number }>(
     `SELECT ip, MAX(cc) AS cc, COUNT(DISTINCT unique_id) AS n, COUNT(DISTINCT CASE WHEN http_code = 403 THEN unique_id END) AS blocked FROM waf
      WHERE ts >= ? AND ts < ? AND rule_id NOT IN (${SUMMARY}) GROUP BY ip ORDER BY n DESC LIMIT ?`, r.from, r.to, limit);
-}
-
-export function ipStatuses(ip: string) {
-  return all<{ status: number; n: number }>('SELECT status, COUNT(*) AS n FROM requests WHERE ip = ? GROUP BY status ORDER BY n DESC LIMIT 6', ip);
 }

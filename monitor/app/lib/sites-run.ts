@@ -4,7 +4,8 @@
 // (site actions: stillHas; system actions: requireActiveAdmin) → agent call, one write at a time. Pure apart from the
 // injected functions – tested in test/sites-run.test.ts.
 import type { TKey, Vars } from './i18n/index.ts';
-import { isIngestToken, isStackKey, normHost, validateSite, validateStack, type Site, type WafException } from './sites.ts';
+import { isIngestToken, isStackKey, normHost, validateSite, validateStack, type Site, type StackKey, type WafException } from './sites.ts';
+import { stackKeyFits } from './stack-mode.ts';
 import { AGENT, call, serial, type AgentFn, type Failure, type SitesReport, type StackReport } from './sites-client.ts';
 import { checkIngestFiles, newIngestToken, PemError, PEM_FIELDS, WARN_DAYS } from './ingest-pem.ts';
 import { siteMessage } from './site-messages.ts';
@@ -25,7 +26,7 @@ export interface RunDeps {
   audit: (actor: string, action: string, target: string | null, reason: string | null, ok: boolean, detail?: string | null) => void;
   t: Tr;
   /** the dashboard's own host name/address: never a site domain or target (the agent checks with its own values too) */
-  ctx?: { monitorHostname?: string; monitorIp?: string };
+  ctx?: { monitorHostname?: string; monitorIp?: string; monitorBind?: string };
   /** the clock (tests) */
   now?: () => Date;
 }
@@ -33,6 +34,8 @@ export interface SitesDeps extends RunDeps {
   /** true while the person is active and holds "sites" – read fresh inside the queue, right before each agent write
    *  (the route's checks ran before the action waited behind others) */
   stillHas: (userId: number) => boolean;
+  /** only /api/access (admins) may add, change or remove the dashboard's own domain */
+  dashboard?: boolean;
 }
 export interface SystemDeps extends RunDeps {
   /** throws when the person is no longer an active admin (lib/admin-rules.ts) */
@@ -88,9 +91,9 @@ function loginBroken(before: Site[], after: Site[], self: string): { own: string
 }
 const siteNames = (list: Site[], ids: string[]) => ids.map((x) => list.find((s) => s.id === x)?.domains[0] ?? x).join(', ');
 
-/** what the agent gets of a login address: without the fields only an application has */
+/** what the agent gets of a login address or the dashboard's own: without the fields only an application has */
 function wire(s: Site): Partial<Site> {
-  if (s.kind !== 'login') return s;
+  if (!s.kind) return s;
   const { upstream: _u, methods: _m, hiddenPaths: _h, healthPath: _p, special: _s, ingest: _i, botCheck: _b, login: _l, ...rest } = s;
   return rest;
 }
@@ -115,10 +118,11 @@ async function sitesAction(action: (typeof SITE_ACTIONS)[number], b: Record<stri
     const exists = list.data.sites.some((s) => s.id === sid);
     if (b.isNew && exists) return bad(t('siteErr.idTaken'), 'id');
     if (!b.isNew && !exists) return bad(t('siteErr.unknownSite'), 'id', 404);
+    const cur = list.data.sites.find((s) => s.id === sid);
+    if (!d.dashboard && (cur?.kind === 'dashboard' || (site as { kind?: unknown } | null)?.kind === 'dashboard')) return bad(t('siteErr.dashElsewhere'), undefined, 403);
     const others: Site[] = list.data.sites.filter((s) => s.id !== sid);
     const v = validateSite(site, others, d.ctx ?? {});
     if (!v.ok) return bad(siteMessage(v.message, t), v.field);
-    const cur = list.data.sites.find((s) => s.id === sid);
     if (cur && cur.kind !== v.site.kind) return bad(t('siteErr.setting'), 'kind');
     const broken = loginBroken(list.data.sites, [...others, v.site], v.site.id);
     if (broken?.own) return bad(t('siteErr.loginUncovered', { host: broken.own }), 'login', 422);
@@ -147,6 +151,10 @@ async function sitesAction(action: (typeof SITE_ACTIONS)[number], b: Record<stri
   if (action === 'delete') {
     // a login address that sites still need stays (the agent refuses it too)
     const list = await call<SitesReport>(d.agent, 'GET', AGENT.sites, undefined, t);
+    if (!d.dashboard) {
+      if (!list.ok) return failed(list);
+      if (list.data.sites.find((s) => s.id === id)?.kind === 'dashboard') return bad(t('siteErr.dashElsewhere'), undefined, 403);
+    }
     const broken = list.ok ? loginBroken(list.data.sites, list.data.sites.filter((s) => s.id !== id), id) : null;
     if (list.ok && broken) return bad(t('siteErr.loginNeeded', { sites: siteNames(list.data.sites, broken.sites) }), undefined, 409);
     const refused = gate(u, b, 'Site deleted', id, d);
@@ -384,6 +392,8 @@ async function systemAction(action: (typeof SYSTEM_ACTIONS)[number], b: Record<s
   if (Object.keys(set).length) {
     const cur = await call<StackReport>(d.agent, 'GET', AGENT.stack, undefined, t);
     if (!cur.ok) return failed(cur);
+    const other = (Object.keys(set) as StackKey[]).find((k) => !stackKeyFits(k, !!cur.data.hosted));
+    if (other) return bad(t('sysErr.otherMode'), other);
     const v = validateStack(set, plainCurrent(cur.data));
     if (!v.ok) return bad(siteMessage(v.message, t), v.field);
     // shared macvlan network: the dashboard's interface, subnet and gateway follow the edge (the agent checks too)

@@ -1,0 +1,23 @@
+{
+  "ok": [
+    { "in": { "enabled": false, "provider": "cloudflare", "header": "X-Forwarded-For", "nets": [], "only": [] }, "out": { "enabled": false, "provider": "cloudflare", "header": "X-Forwarded-For", "nets": [], "only": [] } },
+    { "in": { "enabled": true, "provider": "cloudflare", "header": "X-Real-IP", "nets": [], "only": ["shop", "app", "shop"], "extra": 1 }, "out": { "enabled": true, "provider": "cloudflare", "header": "X-Real-IP", "nets": [], "only": ["app", "shop"] } },
+    { "in": { "enabled": true, "provider": "other", "header": "X-Forwarded-For", "nets": [" 203.0.113.7/24 ", "203.0.113.0/24", "2001:DB8:1::/48", "198.51.100.9"], "only": [] }, "out": { "enabled": true, "provider": "other", "header": "X-Forwarded-For", "nets": ["203.0.113.0/24", "2001:db8:1::/48", "198.51.100.9"], "only": [] } },
+    { "in": { "enabled": false, "provider": "other", "header": "True-Client-IP", "nets": [], "only": [] }, "out": { "enabled": false, "provider": "other", "header": "True-Client-IP", "nets": [], "only": [] } }
+  ],
+  "bad": [
+    { "in": null, "error": "Settings missing" },
+    { "in": { "enabled": "yes", "provider": "cloudflare", "header": "X-Real-IP", "nets": [], "only": [] }, "error": "Invalid setting" },
+    { "in": { "enabled": true, "provider": "acme", "header": "X-Real-IP", "nets": [], "only": [] }, "error": "Invalid setting" },
+    { "in": { "enabled": true, "provider": "other", "header": "X-Evil; return 200", "nets": ["203.0.113.0/24"], "only": [] }, "error": "Invalid setting" },
+    { "in": { "enabled": true, "provider": "other", "header": "X-Real-IP", "nets": [], "only": [] }, "error": "Networks of the service missing" },
+    { "in": { "enabled": true, "provider": "other", "header": "X-Real-IP", "nets": ["0.0.0.0/0"], "only": [] }, "error": "Network too broad: 0.0.0.0/0" },
+    { "in": { "enabled": true, "provider": "other", "header": "X-Real-IP", "nets": ["198.0.0.0/8"], "only": [] }, "error": "Network too broad: 198.0.0.0/8" },
+    { "in": { "enabled": true, "provider": "other", "header": "X-Real-IP", "nets": ["192.168.1.0/24"], "only": [] }, "error": "Not a public network: 192.168.1.0/24" },
+    { "in": { "enabled": true, "provider": "other", "header": "X-Real-IP", "nets": ["fd00::/32"], "only": [] }, "error": "Not a public network: fd00::/32" },
+    { "in": { "enabled": true, "provider": "other", "header": "X-Real-IP", "nets": ["example.com;"], "only": [] }, "error": "Invalid network: example.com?" },
+    { "in": { "enabled": true, "provider": "other", "header": "X-Real-IP", "nets": [5], "only": [] }, "error": "Invalid network: " },
+    { "in": { "enabled": true, "provider": "cloudflare", "header": "X-Real-IP", "nets": "x", "only": [] }, "error": "At most 500 networks" },
+    { "in": { "enabled": true, "provider": "cloudflare", "header": "X-Real-IP", "nets": [], "only": ["../x"] }, "error": "Invalid list of sites" }
+  ]
+}

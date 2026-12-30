@@ -193,15 +193,15 @@ test('preview and hits: planted worst-case paths (runs of ";", many segments) ar
   assert.ok(performance.now() - t < 1500, `${Math.round(performance.now() - t)} ms`);
 });
 
-test('hits: 200 ordinary rules over 5000 paths 12 segments deep are counted exactly, well inside the time budget', () => {
+test('hits: 400 ordinary rules over 5000 paths 12 segments deep are counted exactly, well inside the time budget', () => {
   const d = freshDb();
   const now = Date.parse('2026-12-02T10:00:00Z');
   const st = d.prepare('INSERT INTO requests (ts, ip, cc, method, uri, status) VALUES (?, ?, ?, ?, ?, ?)');
   d.exec('BEGIN');
   for (let i = 0; i < 5000; i++) st.run(now - 1000 - i, '203.0.113.1', 'US', 'GET', `${'/seg'.repeat(11)}/r${i % 250}.php`, 444);
   d.exec('COMMIT');
-  // 199 rules that hit nothing first, then one per file name; the last rule takes every path no earlier rule took
-  const rules = [...Array.from({ length: 150 }, (_, i) => ({ path: i % 2 ? `**/x${i}/` : `/a${i}/*.bak` })),
+  // 399 rules that hit nothing first, then one per file name; the last rule takes every path no earlier rule took
+  const rules = [...Array.from({ length: 350 }, (_, i) => ({ path: i % 2 ? `**/x${i}/` : `/a${i}/*.bak` })),
     ...Array.from({ length: 49 }, (_, i) => ({ path: `**/r${i}.php` })), { path: '**/*.php' }];
   const t = performance.now();
   const h = bpRuleHits(d, rules, now);

@@ -5,6 +5,7 @@
 import { Fragment, useId, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { StackKey } from '@/lib/sites';
+import { stackKeyFits } from '@/lib/stack-mode';
 import type { AcmeReport, StackReport, StackValue } from '@/lib/sites-client';
 import { DNS_IDS, DNS_PROVIDERS, isDnsId, type DnsId } from '@/lib/dns-providers';
 import { useT } from '@/lib/i18n/client';
@@ -38,6 +39,7 @@ const KIND: Record<StackKey, Kind> = {
   LAN_DNS_1: TEXT('192.0.2.1'), LAN_DNS_2: TEXT(''),
   MONITOR_IP: TEXT('192.0.2.60'), MONITOR_PARENT: TEXT('eth0'), MONITOR_SUBNET: TEXT('192.0.2.0/24'), MONITOR_GATEWAY: TEXT('192.0.2.1'),
   MONITOR_HOSTNAME: TEXT('edge.example.com'),
+  MONITOR_BIND: TEXT('127.0.0.1'), MONITOR_PORT: TEXT('8080'), MONITOR_HTTPS_PORT: TEXT('8443'),
   MODSEC_RULE_ENGINE: { type: 'choice', options: [{ v: 'On', label: 'sys.engine.on' }, { v: 'DetectionOnly', label: 'sys.engine.detect' }] },
   MODSEC_PARANOIA: { type: 'choice', options: ['1', '2', '3', '4'].map((v) => ({ v, label: null })) },
   MODSEC_ANOMALY_INBOUND: TEXT('5'), MODSEC_ANOMALY_OUTBOUND: TEXT('4'),
@@ -48,10 +50,10 @@ const KIND: Record<StackKey, Kind> = {
   COMPOSE_PROFILES: { type: 'choice', options: [] }, // no field: Settings › App sign-in
 };
 // LOCAL_NETS has no field: the table of local networks (LocalNetsSettings) stands in its place
-const SECTIONS: { key: string; title: TKey; lead: TKey; groups: { title?: TKey; keys: StackKey[] }[] }[] = [
-  { key: 'network', title: 'sys.network', lead: 'sys.networkLead', groups: [
+const SECTIONS: { key: string; title: TKey; lead: TKey; hostedLead?: TKey; groups: { title?: TKey; keys: StackKey[] }[] }[] = [
+  { key: 'network', title: 'sys.network', lead: 'sys.networkLead', hostedLead: 'sys.networkLead.hosted', groups: [
     { title: 'sys.edge', keys: ['CORDON_IP', 'LAN_PARENT', 'LAN_SUBNET', 'LAN_GATEWAY', 'LAN_DNS_1', 'LAN_DNS_2'] },
-    { title: 'sys.dashboard', keys: ['MONITOR_IP', 'MONITOR_PARENT', 'MONITOR_SUBNET', 'MONITOR_GATEWAY', 'MONITOR_HOSTNAME'] },
+    { title: 'sys.dashboard', keys: ['MONITOR_IP', 'MONITOR_PARENT', 'MONITOR_SUBNET', 'MONITOR_GATEWAY', 'MONITOR_BIND', 'MONITOR_PORT', 'MONITOR_HTTPS_PORT', 'MONITOR_HOSTNAME'] },
   ] },
   { key: 'firewall', title: 'sys.firewall', lead: 'sys.firewallLead', groups: [
     { keys: ['MODSEC_RULE_ENGINE', 'MODSEC_PARANOIA', 'MODSEC_ANOMALY_INBOUND', 'MODSEC_ANOMALY_OUTBOUND', 'F2B_IGNORE_IP', 'GEO_FAIL_OPEN'] },
@@ -64,13 +66,15 @@ const KEY_LABEL: Record<StackKey, TKey> = {
   CORDON_IP: 'sys.key.edgeIp', LAN_PARENT: 'sys.key.lanParent', LAN_SUBNET: 'sys.key.lanSubnet', LAN_GATEWAY: 'sys.key.lanGateway',
   LAN_DNS_1: 'sys.key.lanDnsOne', LAN_DNS_2: 'sys.key.lanDnsTwo', MONITOR_IP: 'sys.key.monitorIp', MONITOR_PARENT: 'sys.key.monitorParent',
   MONITOR_SUBNET: 'sys.key.monitorSubnet', MONITOR_GATEWAY: 'sys.key.monitorGateway', MONITOR_HOSTNAME: 'sys.key.monitorHostname',
+  MONITOR_BIND: 'sys.key.monitorBind', MONITOR_PORT: 'sys.key.monitorPort', MONITOR_HTTPS_PORT: 'sys.key.monitorHttpsPort',
   MODSEC_RULE_ENGINE: 'sys.key.modsecRuleEngine', MODSEC_PARANOIA: 'sys.key.modsecParanoia', MODSEC_ANOMALY_INBOUND: 'sys.key.modsecAnomalyInbound',
   MODSEC_ANOMALY_OUTBOUND: 'sys.key.modsecAnomalyOutbound', F2B_IGNORE_IP: 'sys.key.failbanIgnore', GEO_FAIL_OPEN: 'sys.key.geoFailOpen', LOCAL_NETS: 'sys.key.localNets',
   TZ: 'sys.key.tz', DESEC_TOKEN: 'sys.key.desecToken', COMPOSE_PROFILES: 'appLogin.title',
 };
 export const keyLabel = (k: StackKey) => KEY_LABEL[k];
 /** settings with a line of explanation under the field */
-const KEY_HELP: Partial<Record<StackKey, TKey>> = { MONITOR_HOSTNAME: 'sys.help.monitorHostname', MODSEC_PARANOIA: 'sys.help.modsecParanoia' };
+const KEY_HELP: Partial<Record<StackKey, TKey>> = { MONITOR_HOSTNAME: 'sys.help.monitorHostname', MODSEC_PARANOIA: 'sys.help.modsecParanoia',
+  MONITOR_BIND: 'sys.help.monitorBind', MONITOR_HTTPS_PORT: 'sys.help.monitorHttpsPort' };
 const str = (v: StackValue | undefined): string | null => (typeof v === 'string' ? v : null);
 const isSet = (v: StackValue | undefined) => !!v && typeof v === 'object' && v.set;
 
@@ -119,7 +123,9 @@ export function Banner({ pending }: { pending: StackKey[] }) {
 function StackSection({ sec, stack }: { sec: (typeof SECTIONS)[number]; stack: StackReport }) {
   const { t } = useT();
   const uid = useId();
-  const keys = sec.groups.flatMap((g) => g.keys);
+  // LAN addresses or published ports: only the settings this kind of installation has
+  const groups = sec.groups.map((g) => ({ ...g, keys: g.keys.filter((k) => stackKeyFits(k, !!stack.hosted)) }));
+  const keys = groups.flatMap((g) => g.keys);
   // one shared macvlan network: the dashboard's interface, subnet and gateway are the edge's (shown, not edited)
   const follows = new Set<StackKey>(stack.sharedNetwork ? ['MONITOR_PARENT', 'MONITOR_SUBNET', 'MONITOR_GATEWAY'] : []);
   const effective = (k: StackKey) => str(stack.pending[k]) ?? str(stack.current[k]) ?? '';
@@ -136,8 +142,8 @@ function StackSection({ sec, stack }: { sec: (typeof SECTIONS)[number]; stack: S
   return (
     <section className="card" aria-labelledby={`${uid}-h`}>
       <div className="card-head"><h3 id={`${uid}-h`}>{t(sec.title)}</h3><span className="faint small">{t('sys.onHost')}</span></div>
-      <p className="muted small">{t(sec.lead)}</p>
-      {sec.groups.map((g, gi) => (
+      <p className="muted small">{t(stack.hosted && sec.hostedLead ? sec.hostedLead : sec.lead)}</p>
+      {groups.map((g, gi) => (
         <div key={gi} className="sys-group">
           {g.title ? <h4 className="sub-h">{t(g.title)}</h4> : null}
           <div className="form-grid">
@@ -423,7 +429,7 @@ function LogsSection({ v }: { v: LogsView }) {
   );
 }
 
-export function SystemSettings({ stack, stackError, acme, acmeError, monitor, logs, prompt, failover, firewall, forward, localNets }: Props & { localNets?: React.ReactNode; forward?: React.ReactNode; firewall?: React.ReactNode; prompt?: React.ReactNode; failover?: React.ReactNode }) {
+export function SystemSettings({ stack, stackError, acme, acmeError, monitor, logs, prompt, failover, front, firewall, forward, localNets }: Props & { localNets?: React.ReactNode; forward?: React.ReactNode; firewall?: React.ReactNode; prompt?: React.ReactNode; failover?: React.ReactNode; front?: React.ReactNode }) {
   const { t } = useT();
   const pending = stack ? (Object.keys(stack.pending) as StackKey[]) : [];
   return (
@@ -441,6 +447,7 @@ export function SystemSettings({ stack, stackError, acme, acmeError, monitor, lo
       <CertSection key={`c-${acme?.email}-${acme?.alias}-${JSON.stringify(acme?.dns)}`} stack={stack} acme={acme} acmeError={acmeError} />
       <MonitorSection key={`m-${JSON.stringify(monitor)}`} m={monitor} />
       {failover}
+      {front}
       {forward}
       {prompt}
       <LogsSection key={`l-${JSON.stringify(logs.policy)}`} v={logs} />

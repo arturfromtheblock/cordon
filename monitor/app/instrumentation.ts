@@ -13,6 +13,10 @@ export async function register() {
       startNotifications();
       const { startFailover } = await import('./lib/failover-tick');
       startFailover();
+      const { startProtect } = await import('./lib/protect-tick');
+      startProtect();
+      const { startFrontRanges } = await import('./lib/front-tick');
+      startFrontRanges();
       const { startVulnCheck } = await import('./lib/vulns-tick');
       startVulnCheck();
       const { startForward } = await import('./lib/forward-tick');

@@ -1,9 +1,11 @@
 // The public link pages (/invite, /reset): { step: 'check', token } shows e-mail and role, { step: 'accept', token,
-// password } sets the password and signs in. Same origin only; an unusable link counts as a failure of the client
+// password } sets the password and signs in – under the dashboard's own domain (Settings › Access) it answers with a one-time
+// token instead: there a passkey is created first, a password opens nothing. Same origin only; an unusable link counts as a failure of the client
 // address (same limit as sign-in), so tokens cannot be guessed.
 import { headers } from 'next/headers';
 import { audit } from './audit';
-import { clientIp, createSession, failureDelay, recordFailure, sameOrigin, tooManyFailures } from './auth';
+import { clientIp, createSession, failureDelay, recordFailure, requestVia, sameOrigin, tooManyFailures } from './auth';
+import { createAccessLink } from './access';
 import { db } from './db';
 import { passwordProblem } from './password-rules';
 import { body, errorResponse, fail, str } from './route-input';
@@ -40,8 +42,10 @@ export async function linkStep(kind: 'invite' | 'reset', req: Request): Promise<
   if (problem) return fail(tm(t, problem));
   try {
     const { userId } = kind === 'invite' ? redeemInvite(d, token, password) : redeemReset(d, token, password);
-    await createSession(userId, h.get('user-agent'), ip, 'password');
     audit(open.email, kind === 'invite' ? 'Invitation accepted' : 'Password reset completed', null, null, true);
+    const via = await requestVia();
+    if (via) return Response.json({ ok: true, enroll: createAccessLink(d, { userId, host: via }).token });
+    await createSession(userId, h.get('user-agent'), ip, 'password');
     return Response.json({ ok: true });
   } catch (e) {
     if (e instanceof TokenError && e.code === 'invalid') return invalid(); // used or revoked since the check above

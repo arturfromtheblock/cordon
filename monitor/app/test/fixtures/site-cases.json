@@ -7830,6 +7830,222 @@
    },
    "ok": false,
    "field": "methods"
+  },
+  {
+   "name": "dashboard address: smallest form",
+   "whole": {
+    "kind": "dashboard",
+    "id": "dashboard",
+    "enabled": true,
+    "domains": [
+     "cordon.example.com"
+    ],
+    "waf": "on",
+    "cert": "shared"
+   },
+   "expect": {
+    "kind": "dashboard",
+    "deviceCert": false,
+    "upstream": "",
+    "profile": "nextjs",
+    "maxBodyMB": 1
+   },
+   "ok": true
+  },
+  {
+   "name": "dashboard address: stored target",
+   "whole": {
+    "kind": "dashboard",
+    "id": "dashboard",
+    "enabled": true,
+    "domains": [
+     "cordon.example.com"
+    ],
+    "waf": "on",
+    "cert": "shared",
+    "upstream": "cordon-dashboard:9091"
+   },
+   "expect": {
+    "upstream": ""
+   },
+   "ok": true
+  },
+  {
+   "name": "dashboard address: fixed values win",
+   "whole": {
+    "kind": "dashboard",
+    "id": "dashboard",
+    "enabled": true,
+    "domains": [
+     "cordon.example.com"
+    ],
+    "waf": "on",
+    "cert": "shared",
+    "profile": "generic",
+    "maxBodyMB": 900,
+    "authPaths": [
+     "/x"
+    ],
+    "wafSets": []
+   },
+   "expect": {
+    "profile": "nextjs",
+    "maxBodyMB": 1,
+    "authPaths": [],
+    "wafSets": [
+     "nextjs"
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "dashboard address: device certificates, LAN only",
+   "whole": {
+    "kind": "dashboard",
+    "id": "dashboard",
+    "enabled": true,
+    "domains": [
+     "cordon.example.com"
+    ],
+    "waf": "on",
+    "cert": "shared",
+    "deviceCert": true,
+    "lanOnly": true
+   },
+   "expect": {
+    "deviceCert": true,
+    "lanOnly": true
+   },
+   "ok": true
+  },
+  {
+   "name": "dashboard address: device certificates as text",
+   "whole": {
+    "kind": "dashboard",
+    "id": "dashboard",
+    "enabled": true,
+    "domains": [
+     "cordon.example.com"
+    ],
+    "waf": "on",
+    "cert": "shared",
+    "deviceCert": "true"
+   },
+   "ok": false,
+   "field": "deviceCert"
+  },
+  {
+   "name": "dashboard address: two domains",
+   "whole": {
+    "kind": "dashboard",
+    "id": "dashboard",
+    "enabled": true,
+    "domains": [
+     "a.example.com",
+     "b.example.com"
+    ],
+    "waf": "on",
+    "cert": "shared"
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "dashboard address: another target",
+   "whole": {
+    "kind": "dashboard",
+    "id": "dashboard",
+    "enabled": true,
+    "domains": [
+     "cordon.example.com"
+    ],
+    "waf": "on",
+    "cert": "shared",
+    "upstream": "app:3000"
+   },
+   "ok": false,
+   "field": "upstream"
+  },
+  {
+   "name": "dashboard address: a sign-in in front",
+   "whole": {
+    "kind": "dashboard",
+    "id": "dashboard",
+    "enabled": true,
+    "domains": [
+     "cordon.example.com"
+    ],
+    "waf": "on",
+    "cert": "shared",
+    "login": {
+     "mode": "all",
+     "free": []
+    }
+   },
+   "ok": false,
+   "field": "login"
+  },
+  {
+   "name": "dashboard address: methods",
+   "whole": {
+    "kind": "dashboard",
+    "id": "dashboard",
+    "enabled": true,
+    "domains": [
+     "cordon.example.com"
+    ],
+    "waf": "on",
+    "cert": "shared",
+    "methods": [
+     "PUT"
+    ]
+   },
+   "ok": false,
+   "field": "methods"
+  },
+  {
+   "name": "dashboard address: bot check",
+   "whole": {
+    "kind": "dashboard",
+    "id": "dashboard",
+    "enabled": true,
+    "domains": [
+     "cordon.example.com"
+    ],
+    "waf": "on",
+    "cert": "shared",
+    "botCheck": {
+     "mode": "always"
+    }
+   },
+   "ok": false,
+   "field": "botCheck"
+  },
+  {
+   "name": "dashboard address: host name of the dashboard in the LAN",
+   "whole": {
+    "kind": "dashboard",
+    "id": "dashboard",
+    "enabled": true,
+    "domains": [
+     "cordon.example.com"
+    ],
+    "waf": "on",
+    "cert": "shared"
+   },
+   "ctx": {
+    "monitorHostname": "cordon.example.com"
+   },
+   "ok": false,
+   "field": "domains"
+  },
+  {
+   "name": "unknown kind of site",
+   "patch": {
+    "kind": "other"
+   },
+   "ok": false,
+   "field": "kind"
   }
  ],
  "lists": [
@@ -8542,6 +8758,48 @@
   }
  ],
  "stackValues": [
+  { "key": "MONITOR_BIND", "value": "127.0.0.1", "ok": true },
+  { "key": "MONITOR_BIND", "value": "10.8.0.1", "ok": true },
+  { "key": "MONITOR_BIND", "value": "172.16.0.1", "ok": true },
+  { "key": "MONITOR_BIND", "value": "172.31.255.1", "ok": true },
+  { "key": "MONITOR_BIND", "value": "192.168.7.1", "ok": true },
+  { "key": "MONITOR_BIND", "value": "100.64.0.1", "ok": true },
+  { "key": "MONITOR_BIND", "value": "100.127.1.1", "ok": true },
+  { "key": "MONITOR_BIND", "value": "0.0.0.0", "ok": false },
+  { "key": "MONITOR_BIND", "value": "127.0.0.2", "ok": false },
+  { "key": "MONITOR_BIND", "value": "203.0.113.10", "ok": false },
+  { "key": "MONITOR_BIND", "value": "172.15.0.1", "ok": false },
+  { "key": "MONITOR_BIND", "value": "172.32.0.1", "ok": false },
+  { "key": "MONITOR_BIND", "value": "100.63.0.1", "ok": false },
+  { "key": "MONITOR_BIND", "value": "100.128.0.1", "ok": false },
+  { "key": "MONITOR_BIND", "value": "192.169.0.1", "ok": false },
+  { "key": "MONITOR_BIND", "value": "169.254.1.1", "ok": false },
+  { "key": "MONITOR_BIND", "value": "::1", "ok": false },
+  { "key": "MONITOR_BIND", "value": "localhost", "ok": false },
+  { "key": "MONITOR_BIND", "value": "10.8.0.1/24", "ok": false },
+  { "key": "MONITOR_BIND", "value": "010.8.0.1", "ok": false },
+  { "key": "MONITOR_BIND", "value": "", "ok": false },
+  { "key": "MONITOR_BIND", "value": "10.8.0.1\n", "ok": false },
+  { "key": "MONITOR_PORT", "value": "8080", "ok": true },
+  { "key": "MONITOR_PORT", "value": "1024", "ok": true },
+  { "key": "MONITOR_PORT", "value": "65535", "ok": true },
+  { "key": "MONITOR_PORT", "value": "1023", "ok": false },
+  { "key": "MONITOR_PORT", "value": "443", "ok": false },
+  { "key": "MONITOR_PORT", "value": "80", "ok": false },
+  { "key": "MONITOR_PORT", "value": "65536", "ok": false },
+  { "key": "MONITOR_PORT", "value": "08080", "ok": false },
+  { "key": "MONITOR_PORT", "value": "8080 ", "ok": false },
+  { "key": "MONITOR_PORT", "value": "", "ok": false },
+  { "key": "MONITOR_HTTPS_PORT", "value": "8080", "ok": true },
+  { "key": "MONITOR_HTTPS_PORT", "value": "1024", "ok": true },
+  { "key": "MONITOR_HTTPS_PORT", "value": "65535", "ok": true },
+  { "key": "MONITOR_HTTPS_PORT", "value": "1023", "ok": false },
+  { "key": "MONITOR_HTTPS_PORT", "value": "443", "ok": false },
+  { "key": "MONITOR_HTTPS_PORT", "value": "80", "ok": false },
+  { "key": "MONITOR_HTTPS_PORT", "value": "65536", "ok": false },
+  { "key": "MONITOR_HTTPS_PORT", "value": "08080", "ok": false },
+  { "key": "MONITOR_HTTPS_PORT", "value": "8080 ", "ok": false },
+  { "key": "MONITOR_HTTPS_PORT", "value": "", "ok": false },
   {
    "key": "CORDON_IP",
    "value": "0.0.0.0",
@@ -9294,6 +9552,8 @@
   }
  ],
  "stack": [
+  {"name": "published ports equal", "values": {"MONITOR_PORT": "8443"}, "current": {"MONITOR_HTTPS_PORT": "8443"}, "ok": false, "field": "MONITOR_HTTPS_PORT"},
+  {"name": "published ports differ", "values": {"MONITOR_PORT": "8081", "MONITOR_BIND": "10.8.0.1"}, "current": {"MONITOR_HTTPS_PORT": "8443"}, "ok": true},
   {
    "name": "valid partial",
    "values": {

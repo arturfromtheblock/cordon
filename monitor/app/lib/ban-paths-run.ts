@@ -4,9 +4,10 @@
 // the whole set (lib/ban-paths.ts, the agent checks it again) → post the complete new set. One change at a time per
 // process. Answers for the browser never carry the agent's raw text, except its rule message (status 422).
 import { makeT, type TKey, type Vars } from './i18n/index.ts';
-import { applyBanPathOp, BanPathConflictError, BanPathError, BanPathOpError, cleanBanPaths, type BanPathChange, type BanPathSet, type SitePaths } from './ban-paths.ts';
+import { applyBanPathOp, banPathProblem, BanPathConflictError, BanPathError, BanPathOpError, cleanBanPaths, type BanPathChange, type BanPathSet, type SitePaths } from './ban-paths.ts';
 import { BP_PRESET_NOTE, bpPresetById, bpPresetMissing } from './ban-path-presets.ts';
 import { bpMessage } from './ban-path-messages.ts';
+import { BP_MANY_MAX } from './ban-path-limits.ts';
 import type { BpStop } from './ban-path-check.ts';
 import type { Site } from './sites.ts';
 
@@ -31,7 +32,7 @@ export interface BpResult { status: number; json: Record<string, unknown> }
 export interface BpActor { id: number; email: string }
 
 export const BP_AGENT = { path: '/ban-paths', readMs: 15000, writeMs: 120000 } as const;
-export const BP_OPS = ['add', 'preset', 'remove'] as const;
+export const BP_OPS = ['add', 'paths', 'preset', 'remove'] as const;
 
 /** the paths of each site a ban path must leave alone (hidden paths too: they are the application's own) */
 export function sitePaths(sites: readonly Site[] | null): SitePaths[] {
@@ -115,6 +116,19 @@ async function run(body: Record<string, unknown>, user: BpActor, d: BpDeps, t: T
     if (!free.length && first) return fail(409, stopText(first[0], first[1], t));
     skipped = missing.length - free.length;
     op = { op: 'preset', rules: free.map((path) => ({ path, note: BP_PRESET_NOTE })) };
+  }
+  if (body.op === 'paths') {
+    // several paths picked from a table (WAF hits, tried paths): checked like a template, what a site needs is left out
+    const list = body.paths;
+    if (!Array.isArray(list) || !list.length || list.length > BP_MANY_MAX || !list.every((x): x is string => typeof x === 'string')) return fail(400, t('err.api.unknownAction'));
+    const problem = list.map((path) => banPathProblem({ path, note: body.note })).find((x) => x !== null);
+    if (problem) return fail(400, bpMessage(problem, t));
+    const stops = await d.check(list);
+    const free = list.filter((path) => !stops.has(path));
+    const [first] = stops;
+    if (!free.length && first) return fail(409, stopText(first[0], first[1], t));
+    skipped = list.length - free.length;
+    op = { op: 'preset', rules: free.map((path) => ({ path, note: body.note })) };
   }
   let change: BanPathChange;
   try { change = applyBanPathOp(cur, op, d.now(), user.email, sites); } catch (e) {

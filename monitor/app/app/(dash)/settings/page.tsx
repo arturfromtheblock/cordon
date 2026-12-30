@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { SettingsNav } from '@/components/SettingsNav';
 import path from 'node:path';
-import { clientIp, currentSessionId, pageUser, MIN_PASSWORD } from '@/lib/auth';
+import { clientIp, currentSessionId, pageUser, requestVia, MIN_PASSWORD } from '@/lib/auth';
 import { ingestStatus } from '@/lib/ingest';
 import { db, get, setting, DATA_DIR } from '@/lib/db';
 import { PasswordForm } from '@/components/PasswordForm';
@@ -37,12 +37,15 @@ import { BackupSettings } from '@/components/BackupSettings';
 import { AGENT, call, type AcmeReport, type StackReport } from '@/lib/sites-client';
 import { SystemSettings } from '@/components/SystemSettings';
 import { LocalNetsSettings } from '@/components/LocalNetsSettings';
+import { isHosted, viaTunnel } from '@/lib/hosted';
+import { baseUrl } from '@/lib/links';
 import { localNetsView, type LocalNetsReport } from '@/lib/local-nets';
 import { PasswordPromptSettings } from '@/components/PasswordPromptSettings';
 import { stepUpSkip } from '@/lib/stepup-store';
 import { WafAutoSettings } from '@/components/WafAutoSettings';
 import { parseWafAuto, wafAutoView } from '@/lib/waf-auto';
 import { FailoverSettings } from '@/components/FailoverSettings';
+import { FrontCard } from '@/components/FrontCard';
 import { failoverView } from '@/lib/failover-view';
 import { hasFailoverToken, readFailoverConfig, readFailoverState } from '@/lib/failover-store';
 import { ForwardSettings } from '@/components/ForwardSettings';
@@ -57,6 +60,10 @@ import { lastDeliveries, modeChanges, recentNotifications } from '@/lib/notify/r
 import { lastView, recentView } from '@/lib/notify/view';
 import { LOGIN_WINDOW_MIN } from '@/lib/notify/rules';
 import { readSitesFile } from '@/lib/sites-view';
+import { AccessSettings } from '@/components/AccessSettings';
+import { DomainPasskey } from '@/components/DomainPasskey';
+import { loadAccess } from '@/lib/access-view';
+import { dashboardDomain } from '@/lib/access';
 import { AppLoginSettings } from '@/components/AppLogin';
 import { loadAppLogin } from '@/lib/app-login-server';
 import Link from 'next/link';
@@ -80,6 +87,7 @@ const TABS = [
   { key: 'people', admin: true },
   { key: 'roles', admin: true },
   { key: 'invitations', admin: true },
+  { key: 'access', admin: true },
   { key: 'apps', admin: true },
   { key: 'countries', admin: false },
   { key: 'system', admin: true },
@@ -114,6 +122,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
           <div className="settings-sec"><h2 style={{ fontSize: 24 }}>{t(tabLabel(tab))}</h2><p className="lead">{lead(tab)}</p></div>
           {tab === 'account' ? await AccountTab(me) : null}
           {tab === 'people' || tab === 'roles' || tab === 'invitations' ? AdminTab(tab, me, T) : null}
+          {tab === 'access' && isAdmin ? await AccessTab(me, T) : null}
           {tab === 'apps' && isAdmin ? <AppLoginSettings v={await loadAppLogin(T)} /> : null}
           {tab === 'countries' ? CountriesTab(perms, T) : null}
           {tab === 'system' ? await SystemTab(me, T) : null}
@@ -128,11 +137,17 @@ export default async function Settings({ searchParams }: { searchParams: Promise
 
 type Me = NonNullable<Awaited<ReturnType<typeof pageUser>>>;
 
+async function AccessTab(me: Me, T: T) {
+  const v = await loadAccess(T, await requestVia()), host = v.dash?.domains[0];
+  return <AccessSettings v={v} passkeys={userPasskeys(me.id).filter((p) => host && p.rp === host).length} />;
+}
+
 async function AccountTab(me: Me) {
   const T = await getT();
   const { t, f } = T;
-  const pk = passkeyConfig();
-  const tls = process.env.CORDON_TLS === '1';
+  const via = await requestVia(), domain = dashboardDomain(readSitesFile());
+  const pk = passkeyConfig(via), keys = userPasskeys(me.id);
+  const tls = via !== null || process.env.CORDON_TLS === '1';
   const host = (process.env.MONITOR_HOSTNAME || '').trim();
   return (
     <>
@@ -162,13 +177,14 @@ async function AccountTab(me: Me) {
         <section className="card" style={{ flex: '2 1 480px' }}>
           <h3>{t('pg.settings.passkeysTitle')}</h3>
           <PasskeyAdmin rule={me.passkeyOnly} enabled={pk.enabled} reason={pk.reasonKey ? t(pk.reasonKey) : null}
-            passkeys={userPasskeys(me.id).map((p) => ({ id: p.id, name: p.name, created: f.when(p.created_at), used: p.last_used ? f.ago(p.last_used) : t('pg.settings.never') }))} />
+            passkeys={keys.map((p) => ({ id: p.id, name: p.name, host: p.rp, created: f.when(p.created_at), used: p.last_used ? f.ago(p.last_used) : t('pg.settings.never') }))} />
+          {domain ? <div className="access-own"><h4>{t('access.key.title')}</h4><DomainPasskey host={domain} count={keys.filter((p) => p.rp === domain).length} /></div> : null}
         </section>
         <section className="card" style={{ flex: '1 1 320px' }}>
           <h3>{t('pg.settings.connection')}</h3>
           <div className="list">
             <div className="li" style={{ justifyContent: 'space-between' }}><span className="muted">HTTPS</span>{tls ? <span className="badge ok">{t('pg.settings.on')}</span> : <span className="badge warn">{t('pg.settings.off')}</span>}</div>
-            <div className="li" style={{ justifyContent: 'space-between' }}><span className="muted">{t('pg.settings.address')}</span><span className="ellipsis">{tls ? `https://${host}` : host ? `http://${host}` : t('pg.settings.ipOnly')}</span></div>
+            <div className="li" style={{ justifyContent: 'space-between' }}><span className="muted">{t('pg.settings.address')}</span><span className="ellipsis">{via ? `https://${via}` : host ? baseUrl(null) : t('pg.settings.ipOnly')}</span></div>
             <div className="li" style={{ justifyContent: 'space-between' }}><span className="muted">{t('pg.settings.passkeys')}</span>{pk.enabled ? <span className="badge ok">{t('pg.settings.available')}</span> : <span className="badge neutral">{t('pg.settings.needHttps')}</span>}</div>
           </div>
           <p className="card-foot">{tls ? t('pg.settings.httpsOn') : t('pg.settings.httpsOff')}</p>
@@ -243,7 +259,7 @@ async function SystemTab(me: Me, T: T) {
   const m = monitorSettingsView();
   const cur = stack.ok ? stack.data.current : null;
   const text = (x: unknown) => (typeof x === 'string' ? x : '');
-  const netsView = nets.ok ? localNetsView(nets.data, { localNets: text(cur?.LOCAL_NETS), vpnPrefixes: m.vpnPrefixes, me: myIp || null, lan: text(cur?.LAN_SUBNET) || null }) : null;
+  const netsView = nets.ok ? localNetsView(nets.data, { localNets: text(cur?.LOCAL_NETS), vpnPrefixes: m.vpnPrefixes, me: viaTunnel() ? null : myIp || null, lan: text(cur?.LAN_SUBNET) || null, hosted: isHosted() }) : null;
   const d = db();
   const fo = readFailoverConfig(d);
   const fw = readForward(d);
@@ -263,7 +279,7 @@ async function SystemTab(me: Me, T: T) {
       monitor={{ keepRequestsDays: m.keepRequestsDays, keepEventsDays: m.keepEventsDays, homeCountry: m.homeCountry, ownAddresses: m.ownAddresses, defaults: m.defaults, stored: m.stored,
         homeAuto: homeCountry(mapTraffic(getRange('7d')), m.defaults.homeCountry, readGeoPolicy()) }}
       localNets={<LocalNetsSettings v={netsView} error={nets.ok ? null : nets.json.error} />}
-      logs={readLogsView()} firewall={<><WafAutoSettings key={waf ? 'on' : 'off'} v={waf ? wafAutoView(waf, T) : null} /><ChecksSettings key={`${up?.autoCheck}-${vulnCheckOn(d)}`} updates={up?.autoCheck ?? null} vulns={vulnCheckOn(d)} wafAuto={waf?.enabled === true} /></>} forward={<ForwardSettings key={`f-${JSON.stringify(fw)}`} v={forwardView(fw, readForwardState(d), backlog(d), T)} />} failover={<FailoverSettings key={JSON.stringify(fo)} v={foView} />} prompt={<PasswordPromptSettings key={stepUpSkip().join(' ')} skip={stepUpSkip()} />} />
+      logs={readLogsView()} firewall={<><WafAutoSettings key={waf ? 'on' : 'off'} v={waf ? wafAutoView(waf, T) : null} /><ChecksSettings key={`${up?.autoCheck}-${vulnCheckOn(d)}`} updates={up?.autoCheck ?? null} vulns={vulnCheckOn(d)} wafAuto={waf?.enabled === true} /></>} forward={<ForwardSettings key={`f-${JSON.stringify(fw)}`} v={forwardView(fw, readForwardState(d), backlog(d), T)} />} failover={<FailoverSettings key={JSON.stringify(fo)} v={foView} />} front={<FrontCard />} prompt={<PasswordPromptSettings key={stepUpSkip().join(' ')} skip={stepUpSkip()} />} />
     </>
   );
 }

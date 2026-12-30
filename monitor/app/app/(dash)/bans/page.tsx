@@ -32,9 +32,11 @@ import { readBanPaths } from '@/lib/ban-paths-run';
 import { BanPathsAdmin } from '@/components/BanPathsAdmin';
 import { DETECT_TAB } from '@/lib/detect-limits';
 import { DetectionTab } from '@/components/DetectionTab';
+import { PROTECT_TAB } from '@/lib/protect-limits';
+import { ProtectTab } from '@/components/ProtectTab';
 
 export const dynamic = 'force-dynamic';
-const TABS = ['bans', 'logs', 'rules', UA_TAB, BP_TAB, DETECT_TAB] as const;
+const TABS = ['bans', 'logs', 'rules', UA_TAB, BP_TAB, DETECT_TAB, PROTECT_TAB] as const;
 
 export default async function Bans({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const me = await pageUser();
@@ -84,6 +86,7 @@ export default async function Bans({ searchParams }: { searchParams: Promise<Rec
         { key: UA_TAB, label: t('uar.tab'), href: tabHref(sp, UA_TAB, 'bans'), current: onAgents },
         { key: BP_TAB, label: t('bp.tab'), href: tabHref(sp, BP_TAB, 'bans'), current: onPaths },
         { key: DETECT_TAB, label: t('dt.tab'), href: tabHref(sp, DETECT_TAB, 'bans'), current: tab === DETECT_TAB },
+        { key: PROTECT_TAB, label: t('prot.tab'), href: tabHref(sp, PROTECT_TAB, 'bans'), current: tab === PROTECT_TAB },
       ]} />
 
       {tab === 'bans' ? (
@@ -233,6 +236,7 @@ export default async function Bans({ searchParams }: { searchParams: Promise<Rec
       ) : null}
 
       {tab === DETECT_TAB ? <DetectionTab canEdit={canRules} /> : null}
+      {tab === PROTECT_TAB ? <ProtectTab canEdit={canRules} /> : null}
     </>
   );
 }

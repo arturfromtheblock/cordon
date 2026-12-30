@@ -4,10 +4,10 @@ ARG NODE_IMAGE=node:22.24.0-alpine3.24
 FROM ${NODE_IMAGE}
 ARG APP_VERSION=dev
 # for the host scripts, not for the agent itself: ssh-keygen checks the signature of a new version (verify-release.sh),
-# age encrypts the backup (backup.sh, restore.sh)
-RUN apk add --no-cache openssh-keygen age
+# age encrypts the backup (backup.sh, restore.sh). openssl makes the device certificates (devices.mjs)
+RUN apk add --no-cache openssh-keygen age openssl
 WORKDIR /app
-COPY server.mjs sites.mjs site-login.mjs updates.mjs restart.mjs renewals.mjs health.mjs read-capped.mjs ua-rules.mjs ban-paths.mjs detect.mjs bot-list.json backup.mjs waf-auto.mjs update-check.mjs software.mjs lockfile.mjs package-rules.mjs routes.mjs local-nets.mjs dns-providers.mjs dns_netcup.sh login.mjs ./
+COPY server.mjs sites.mjs site-login.mjs site-dashboard.mjs devices.mjs updates.mjs restart.mjs renewals.mjs health.mjs read-capped.mjs ua-rules.mjs ban-paths.mjs detect.mjs bot-list.json protect.mjs front.mjs backup.mjs waf-auto.mjs update-check.mjs software.mjs lockfile.mjs package-rules.mjs routes.mjs local-nets.mjs dns-providers.mjs dns_netcup.sh login.mjs ./
 ENV NODE_ENV=production APP_VERSION=${APP_VERSION}
 LABEL cordon.version=${APP_VERSION}
 # needs the Docker socket (root) – the network is internal, see docker-compose.yml

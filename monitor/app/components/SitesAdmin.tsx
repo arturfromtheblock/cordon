@@ -1,13 +1,18 @@
 'use client';
-// Sites page: one card per site (domains, target, WAF mode, certificate, API ingest, applied or pending), the form to
-// add or edit a site, certificate requests with their job status, and deletion. Every change asks for the password;
+// Sites page: one card per site (domains, target, WAF mode, certificate, API ingest, applied or pending), certificate
+// requests with their job status, and deletion. A new site opens the wizard above the cards; an existing one is edited
+// in a view of its own (/sites?site=<id>, components/SiteForm.tsx), so "back" and a reload do what they should. Every change asks for the password;
 // the server checks the permission "sites" again. Dates and times come formatted from the server (no Intl here).
-import { useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import type { Site } from '@/lib/sites';
 import type { JobView, SiteState } from '@/lib/sites-client';
 import type { BotState } from '@/lib/ua-rules-run';
 import { coversOf } from '@/lib/site-login';
+import { siteHref } from '@/lib/site-href';
+import { SECTIONS, type SectionKey } from '@/lib/site-sections';
+import { pickTab } from '@/lib/tabs';
 import { useT } from '@/lib/i18n/client';
 import { StepUpButton, send } from './StepUp';
 import { SiteForm } from './SiteForm';
@@ -54,6 +59,8 @@ interface Props {
   botState: BotState;
   /** app sign-in (Settings › App sign-in): what the site form offers; null = not available */
   login?: LoginHint | null;
+  /** messages of the page, shown below its heading */
+  notes?: ReactNode;
 }
 
 const WAF_TONE = { on: 'ok', detect: 'warn', off: 'bad' } as const;
@@ -114,11 +121,11 @@ function HealthLine({ v, enabled, warnDays }: { v: SiteCardView; enabled: boolea
   );
 }
 
-function SiteCard({ v, canEdit, agentOk, acmeReady, wafTrial, certWarnDays, onEdit }: { v: SiteCardView; canEdit: boolean; agentOk: boolean; acmeReady: boolean | null; wafTrial: boolean; certWarnDays: number; onEdit: () => void }) {
+function SiteCard({ v, canEdit, agentOk, acmeReady, wafTrial, certWarnDays, onEdit }: { v: SiteCardView; canEdit: boolean; agentOk: boolean; acmeReady: boolean | null; wafTrial: boolean; certWarnDays: number; onEdit: (section?: SectionKey) => void }) {
   const router = useRouter();
   const { t } = useT();
   const s = v.site;
-  const isLogin = s.kind === 'login';
+  const isLogin = s.kind === 'login', isDash = s.kind === 'dashboard', plain = !s.kind;
   const ing = ingestStatus(s, v.state);
   const applied = v.state ? (s.enabled ? v.state.rendered : !v.state.rendered) : null;
   const del = async (password: string) => {
@@ -138,9 +145,10 @@ function SiteCard({ v, canEdit, agentOk, acmeReady, wafTrial, certWarnDays, onEd
       <div className="card-head">
         <h2 id={`site-${s.id}`} className="ellipsis" style={{ maxWidth: '100%' }}>{s.domains[0]}</h2>
         <span className="site-badges">
-          {v.software.badge && !isLogin ? <span className={`badge ${v.software.badge.tone}`} title={v.software.badge.title}>{v.software.badge.text}</span> : null}
+          {v.software.badge && plain ? <span className={`badge ${v.software.badge.tone}`} title={v.software.badge.title}>{v.software.badge.text}</span> : null}
           {!s.enabled ? <span className="badge neutral">{t('sites.disabled')}</span> : null}
           {s.kind === 'login' ? <span className="badge info">{t('sites.loginAddressBadge')}</span> : null}
+          {isDash ? <span className="badge info">{t('sites.dashboardBadge')}</span> : null}
           {s.login ? <span className="badge ok">{t('sites.loginBadge')}</span> : null}
           {s.enabled && s.lanOnly ? <span className="badge info">{t('sites.lanOnlyBadge')}</span> : null}
           {applied === null ? null : applied ? <span className="badge ok">{t('sites.applied')}</span> : <span className="badge warn">{t('sites.pending')}</span>}
@@ -153,6 +161,8 @@ function SiteCard({ v, canEdit, agentOk, acmeReady, wafTrial, certWarnDays, onEd
         <div className="li"><span className="muted">{t('sites.domains')}</span><span className="site-val">{s.domains.join(', ')}</span></div>
         {isLogin ? (
           <div className="li"><span className="muted">{t('appLogin.forDomain')}</span><span className="site-val">{coversOf(s.domains[0])}</span></div>
+        ) : isDash ? (
+          <div className="li"><span className="muted">{t('access.device')}</span><span className="site-val">{t(s.deviceCert ? 'access.on' : 'access.off')}</span></div>
         ) : <>
           <div className="li"><span className="muted">{t('sites.upstream')}</span><span className="mono site-val">{s.upstream}</span></div>
           <div className="li"><span className="muted">{t('sites.profile')}</span><span>{t(`sites.profile.${s.profile}`)} · {t('sites.maxBodyShort', { n: s.maxBodyMB })}</span></div>
@@ -170,7 +180,7 @@ function SiteCard({ v, canEdit, agentOk, acmeReady, wafTrial, certWarnDays, onEd
           <div className="li"><span className="muted">{t('sites.login')}</span>
             <span className="site-val">{t(`sites.login.${s.login.mode}`)}</span></div>
         ) : null}
-        {isLogin ? null : <><div className="li"><span className="muted">{t('sites.paths')}</span>
+        {!plain ? null : <><div className="li"><span className="muted">{t('sites.paths')}</span>
           <span className="site-val">{t('sites.pathsSummary', { auth: s.authPaths.length, hidden: s.hiddenPaths.length, special: s.special.length })}</span></div>
         {v.bot ? (
           <div className="li"><span className="muted">{t('sites.botLine')}</span>
@@ -190,18 +200,18 @@ function SiteCard({ v, canEdit, agentOk, acmeReady, wafTrial, certWarnDays, onEd
             </>}
           </span></div></>}
       </div>
-      {isLogin ? null : (
+      {!plain ? null : (
         <details className="vl-card">
           <summary><span className="muted">{t('vuln.title')}</span><SoftwareHead v={v.software} short /></summary>
-          <SoftwareInfo v={v.software} inCard onEdit={canEdit && agentOk ? onEdit : undefined} />
+          <SoftwareInfo v={v.software} inCard onEdit={canEdit && agentOk ? () => onEdit('software') : undefined} />
         </details>
       )}
       {canEdit && agentOk ? (
         <div className="site-acts">
-          <button type="button" className="btn sm" onClick={onEdit}>{t('sites.edit')}</button>
+          {isDash ? <Link href="/settings?tab=access" className="btn sm">{t('sites.dashboardEdit')}</Link> : <button type="button" className="btn sm" onClick={() => onEdit()}>{t('sites.edit')}</button>}
           {s.cert === 'own' ? <CertRequest id={s.id} disabled={acmeReady === false} /> : null}
-          <StepUpButton area="sites" label={t('sites.delete')} buttonClass="btn sm danger" title={t('sites.deleteTitle', { domain: s.domains[0] })}
-            description={t(isLogin ? 'appLogin.deleteAddressDesc' : 'sites.deleteDesc')} confirmLabel={t('sites.delete')} variant="danger" onConfirm={del} />
+          {isDash ? null : <StepUpButton area="sites" label={t('sites.delete')} buttonClass="btn sm danger" title={t('sites.deleteTitle', { domain: s.domains[0] })}
+            description={t(isLogin ? 'appLogin.deleteAddressDesc' : 'sites.deleteDesc')} confirmLabel={t('sites.delete')} variant="danger" onConfirm={del} />}
         </div>
       ) : null}
       <p className="card-foot">{v.updated ?? t('sites.notSaved')}</p>
@@ -209,10 +219,12 @@ function SiteCard({ v, canEdit, agentOk, acmeReady, wafTrial, certWarnDays, onEd
   );
 }
 
-export function Jobs({ initial, initialRunning }: { initial: JobView[]; initialRunning: boolean }) {
+/** site: only the requests of this one */
+export function Jobs({ initial, initialRunning, site }: { initial: JobView[]; initialRunning: boolean; site?: string }) {
   const router = useRouter();
   const { t } = useT();
-  const [jobs, setJobs] = useState(initial);
+  const [all, setJobs] = useState(initial);
+  const jobs = site ? all.filter((j) => j.site === site) : all;
   const [running, setRunning] = useState(initialRunning);
   useEffect(() => { setJobs(initial); setRunning(initialRunning); }, [initial, initialRunning]);
   useEffect(() => {
@@ -258,46 +270,93 @@ export function Jobs({ initial, initialRunning }: { initial: JobView[]; initialR
   );
 }
 
-export function SitesAdmin({ sites, jobs, jobsRunning, canEdit, agentOk, managed, acmeReady, legacyIngest, wafTrial, certWarnDays, botState, login = null }: Props) {
+/** the heading of a site's edit view: back to the list, the domain, and the state badges of the card */
+function EditHead({ v, onBack }: { v: SiteCardView; onBack: () => void }) {
   const { t } = useT();
-  const [editing, setEditing] = useState<string | null>(null);
-  const formRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (editing) formRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, [editing]);
-  const current = editing && editing !== 'new' ? sites.find((x) => x.site.id === editing) ?? null : null;
+  const ref = useRef<HTMLHeadingElement>(null);
+  const s = v.site;
+  const applied = v.state ? (s.enabled ? v.state.rendered : !v.state.rendered) : null;
+  useEffect(() => { window.scrollTo(0, 0); ref.current?.focus({ preventScroll: true }); }, []);
+  return (
+    <div className="page-head site-edit-head">
+      <div>
+        <a href="/sites" className="site-back" data-site-back="" onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); onBack(); }}>
+          <span aria-hidden="true">←</span> {t('sites.back')}
+        </a>
+        <h1 ref={ref} tabIndex={-1}>{s.domains[0]}</h1>
+        <p className="lead">{v.updated ?? t('sites.notSaved')}</p>
+      </div>
+      <span className="site-badges">
+        {!s.enabled ? <span className="badge neutral">{t('sites.disabled')}</span> : null}
+        {applied === null ? null : applied ? <span className="badge ok">{t('sites.applied')}</span> : <span className="badge warn">{t('sites.pending')}</span>}
+      </span>
+    </div>
+  );
+}
+
+export function SitesAdmin({ sites, jobs, jobsRunning, canEdit, agentOk, managed, acmeReady, legacyIngest, wafTrial, certWarnDays, botState, login = null, notes = null }: Props) {
+  const { t } = useT();
+  const sp = useSearchParams();
+  const [adding, setAdding] = useState(false);
   const mayAdd = canEdit && agentOk;
+  // the site from the address – while its form holds unsaved input it stays open, whatever the address says ("back" in
+  // the browser asks first) and also when the agent does not answer for a moment
+  const wanted = sp.get('site');
+  const [locked, setLocked] = useState<string | null>(null);
+  const last = useRef<SiteCardView | null>(null);
+  const id = locked ?? wanted;
+  const found = id ? sites.find((x) => x.site.id === id && x.site.kind !== 'dashboard') ?? null : null; // the dashboard's own domain: Settings › Access
+  if (found) last.current = found;
+  const current = locked ? found ?? last.current : mayAdd ? found : null;
+  const currentId = current?.site.id ?? null;
+  const onDirty = useCallback((dirty: boolean) => setLocked(dirty ? currentId : null), [currentId]);
+  const edit = (x: string, section?: SectionKey) => { setAdding(false); window.history.pushState(null, '', siteHref(x, section)); };
+  const close = () => window.history.pushState(null, '', '/sites');
+
+  if (current) {
+    const s = current.site;
+    return (
+      <>
+        <EditHead key={`h-${s.id}`} v={current} onBack={close} />
+        {notes}
+        {s.kind === 'login' ? (
+          <>
+          <section className="card site-form"><LoginAddressForm key={s.id} initial={s} ids={[]} acmeReady={acmeReady} wafTrial={wafTrial} onDone={close} /></section>
+          <Jobs initial={jobs} initialRunning={jobsRunning} site={s.id} />
+          </>
+        ) : (
+          <SiteForm key={s.id} initial={s} state={current.state ?? null} section={pickTab(sp.get('tab') ?? undefined, SECTIONS)}
+            login={login} legacyIngest={legacyIngest} wafTrial={wafTrial} botState={botState} software={current.software} methodsRefused={current.methodsRefused}
+            certAction={<CertRequest id={s.id} disabled={acmeReady === false} />} certJobs={<Jobs initial={jobs} initialRunning={jobsRunning} site={s.id} />} leaving={locked !== null && wanted !== locked} onDirty={onDirty} onDone={close} />
+        )}
+      </>
+    );
+  }
   return (
     <>
-      {mayAdd && !editing ? (
+      <div className="page-head">
+        <div><h1>{t('nav.sites')}</h1><p className="lead">{t('sites.lead')}</p></div>
+      </div>
+      {notes}
+      {mayAdd && !adding ? (
         <div className="site-top">
-          <button type="button" className="btn primary" onClick={() => setEditing('new')}>{t('sites.add')}</button>
+          <button type="button" className="btn primary" onClick={() => setAdding(true)}>{t('sites.add')}</button>
           {acmeReady === false ? <span className="hint">{t('sites.acmeHint')}</span> : null}
         </div>
       ) : null}
-      {editing ? (
-        <div ref={formRef}>
-          {/* new sites: the wizard; existing ones: the form with every setting at once */}
-          {current?.site.kind === 'login' ? (
-            <section className="card site-form"><LoginAddressForm key={editing} initial={current.site} ids={[]} acmeReady={acmeReady} wafTrial={wafTrial} onDone={() => setEditing(null)} /></section>
-          ) : current ? (
-            <SiteForm login={login} key={editing} initial={current.site} state={current.state ?? null}
-              legacyIngest={legacyIngest} wafTrial={wafTrial} botState={botState} software={current.software} methodsRefused={current.methodsRefused} onDone={() => setEditing(null)} />
-          ) : (
-            <SiteWizard login={login} key={editing} ids={sites.map((x) => x.site.id)} wafTrial={wafTrial} botState={botState} acmeReady={acmeReady} onDone={() => setEditing(null)} />
-          )}
-        </div>
-      ) : null}
+      {adding ? <SiteWizard login={login} ids={sites.map((x) => x.site.id)} wafTrial={wafTrial} botState={botState} acmeReady={acmeReady} onDone={() => setAdding(false)} /> : null}
       {sites.length === 0 ? (
         <section className="card site-empty" aria-labelledby="sites-empty-h">
           <h2 id="sites-empty-h">{managed ? t('sites.emptyTitle') : t('sites.fallbackTitle')}</h2>
           <p className="muted">{t('sites.emptyText')}</p>
           <p className="muted">{managed ? t('sites.emptyNext') : t('sites.fallbackText')}</p>
-          {mayAdd && !editing ? <div><button type="button" className="btn primary lg" onClick={() => setEditing('new')}>{t('sites.add')}</button></div> : null}
+          {mayAdd && !adding ? <div><button type="button" className="btn primary lg" onClick={() => setAdding(true)}>{t('sites.add')}</button></div> : null}
           {!canEdit ? <p className="note">{t('sites.noRole')}</p> : null}
           <p className="card-foot">{t('sites.emptyFoot')}</p>
         </section>
       ) : (
         <div className="row site-grid">
-          {sites.map((v) => <SiteCard key={v.site.id} v={v} canEdit={canEdit} agentOk={agentOk} acmeReady={acmeReady} wafTrial={wafTrial} certWarnDays={certWarnDays} onEdit={() => setEditing(v.site.id)} />)}
+          {sites.map((v) => <SiteCard key={v.site.id} v={v} canEdit={canEdit} agentOk={agentOk} acmeReady={acmeReady} wafTrial={wafTrial} certWarnDays={certWarnDays} onEdit={(section) => edit(v.site.id, section)} />)}
         </div>
       )}
       {sites.length > 0 && !canEdit ? <p className="note">{t('sites.noRole')}</p> : null}

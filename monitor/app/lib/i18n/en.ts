@@ -14,6 +14,8 @@ import { enBackup } from './parts/backup.en.ts';
 import { enWaf } from './parts/waf.en.ts';
 import { enVulns } from './parts/vulns.en.ts';
 import { enDetect } from './parts/detect.en.ts';
+import { enProtect } from './parts/protect.en.ts';
+import { enFront } from './parts/front.en.ts';
 import { enLogin } from './parts/login.en.ts';
 import { enForward } from './parts/forward.en.ts';
 import { enHooks } from './parts/hooks.en.ts';
@@ -22,6 +24,7 @@ import { enDns } from './parts/dns.en.ts';
 import { enAppLogin } from './parts/applogin.en.ts';
 import { enReport } from './parts/report.en.ts';
 import { enSetup } from './parts/setup.en.ts';
+import { enAccess } from './parts/access.en.ts';
 
 const core = {
   // formatters (lib/format.ts)
@@ -127,6 +130,6 @@ const core = {
   'language.unknown': 'Unknown language',
 } as const;
 
-export const en = { ...core, ...enA, ...enB, ...enC, ...enSites, ...enDemo, ...enNotify, ...enUa, ...enBp, ...enSiteInfo, ...enFailover, ...enBackup, ...enWaf, ...enVulns, ...enDetect, ...enLogin, ...enForward, ...enHooks, ...enNets, ...enDns, ...enSetup, ...enAppLogin, ...enReport } as const;
+export const en = { ...core, ...enA, ...enB, ...enC, ...enSites, ...enDemo, ...enNotify, ...enUa, ...enBp, ...enSiteInfo, ...enFailover, ...enBackup, ...enWaf, ...enVulns, ...enDetect, ...enProtect, ...enFront, ...enLogin, ...enForward, ...enHooks, ...enNets, ...enDns, ...enSetup, ...enAccess, ...enAppLogin, ...enReport } as const;
 
 export type TKey = keyof typeof en;

@@ -99,4 +99,10 @@ export const enReport = {
   'abuse.csv': 'Evidence as CSV',
   'abuse.editNote': 'The text can be changed before copying. Values that look like passwords or tokens are masked; please check before sending.',
   'abuse.csvNote': 'The report with charts (as PDF) and the CSV file with up to 20,000 requests and firewall hits can be attached to the e-mail.',
+
+  'ip.tabs': 'Views of this address',
+  'ip.tabOverview': 'Overview',
+  'ip.about': 'About this address',
+  'ip.kpiPaths': 'different paths',
+  'ip.pathsHint': 'A path no site needs can be banned here: whoever asks for it next is closed out.',
 } as const;

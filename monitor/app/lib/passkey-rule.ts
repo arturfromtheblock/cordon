@@ -6,6 +6,8 @@
 //     create the first passkey. That turns it into a full session.
 //   - the last passkey cannot be removed; an admin's reset removes all of them (lib/tokens.ts), so a lost device leaves a
 //     way in: new password by link, then a new passkey
+// Only passkeys for the dashboard's usual address count (rp IS NULL). Those made for its own domain (Settings › Access) open
+// nothing else, and that domain lets nobody in without one anyway.
 // Nobody can lock everybody out from the dashboard: switching on needs HTTPS, a passkey for every active person of the
 // role and – for the own role – a session opened with a passkey. Way out on the server: sudo ./cordon.sh passkey-rule off
 import type { DatabaseSync } from 'node:sqlite';
@@ -25,7 +27,7 @@ export function sessionGate(s: { rule: boolean; passkeys: number; method: string
 }
 
 export function passkeyCount(d: DatabaseSync, userId: number): number {
-  return (d.prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?').get(userId) as { n: number }).n;
+  return (d.prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ? AND rp IS NULL').get(userId) as { n: number }).n;
 }
 
 const hasRule = (d: DatabaseSync, userId: number): boolean =>
@@ -61,8 +63,9 @@ export function setPasskeyRule(d: DatabaseSync, actorId: number, roleId: number,
 /** Removes one passkey of this person; 'last' = refused, the role's rule needs it */
 export function removePasskey(d: DatabaseSync, userId: number, id: string): 'removed' | 'not_found' | 'last' {
   return immediate(d, () => {
-    if (!d.prepare('SELECT 1 FROM passkeys WHERE id = ? AND user_id = ?').get(id, userId)) return 'not_found';
-    if (hasRule(d, userId) && passkeyCount(d, userId) <= 1) return 'last';
+    const p = d.prepare('SELECT rp FROM passkeys WHERE id = ? AND user_id = ?').get(id, userId) as { rp: string | null } | undefined;
+    if (!p) return 'not_found';
+    if (p.rp === null && hasRule(d, userId) && passkeyCount(d, userId) <= 1) return 'last';
     d.prepare('DELETE FROM passkeys WHERE id = ? AND user_id = ?').run(id, userId);
     return 'removed';
   });
@@ -75,15 +78,16 @@ export function endPasswordSessions(d: DatabaseSync, userId: number): void {
 }
 
 /** Stores a new passkey; the session it was created in (sessionId) proves from now on that the person holds one */
-export function addPasskey(d: DatabaseSync, p: { id: string; userId: number; publicKey: Uint8Array; counter: number; transports: string | null; name: string }, sessionId: string, now: number = Date.now()): void {
+export function addPasskey(d: DatabaseSync, p: { id: string; userId: number; publicKey: Uint8Array; counter: number; transports: string | null; name: string; rp?: string | null }, sessionId: string, now: number = Date.now()): void {
   immediate(d, () => {
     const first = passkeyCount(d, p.userId) === 0, rule = hasRule(d, p.userId);
     // under the rule the password alone creates only the first one; another request may have been quicker
-    if (rule && !first && !d.prepare("SELECT 1 FROM sessions WHERE id = ? AND user_id = ? AND method = 'passkey'").get(sessionId, p.userId)) {
+    const rp = p.rp ?? null;
+    if (rule && !first && rp === null && !d.prepare("SELECT 1 FROM sessions WHERE id = ? AND user_id = ? AND method = 'passkey'").get(sessionId, p.userId)) {
       throw new Error('a passkey exists already; this session was not opened with it');
     }
-    d.prepare('INSERT INTO passkeys(id, user_id, public_key, counter, transports, name, created_at) VALUES (?,?,?,?,?,?,?)')
-      .run(p.id, p.userId, p.publicKey, p.counter, p.transports, p.name, now);
-    if (first && rule) d.prepare("UPDATE sessions SET method = 'passkey' WHERE id = ? AND user_id = ?").run(sessionId, p.userId);
+    d.prepare('INSERT INTO passkeys(id, user_id, public_key, counter, transports, name, created_at, rp) VALUES (?,?,?,?,?,?,?,?)')
+      .run(p.id, p.userId, p.publicKey, p.counter, p.transports, p.name, now, rp);
+    if (first && rule && rp === null) d.prepare("UPDATE sessions SET method = 'passkey' WHERE id = ? AND user_id = ?").run(sessionId, p.userId);
   });
 }

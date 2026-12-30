@@ -1,6 +1,6 @@
 // Managing your own passkeys: create (options → verify) and remove. Asks for the password every time.
 import { generateRegistrationOptions, verifyRegistrationResponse, type RegistrationResponseJSON } from '@simplewebauthn/server';
-import { apiUser, currentSessionId, passwordOk, stillAllowed } from '@/lib/auth';
+import { apiUser, currentSessionId, passwordOk, requestVia, stillAllowed } from '@/lib/auth';
 import { audit } from '@/lib/audit';
 import { all, db } from '@/lib/db';
 import { getT } from '@/lib/i18n/server';
@@ -14,7 +14,8 @@ export async function POST(req: Request) {
   const u = await apiUser({ need: null, allowEnrol: true });
   if (u instanceof Response) return u;
   const { t } = await getT();
-  const cfg = passkeyConfig();
+  const via = await requestVia();
+  const cfg = passkeyConfig(via);
   if (!cfg.enabled) return bad(cfg.reasonKey ? t(cfg.reasonKey) : t('err.passkey.unavailable'), 409);
   const b = (await req.json().catch(() => ({}))) as { step?: unknown; password?: unknown; name?: unknown; response?: unknown };
   const again = await stillAllowed(u, { need: null, allowEnrol: true });
@@ -22,7 +23,7 @@ export async function POST(req: Request) {
 
   if (b.step === 'options') {
     if (!passwordOk(u.id, typeof b.password === 'string' ? b.password : '')) return bad(t('err.api.wrongPassword'), 403);
-    const existing = all<{ id: string; transports: string | null }>('SELECT id, transports FROM passkeys WHERE user_id = ?', u.id);
+    const existing = all<{ id: string; transports: string | null }>('SELECT id, transports FROM passkeys WHERE user_id = ? AND rp IS ?', u.id, via);
     if (existing.length >= 10) return bad(t('err.passkey.max', { max: 10 }));
     const options = await generateRegistrationOptions({
       rpName: 'Cordon', rpID: cfg.rpID, userName: u.email, userDisplayName: u.email, userID: userHandle(u.id),
@@ -45,7 +46,7 @@ export async function POST(req: Request) {
       });
       if (!v.verified) return bad(t('err.passkey.verify'));
       const c = v.registrationInfo.credential;
-      addPasskey(db(), { id: c.id, userId: u.id, publicKey: c.publicKey, counter: c.counter, transports: c.transports ? JSON.stringify(c.transports) : null, name }, await currentSessionId());
+      addPasskey(db(), { id: c.id, userId: u.id, publicKey: c.publicKey, counter: c.counter, transports: c.transports ? JSON.stringify(c.transports) : null, name, rp: via }, await currentSessionId());
       audit(u.email, 'Passkey added', name, null, true);
       return Response.json({ ok: true });
     } catch (e) {

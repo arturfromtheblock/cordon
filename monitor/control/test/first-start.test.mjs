@@ -10,8 +10,8 @@ import { pathToFileURL } from 'node:url';
 
 const ROOT = new URL('../../../', import.meta.url).pathname;
 const VALS = { CORDON_IP: '192.0.2.11', LAN_PARENT: 'eth0', LAN_SUBNET: '192.0.2.0/24', LAN_GATEWAY: '192.0.2.1', MONITOR_IP: '192.0.2.12', ADMIN_EMAIL: 'admin@example.com', TZ: 'UTC' };
-// interface, subnet, gateway, nginx, dashboard, two DNS, time zone, account, no token, no site, images, write
-const ANSWERS = ['eth0', '192.0.2.0/24', '192.0.2.1', '192.0.2.11', '192.0.2.12', '', '', 'UTC', 'admin@example.com', '', '', '', 'y'];
+// where it stands (LAN), interface, subnet, gateway, nginx, dashboard, two DNS, time zone, account, no token, no site, images, write
+const ANSWERS = ['', 'eth0', '192.0.2.0/24', '192.0.2.1', '192.0.2.11', '192.0.2.12', '', '', 'UTC', 'admin@example.com', '', '', '', 'y'];
 const DOCKER = `case "$1 $2" in
   "compose version") exit 0 ;;
   "network inspect") for l in "$@"; do :; done; [ -e "$NETS/$l" ] || exit 1; echo '192.0.2.0/24|'; exit 0 ;;

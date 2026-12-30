@@ -1,7 +1,7 @@
 // Sign-in with a passkey (discoverable credential – no email address needed).
 import { headers } from 'next/headers';
 import { generateAuthenticationOptions, verifyAuthenticationResponse, type AuthenticationResponseJSON } from '@simplewebauthn/server';
-import { clientIp, createSession, sameOrigin, recordFailure, tooManyFailures, userById } from '@/lib/auth';
+import { clientIp, createSession, requestVia, sameOrigin, recordFailure, tooManyFailures, userById } from '@/lib/auth';
 import { audit } from '@/lib/audit';
 import { get, run } from '@/lib/db';
 import { getT } from '@/lib/i18n/server';
@@ -14,7 +14,8 @@ export async function POST(req: Request) {
   const { t } = await getT(); // not signed in: the browser's language
   const bad = (error: string, status = 400) => Response.json({ error }, { status });
   if (!sameOrigin(h)) return bad(t('err.api.origin'), 403);
-  const cfg = passkeyConfig();
+  const via = await requestVia();
+  const cfg = passkeyConfig(via);
   if (!cfg.enabled) return bad(cfg.reasonKey ? t(cfg.reasonKey) : t('err.passkey.unavailable'), 409);
   const ip = await clientIp();
   if (tooManyFailures(null, ip)) return bad(t('err.api.tooManyFailed'), 429);
@@ -33,7 +34,7 @@ export async function POST(req: Request) {
     const ch = await takeChallenge('auth');
     if (!ch) return bad(t('err.passkey.expired'));
     const resp = b.response as AuthenticationResponseJSON;
-    const pk = typeof resp?.id === 'string' ? passkeyById(resp.id) : undefined;
+    const pk = typeof resp?.id === 'string' ? passkeyById(resp.id, via) : undefined;
     const fail = (why: string) => { recordFailure('-passkey-', ip); audit('-', 'Passkey sign-in failed', ip === '-' ? null : ip, null, false, why); return bad(t('err.passkey.unknown'), 401); };
     if (!pk) return fail('unknown credential');
     try {

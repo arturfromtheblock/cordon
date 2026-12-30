@@ -75,6 +75,12 @@ export async function clientIp(): Promise<string> {
   const ip = (await headers()).get('x-cordon-client-ip') ?? '';
   return /^[0-9a-fA-F:.]{2,45}$/.test(ip) ? ip : '-';
 }
+/** The dashboard's own domain when the request came through nginx (Settings › Access), else null. Set by launch.mjs like the
+ *  client address; a header of that name from outside is dropped. */
+export async function requestVia(): Promise<string | null> {
+  const v = (await headers()).get('x-cordon-via') ?? '';
+  return /^[a-z0-9.-]{3,253}$/.test(v) ? v : null;
+}
 /** email = null: per-address limit only (passkeys – nothing to guess per account) */
 export function tooManyFailures(email: string | null, ip = '-'): boolean {
   const since = Date.now() - FAIL_WINDOW_MS;
@@ -129,15 +135,18 @@ export function checkCredentials(email: string, pw: string, ip = '-'): User | 'd
 }
 
 export async function createSession(userId: number, userAgent: string | null, ip: string, method: SignInMethod) {
+  const via = await requestVia();
+  // under its own domain the dashboard opens with a passkey and nothing else
+  if (via && method !== 'passkey') throw new Error('this address needs a passkey');
   const token = crypto.randomBytes(32).toString('base64url');
   const id = sessionIdOf(token);
   const now = Date.now();
   const addr = ip === '-' ? null : ip;
-  run('INSERT INTO sessions(id, user_id, created_at, expires_at, agent, ip, last_seen, method) VALUES (?,?,?,?,?,?,?,?)',
-    id, userId, now, now + SESSION_MS, userAgent ? userAgent.slice(0, 200) : null, addr, now, method);
+  run('INSERT INTO sessions(id, user_id, created_at, expires_at, agent, ip, last_seen, method, via) VALUES (?,?,?,?,?,?,?,?,?)',
+    id, userId, now, now + SESSION_MS, userAgent ? userAgent.slice(0, 200) : null, addr, now, method, via);
   run('UPDATE users SET last_login_at = ?, last_login_ip = ? WHERE id = ?', now, addr, userId);
   noteDashboardSignIn(addr);
-  (await cookies()).set(COOKIE, token, sessionCookieOptions(process.env.COOKIE_SECURE === '1'));
+  (await cookies()).set(COOKIE, token, sessionCookieOptions(process.env.COOKIE_SECURE === '1' || via !== null));
 }
 
 export async function destroySession() {
@@ -156,12 +165,15 @@ export async function currentUser(): Promise<SessionUser | null> {
   if (!t) return null;
   const id = sessionIdOf(t);
   const now = Date.now();
-  const s = get<{ user_id: number; expires_at: number; last_seen: number | null; method: string | null }>(
-    'SELECT user_id, expires_at, last_seen, method FROM sessions WHERE id = ?', id);
+  const s = get<{ user_id: number; expires_at: number; last_seen: number | null; method: string | null; via: string | null }>(
+    'SELECT user_id, expires_at, last_seen, method, via FROM sessions WHERE id = ?', id);
   if (!s || s.expires_at < now) return null;
+  // a session belongs to the way it was opened: a cookie taken from one address opens nothing under the other
+  const via = await requestVia();
+  if (s.via !== via || (via && s.method !== 'passkey')) return null;
   const u = userById(s.user_id);
   if (!u) return null;
-  const gate = u.passkeyOnly ? sessionGate({ rule: true, passkeys: passkeyCount(db(), u.id), method: s.method }) : 'ok';
+  const gate = u.passkeyOnly && !via ? sessionGate({ rule: true, passkeys: passkeyCount(db(), u.id), method: s.method }) : 'ok';
   if (gate === 'ended') return null;
   if (s.last_seen === null || s.last_seen < now - SEEN_EVERY_MS) run('UPDATE sessions SET last_seen = ? WHERE id = ?', now, id);
   return { ...u, enrol: gate === 'enrol', viaPasskey: s.method === 'passkey' };

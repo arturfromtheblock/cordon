@@ -307,14 +307,14 @@
   },
   {
    "name": "exactly the maximum",
-   "generate": 200,
+   "generate": 400,
    "ok": true
   },
   {
    "name": "one more than the maximum",
-   "generate": 201,
+   "generate": 401,
    "ok": false,
-   "error": "At most 200 rules"
+   "error": "At most 400 rules"
   }
  ],
  "match": [

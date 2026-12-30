@@ -4,29 +4,33 @@ import crypto from 'node:crypto';
 import { cookies } from 'next/headers';
 import { all, db, get, run } from './db';
 import { AuthChallengePool } from './challenge-pool';
+import { portSuffix } from './hosted.ts';
 import type { TKey } from './i18n';
 
 const CHALLENGE_COOKIE = 'cordon_wa';
 const CHALLENGE_MS = 5 * 60000;
 
-/** `reasonKey`: dictionary key of the reason, for screens and API answers */
-export function passkeyConfig(): { enabled: boolean; rpID: string; origin: string; reasonKey: TKey | null } {
+/** via: the dashboard's own domain when the request came through it (lib/access.ts), else null = the usual address.
+ *  `reasonKey`: dictionary key of the reason, for screens and API answers */
+export function passkeyConfig(via: string | null = null): { enabled: boolean; rpID: string; origin: string; reasonKey: TKey | null } {
+  if (via) return { enabled: true, rpID: via, origin: `https://${via}`, reasonKey: null };
   const host = (process.env.MONITOR_HOSTNAME || '').trim().toLowerCase();
   if (process.env.CORDON_TLS !== '1' || !host) {
     return host
       ? { enabled: false, rpID: '', origin: '', reasonKey: 'passkey.noHttps' }
       : { enabled: false, rpID: '', origin: '', reasonKey: 'passkey.noHost' };
   }
-  return { enabled: true, rpID: host, origin: `https://${host}`, reasonKey: null };
+  return { enabled: true, rpID: host, origin: `https://${host}${portSuffix(true)}`, reasonKey: null };
 }
 
-export interface PasskeyRow { id: string; user_id: number; public_key: Uint8Array; counter: number; transports: string | null; name: string; created_at: number; last_used: number | null }
+export interface PasskeyRow { id: string; user_id: number; public_key: Uint8Array; counter: number; transports: string | null; name: string; created_at: number; last_used: number | null; rp: string | null }
 export function userPasskeys(userId: number) {
-  return all<PasskeyRow>('SELECT id, name, created_at, last_used FROM passkeys WHERE user_id = ? ORDER BY created_at', userId)
-    .map((p) => ({ id: p.id, name: p.name, created_at: p.created_at, last_used: p.last_used }));
+  return all<PasskeyRow>('SELECT id, name, created_at, last_used, rp FROM passkeys WHERE user_id = ? ORDER BY created_at', userId)
+    .map((p) => ({ id: p.id, name: p.name, created_at: p.created_at, last_used: p.last_used, rp: p.rp }));
 }
-export function passkeyById(id: string) {
-  return get<PasskeyRow>('SELECT * FROM passkeys WHERE id = ?', id);
+/** a passkey opens only the address it was made for */
+export function passkeyById(id: string, via: string | null = null) {
+  return get<PasskeyRow>('SELECT * FROM passkeys WHERE id = ? AND rp IS ?', id, via);
 }
 
 const authPool = new AuthChallengePool();

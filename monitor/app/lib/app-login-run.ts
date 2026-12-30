@@ -114,7 +114,7 @@ async function run(action: Action, b: Record<string, unknown>, u: Actor, d: Logi
   if (action === 'person') {
     const sites = await call<SitesReport>(d.agent, 'GET', AGENT.sites, undefined, t);
     if (!sites.ok) return failed(sites);
-    const c = checkPerson(b.person, st.people, sites.data.sites.filter((s) => s.kind !== 'login').map((s) => s.id), emailOk);
+    const c = checkPerson(b.person, st.people, sites.data.sites.filter((s) => !s.kind).map((s) => s.id), emailOk);
     if (!c.ok) return bad(t(`appLogin.err.${c.problem}`, { n: c.problem === 'count' ? MAX_PEOPLE : MAX_NAME }), c.field, c.problem === 'id' ? 404 : 400);
     const p = c.person;
     const label = p.id ? LABEL.person : 'App sign-in person added';

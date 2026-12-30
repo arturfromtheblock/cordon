@@ -50,7 +50,7 @@ export function LocalNetsSettings({ v, error }: { v: LocalNetsView | null; error
   const edit = (id: number, x: Partial<Row>) => { setRows((o) => o.map((r) => (r.id === id ? { ...r, ...x } : r))); setMsg(null); };
   const add = () => {
     const id = next.current++;
-    setRows((o) => [...o, { id, net: '', name: '', kind: 'lan' }]); setMsg(null);
+    setRows((o) => [...o, { id, net: '', name: '', kind: v?.hosted ? 'vpn' : 'lan' }]); setMsg(null);
     requestAnimationFrame(() => document.getElementById(`${uid}-${id}`)?.focus());
   };
   const post = async (body: Record<string, unknown>, done: string, after?: () => void) => {
@@ -81,8 +81,8 @@ export function LocalNetsSettings({ v, error }: { v: LocalNetsView | null; error
   return (
     <section className="card" id="local-networks" aria-labelledby={`${uid}-h`}>
       {head(`${v.saved ? '' : `${t('nets.default')} · `}${t('sys.certsLive')}`)}
-      <p className="muted small">{t('nets.lead')}</p>
-      {v.damaged ? <p className="note bad" role="status">{t('nets.damaged')}</p> : null}
+      <p className="muted small">{t('nets.lead')}{v.hosted ? ` ${t('nets.lead.hosted')}` : ''}</p>
+      {v.damaged ? <p className="note bad" role="status">{t(v.hosted ? 'nets.damaged.hosted' : 'nets.damaged')}</p> : null}
       {rows.length ? (
         <table className="t stack nets-t">
           <thead><tr><th>{t('nets.net')}</th><th>{t('nets.name')}</th><th>{t('nets.kind')}</th><th><span className="sr-only">{t('ui.remove')}</span></th></tr></thead>
@@ -92,7 +92,7 @@ export function LocalNetsSettings({ v, error }: { v: LocalNetsView | null; error
               return (
                 <tr key={r.id}>
                   <td className="nets-net">
-                    <input id={`${uid}-${r.id}`} className="input sm mono" value={r.net} maxLength={50} placeholder="192.168.1.0/24" aria-label={`${t('nets.net')} ${i + 1}`}
+                    <input id={`${uid}-${r.id}`} className="input sm mono" value={r.net} maxLength={50} placeholder={v.hosted ? '10.8.0.0/24' : '192.168.1.0/24'} aria-label={`${t('nets.net')} ${i + 1}`}
                       aria-invalid={problems.has(r.id) && problems.get(r.id) !== 'name' ? true : undefined} aria-describedby={h ? `${uid}-${r.id}-n` : undefined}
                       autoComplete="off" autoCapitalize="off" spellCheck={false} onChange={(e) => edit(r.id, { net: e.target.value })} />
                     {h}
@@ -124,7 +124,7 @@ export function LocalNetsSettings({ v, error }: { v: LocalNetsView | null; error
           description={<>{t('nets.saveDesc')}{warnings ? <span className="nets-miss nets-miss-d">{warnings}</span> : null}</>} confirmLabel={t('ui.save')}
           variant={miss.me || miss.lan ? 'danger' : 'normal'} onConfirm={(password) => post({ nets: plain, password }, t('nets.saved'), tidy)} />
         {changed ? <button type="button" className="btn" onClick={() => { setRows(fresh()); setMsg(null); }}>{t('ui.discard')}</button> : null}
-        {v.saved ? <StepUpButton area="system" label={t('nets.reset')} buttonClass="btn" title={t('nets.resetTitle')} description={t('nets.resetDesc')}
+        {v.saved ? <StepUpButton area="system" label={t('nets.reset')} buttonClass="btn" title={t('nets.resetTitle')} description={t(v.hosted ? 'nets.resetDesc.hosted' : 'nets.resetDesc')}
           confirmLabel={t('nets.reset')} onConfirm={(password) => post({ reset: true, password }, t('nets.resetDone'))} /> : null}
         {msg ? <span className={msg.ok ? 'success' : 'error'} role="status">{msg.text}</span> : null}
       </div>

@@ -87,8 +87,8 @@ fresh_copy() {
         [ "${size:-0}" -le 204800 ] || cant "$src is larger than 200 MB"
         cp -a "$src" "$1/$n" || cant "$src could not be copied"
         echo "$1/$n:$dest" >> "$1.args" ;;
-      # the socket of the sign-in service: a trial must not ask it
-      /run/cordon-login) ;;
+      # the sockets of the sign-in service and of the dashboard: a trial must not ask them
+      /run/cordon-login|/run/cordon-dashboard) ;;
       *) echo "$src:$dest:ro" >> "$1.args" ;;
     esac
   done < "$T/mounts"

@@ -20,6 +20,7 @@ const RULES: Rule[] = [
   R(/^Unknown log action$/, 'siteErr.setting'),
   R(/^The local networks could not be applied/, 'nets.err.failed'),
   R(/^The proxy runs an older version/, 'nets.err.old'),
+  R(/^The setting of the protection service in front is damaged/, 'front.err.damaged'),
   R(/^The saved list is damaged$/, 'nets.err.list'),
   R(/^Networks are not a list$/, 'nets.err.list'),
   R(/^Network too broad$/, 'nets.err.tooBroad'),
@@ -85,6 +86,17 @@ const RULES: Rule[] = [
   R(/^A login address needs a name below the domain/, 'siteErr.loginName'),
   R(/^Another login address already covers this domain$/, 'siteErr.loginOverlap'),
   R(/^A login address has no such setting$/, 'siteErr.loginSetting'),
+  // the dashboard's own domain and its device certificates
+  R(/^The dashboard has an address already$/, 'siteErr.dashOne'),
+  R(/^The dashboard has exactly one domain$/, 'siteErr.dashOneDomain'),
+  R(/^The address of the dashboard has no such setting$/, 'siteErr.dashSetting'),
+  R(/^Create a device certificate first$/, 'siteErr.dashNoDevice'),
+  R(/^Name: 1–60 characters$/, 'access.err.name'),
+  R(/^At most (\d+) devices$/, 'access.err.max', n(1)),
+  R(/^A device with this name exists already$/, 'access.err.taken'),
+  R(/^Unknown device$/, 'access.err.unknown'),
+  R(/^The certificate could not be created$/, 'access.err.create'),
+  R(/^The key of the device certificates is missing or no longer valid/, 'access.err.ca'),
   R(/^No enabled login address covers (\S{1,253})$/, 'siteErr.loginUncovered', (m) => ({ host: m[1] })),
   R(/^Sites still need this login address: (.{1,400})$/, 'siteErr.loginNeeded', (m) => ({ sites: m[1] })),
   R(/^Unknown kind$/, 'siteErr.kind'),
@@ -139,6 +151,8 @@ const RULES: Rule[] = [
   R(/^[A-Z0-9_]+ is not inside ([A-Z0-9_]+)$/, 'sysErr.outside'),
   R(/^[A-Z0-9_]+ is the network or broadcast address$/, 'sysErr.netAddr'),
   R(/^Edge and dashboard need different addresses$/, 'sysErr.sameIp'),
+  R(/^The two ports must differ$/, 'sysErr.samePort'),
+  R(/^This setting does not exist in this kind of installation$/, 'sysErr.otherMode'),
 ];
 
 /** the message in the person's language; unknown text is returned unchanged */

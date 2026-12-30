@@ -45,11 +45,6 @@ export const deA: Record<keyof typeof enA, string> = {
   'notfound.title': 'Nicht gefunden',
   'notfound.back': 'Zurück zur Übersicht',
 
-  'login.big': 'Wer angeklopft hat, wer hineinkam, wer draußen bleibt.',
-  'login.lead': 'Der Proxy vor der Anwendung an einer Stelle: Anfragen, WAF-Treffer, Sperren und der Schalter für Lockdown.',
-  'login.pointLogs': 'nginx-Zugriffs- und Fehlerlogs',
-  'login.pointWaf': 'ModSecurity-Treffer und Fail2Ban-Sperren',
-  'login.pointControl': 'Lockdown, Wartung und Dienststeuerung',
   'login.title': 'Anmelden',
   'login.subPlain': 'Nur aus dem internen Netz erreichbar.',
   'login.subTls': 'Nur aus dem internen Netz erreichbar, verschlüsselt.',

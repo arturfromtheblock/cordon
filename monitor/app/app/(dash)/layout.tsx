@@ -31,6 +31,8 @@ import { topSites } from '@/lib/top-sites';
 import { isDemo } from '@/lib/demo-flag';
 import { readSetup } from '@/lib/setup-state';
 import { SetupHint } from '@/components/SetupHint';
+import { readProtectFile } from '@/lib/protect-file';
+import { PROTECT_TAB } from '@/lib/protect-limits';
 
 export const dynamic = 'force-dynamic';
 
@@ -145,6 +147,7 @@ export default async function DashLayout({ children }: { children: React.ReactNo
             {status.error || down.length ? <i className="dot" style={{ background: 'var(--text)' }} /> : null}
             <span className="txt">{status.error ? t('layout.agentDown') : down.length === 1 ? t('layout.oneDown', { names: down[0].name, state: down[0].text }) : down.length ? t('layout.manyDown', { names: down.map((d) => d.name).join(', ') }) : t('layout.allRunning')}</span>
           </Link>
+          {!isDemo() && readProtectFile()?.attack ? <Link href={`/bans?tab=${PROTECT_TAB}`} className="pill lockdown pr-pill" title={t('prot.pillTitle')}>{t('prot.pill')}</Link> : null}
           <span className={`pill ${mode.mode}`} title={mode.reason ? t('layout.modeReason', { reason: mode.reason }) : undefined}>{modeLabel}</span>
           <AppearanceMenu initial={appearance} />
           {mode.mode !== 'normal'

@@ -18,6 +18,7 @@ import { constants as FS } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { LOGIN_SOCKET } from './site-login.mjs';
+import { DASH_SOCKET } from './site-dashboard.mjs';
 
 /** failed probes in a row before a target counts as down */
 export const HEALTH_FAILS = 3;
@@ -37,6 +38,8 @@ export const PROBE_EXEC_MS = 15000;
 export function probeArgs(site) {
   // a login address has no target: the sign-in service answers on a socket, which only curl can ask
   if (site.kind === 'login') return ['timeout', '-k', String(PROBE_KILL_S), String(PROBE_DEADLINE_S), 'curl', '-s', '-m', String(PROBE_TIMEOUT_S), '-D', '-', '-o', '/dev/null', '--unix-socket', LOGIN_SOCKET, 'http://login/api/health'];
+  // the dashboard's own address: its front door answers on a socket too, for this name only
+  if (site.kind === 'dashboard') return ['timeout', '-k', String(PROBE_KILL_S), String(PROBE_DEADLINE_S), 'curl', '-s', '-m', String(PROBE_TIMEOUT_S), '-D', '-', '-o', '/dev/null', '--unix-socket', DASH_SOCKET, `http://${site.domains[0]}/api/health`];
   return ['timeout', '-k', String(PROBE_KILL_S), String(PROBE_DEADLINE_S), 'wget', '-q', '-S', '-T', String(PROBE_TIMEOUT_S), '-O', '/dev/null', `http://${site.upstream}${site.healthPath ?? '/'}`];
 }
 

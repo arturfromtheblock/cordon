@@ -193,7 +193,7 @@ test('setup.sh: the wizard asks once, Enter means "build here"; --defaults never
   const vals = { CORDON_IP: '192.0.2.11', LAN_PARENT: 'eth0', LAN_SUBNET: '192.0.2.0/24', LAN_GATEWAY: '192.0.2.1', MONITOR_IP: '192.0.2.12', ADMIN_EMAIL: 'admin@example.com' };
   for (const n of ['ip', 'ping']) fs.writeFileSync(path.join(bin, n), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   // language, interface, subnet, gateway, nginx, dashboard, two DNS, time zone, account, no token, no site, images, write
-  const answers = (ready) => ['en', 'eth0', '192.0.2.0/24', '192.0.2.1', '192.0.2.11', '192.0.2.12', '', '', 'UTC', 'admin@example.com', '', '', ready, 'y', ''].join('\n');
+  const answers = (ready) => ['en', '', 'eth0', '192.0.2.0/24', '192.0.2.1', '192.0.2.11', '192.0.2.12', '', '', 'UTC', 'admin@example.com', '', '', ready, 'y', ''].join('\n');
   const setup = (mode, input) => {
     fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(path.join(dir, 'monitor'), { recursive: true }); fs.mkdirSync(path.join(dir, 'net/eth0'), { recursive: true });
     for (const f of ['setup.sh', '.env.example', 'monitor/.env.example']) fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));

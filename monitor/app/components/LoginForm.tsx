@@ -4,8 +4,8 @@ import { useRouter } from 'next/navigation';
 import { startAuthentication } from '@simplewebauthn/browser';
 import { useT } from '@/lib/i18n/client';
 
-/** rule: at least one role may only sign in with a passkey */
-export function LoginForm({ passkeys = false, rule = false }: { passkeys?: boolean; rule?: boolean }) {
+/** rule: at least one role may only sign in with a passkey; only: the dashboard's own domain, no password at all */
+export function LoginForm({ passkeys = false, rule = false, only = false }: { passkeys?: boolean; rule?: boolean; only?: boolean }) {
   const router = useRouter();
   const { t } = useT();
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +55,15 @@ export function LoginForm({ passkeys = false, rule = false }: { passkeys?: boole
       inFlight.current = false;
       setError((err as Error).name === 'NotAllowedError' ? t('login.cancelled') : (err as Error).message);
     } finally { setBusy(false); }
+  }
+  if (only) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <button type="button" className="btn primary lg" disabled={busy} onClick={passkey}>{t('login.passkey')}</button>
+        {error ? <p className="error" role="alert">{error}</p> : null}
+        <p className="hint">{t('login.onlyHint')}</p>
+      </div>
+    );
   }
   return (
     <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>

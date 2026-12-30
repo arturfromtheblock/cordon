@@ -22,7 +22,7 @@ import type { UpdateStatus } from '../updates.ts';
 import type { Channel, EventKey, Finding, Thresholds } from './config.ts';
 import type { DeliverResult, NotifyMessage } from './deliver.ts';
 import {
-  DASHBOARD_CERT, NGINX_CONTAINER, backupFinding, certFindings, failoverFinding, certSiteIds, loginFinding, modeFinding, renewFindings, serviceFindings, spikeFinding,
+  DASHBOARD_CERT, NGINX_CONTAINER, attackFinding, backupFinding, certFindings, failoverFinding, certSiteIds, loginFinding, modeFinding, renewFindings, serviceFindings, spikeFinding,
   targetFindings, tripwireFindings, updateFinding, wafFinding, type CertJobRef, type ContainerRef, type Health, type RenewalsFile, type SiteRef,
 } from './rules.ts';
 import { flushQuiet } from './quiet.ts';
@@ -76,6 +76,8 @@ export interface TickDeps {
   tripwires?: () => { name: string; note: string }[];
   /** log forwarding: switched on, first failure since the last success (absent in older tests = no finding) */
   forward?: () => { enabled: boolean; failSince: number | null; lastOk: number | null } | null;
+  /** the attack mode (Bans › Attack protection); null = not known (absent in older tests = no finding) */
+  attack?: () => { on: boolean; auto: boolean } | null;
   /** own public addresses: never a webhook sender (absent in older tests = none) */
   ownAddresses?: () => readonly string[];
   deliver: (channel: Channel, secret: string | null, msg: NotifyMessage) => Promise<DeliverResult>;
@@ -192,6 +194,7 @@ async function evaluate(deps: TickDeps, t: Thresholds, now: number, sinceTs: num
   }, true);
   if (deps.forward) await rule('forward', () => forwardFinding(deps.forward!(), now));
   await rule('login', () => loginFinding(deps.d, t, now));
+  if (deps.attack) await rule('attack', () => attackFinding(deps.attack!()));
   if (deps.failover) await rule('failover', () => failoverFinding(deps.failover!()));
   // works on the stored result of the last check (lib/vulns-run.ts); without the site list nobody knows which targets are in use
   if (sitesOk) await rule('vulnerabilities', () => vulnFindings(deps.d, sites));
@@ -302,6 +305,7 @@ export function startNotifications(): void {
       const { deliver } = await import('./deliver');
       const failover = await import('../failover-store');
       const { readDetectFile } = await import('../detect-file');
+      const { readProtectFile } = await import('../protect-file');
       const forward = await import('../forward-store');
       const { readCerts } = await import('./rules');
       await runTick({
@@ -326,6 +330,10 @@ export function startNotifications(): void {
           return r.data.jobs;
         },
         deliver: (c, secret, msg) => deliver(c, secret, msg),
+        attack: () => {
+          const v = readProtectFile();
+          return v && { on: !!v.attack, auto: v.attack?.auto === true };
+        },
         failover: () => {
           const c = failover.readFailoverConfig(db());
           return { enabled: c.enabled, line: failover.readFailoverState(db()).line };

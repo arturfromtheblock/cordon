@@ -2,6 +2,7 @@
 export const enNets = {
   'nets.title': 'Local networks',
   'nets.lead': 'Addresses from these networks count as local: no rate limits, no bot check, and lockdown, maintenance and sites set to “Local network only” let them in. The kind sets the name in the dashboard: own network or VPN.',
+  'nets.lead.hosted': 'On this server nothing counts as local until a VPN is entered here.',
   'nets.foot': 'Everything else counts as the internet, private networks too; only the country filter always lets those through. Docker networks shared with applications are never local. What Fail2Ban never bans is a separate field under Firewall defaults.',
   'nets.default': 'default',
   'nets.net': 'Network',
@@ -21,6 +22,7 @@ export const enNets = {
   'nets.leftOut': 'Not local because applications share it: {nets}',
   'nets.rest': 'These VPN prefixes match no whole network and end when the table is saved: {list}',
   'nets.damaged': 'The saved list is damaged. Only the proxy’s subnet is local at the moment. The table shows the default; save it to repair the list.',
+  'nets.damaged.hosted': 'The saved list is damaged. No network is local at the moment. The table shows the default; save it to repair the list.',
   'nets.missMe': 'Your address {ip} is in none of these networks. It is then treated like any other from the internet.',
   'nets.missLan': 'The proxy’s subnet {net} is not completely in the list. Devices missing from it are then treated like the internet.',
   'nets.saveTitle': 'Save local networks',
@@ -29,6 +31,7 @@ export const enNets = {
   'nets.reset': 'Reset to default',
   'nets.resetTitle': 'Reset local networks?',
   'nets.resetDesc': 'The table is removed. The private networks and the values from .env count again.',
+  'nets.resetDesc.hosted': 'The table is removed. Only the values from .env count again.',
   'nets.resetDone': 'Reset. The default applies now.',
   'nets.unavailable': 'The local networks cannot be read ({error}).',
   'nets.err.invalid': 'Enter an address or a network, such as 192.168.1.0/24.',
