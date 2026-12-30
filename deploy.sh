@@ -786,8 +786,6 @@ log "Switching code to $VERSION"
 # from here on any failing command (set -e) rolls back instead of leaving the new code half deployed
 trap 'rc=$?; [ "$rc" -ne 0 ] && rollback; finish' EXIT
 if [ "$DROP_DASHBOARD" = 1 ]; then drop_dashboard; fi
-# early dropping (container cordon-drop, started by the control agent): a version from before does not know it and would leave it
-if ! asowner git cat-file -e "$NEW:monitor/control/protect.mjs" 2>/dev/null; then docker rm -f cordon-drop >/dev/null 2>&1 || true; fi
 if [ "$DROP_LOGIN" = 1 ]; then open_sites; fi
 switch_code
 # migrations of the new version (create files/folders new code relies on) – idempotent
@@ -837,6 +835,10 @@ if [ "$MONUP" = 1 ]; then
     rollback
   fi
 fi
+
+# early dropping (container cordon-drop, started by the control agent): a version from before does not know it and would leave it.
+# Only now: until the agent is replaced it would start the container again
+if ! asowner git cat-file -e "$NEW:monitor/control/protect.mjs" 2>/dev/null; then docker rm -f cordon-drop >/dev/null 2>&1 || true; fi
 
 [ "$NGINX_IMG" = 1 ] && waf_note ok
 echo "$(date '+%Y-%m-%d %H:%M:%S')  $(short "$CURRENT") -> $VERSION  ($TARGET$( [ "$UNSIGNED" = 1 ] && echo ', unsigned'))  Stack: $STACK  Monitor: $MONUP  backup: $BACKUP" >> data/deploy.log

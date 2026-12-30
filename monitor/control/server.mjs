@@ -3123,7 +3123,13 @@ setInterval(updateTickSafe, Math.min(1800000, UPDATE_CHECK_MS)).unref();
 const backupTickSafe = () => backupTick().catch((e) => log('backup not started:', e.message));
 setTimeout(backupTickSafe, Math.min(240000, BACKUP_TICK_MS)).unref();
 setInterval(backupTickSafe, BACKUP_TICK_MS).unref();
-const wafTickSafe = () => wafTick().catch((e) => log('nightly firewall update not started:', e.message));
+// one look at a time: a second one that waits for a slow start would start the same update again
+let wafLooking = false;
+const wafTickSafe = () => {
+  if (wafLooking) return;
+  wafLooking = true;
+  wafTick().catch((e) => log('nightly firewall update not started:', e.message)).finally(() => { wafLooking = false; });
+};
 setTimeout(wafTickSafe, Math.min(300000, WAF_TICK_MS)).unref();
 setInterval(wafTickSafe, WAF_TICK_MS).unref();
 // a job that was running when this agent (re)started – e.g. deploy.sh replaced the agent itself – is watched again
