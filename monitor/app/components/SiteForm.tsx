@@ -15,6 +15,7 @@ import { StepUpButton, send } from './StepUp';
 import { IngestFields, IngestFiles } from './IngestForm';
 import type { FieldError } from './FormBits';
 import { SoftwareInfo } from './SoftwareInfo';
+import { SoftwareUpload } from './SoftwareUpload';
 import type { SoftwareView } from '@/lib/vulns-view';
 import {
   AuthFailField, AuthPathsField, BotIntro, BotModeField, BotSkipField, BotTtlField, CertField, DomainsField, EnabledSwitch, FrameField, HeaderToggles,
@@ -128,6 +129,7 @@ export function SiteForm({ initial, state, legacyIngest, wafTrial = false, botSt
           <h3>{t('vuln.title')}</h3>
           <p className="hint">{t('vuln.lead')} {t('vuln.limits')}</p>
           <SoftwareInfo v={software} inForm />
+          <SoftwareUpload site={initial.id} upload={software.upload} />
         </div>
       ) : null}
 

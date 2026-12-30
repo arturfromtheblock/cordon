@@ -53,7 +53,7 @@ Generated files, rebuilt by scripts and checked by tests:
 | `app/lib/` | pure logic and data access: `ingest.ts` (log reader), `queries.ts`, `auth*.ts`, `permissions.ts`, `roles.ts`, `sites*.ts`, `allowlist*.ts`, `threat.ts`, `geo*.ts`, `i18n/`, `demo*.ts` |
 | `app/test/` | node tests with dummy data; `routes.test.ts` checks every route statically for the auth rules |
 | `app/lib/notify/` | notifications: `config.ts` (channels, thresholds, sealed secrets), `rules.ts` (one pure function per event), `state.ts` (`alert_state`, queue, retries), `quiet.ts` (quiet hours, digest), `message.ts` (texts), `deliver.ts` and `dest.ts` (sending, address checks), `engine.ts` (the tick), `api.ts`, `view.ts`, `recent.ts` |
-| `app/lib/vulns*.ts` | known vulnerabilities: `vulns.ts` (parsing, joining), `vulns-range.ts` (versions), `vulns-osv.ts` (OSV.dev, KEV list), `vulns-run.ts` (when and what), `vulns-store.ts` (tables `vuln_*`), `vulns-view.ts` (texts), `vulns-tick.ts` (timer) |
+| `app/lib/vulns*.ts` | known vulnerabilities: `vulns.ts` (parsing, joining), `vulns-range.ts` (versions), `vulns-osv.ts` (OSV.dev, KEV list), `vulns-run.ts` (when and what), `vulns-store.ts` (tables `vuln_*`), `vulns-view.ts` (texts), `vulns-tick.ts` (timer), `vulns-upload.ts` and `software-run.ts` (uploaded lockfiles, table `vuln_uploads`) |
 | `app/lib/detect*.ts`, `app/lib/waf-watch.ts` | Bans › Detection: `detect.ts` (rules, the same as in `control/detect.mjs`), `detect-run.ts` (changes), `detect-file.ts` (reads `control/detect.json`), `detect-stats.ts` (figures); `waf-watch.ts` sorts hits of the watch level into the table `waf_watch`, so figures and alerts built on `waf` ignore them |
 | `app/lib/login-country.ts`, `login-learn.ts`, `signins.ts` | sign-in from a new country: what a sign-in is, known countries (table `login_countries`), learning from the request log; `login-learn.ts` keeps live sign-ins waiting while that log is read; `signins.ts` connects them to the log reader and the dashboard's own sign-in |
 | `app/lib/forward*.ts` | log forwarding: `forward.ts` (checks, message format), `forward-store.ts` (settings, position per table, backlog, row → entry), `forward-send.ts` (TCP, TLS, UDP), `forward-run.ts` (batches, back-off), `forward-tick.ts` (timer), `forward-view.ts` (texts) |
@@ -161,7 +161,8 @@ log. Errors are `{error}` in neutral English without paths; validation errors ad
 | `POST /threat/apply` | installs the threat list prepared by the monitor, after checking every line again |
 | `POST /nginx/test`, `POST /nginx/reload`, `POST /cert/renew` | maintenance |
 | `GET /sites`, `POST /sites/save`, `POST /sites/delete` | sites: validate, render, `nginx -t`, reload, roll back on failure |
-| `GET /software` | installed packages and Node.js version of the app behind each site and of the dashboard, read through Docker's archive API (`control/software.mjs`); kept for 5 minutes |
+| `GET /software` | installed packages and Node.js version of the app behind each site and of the dashboard, read through Docker's archive API (`control/software.mjs`, lockfiles: `control/lockfile.mjs`); kept for 5 minutes |
+| `POST /software/lock` | reads an uploaded lockfile (`{ files: [{ name, text }] }`) and answers with names and versions; keeps nothing. 422 with a short code when it cannot be used |
 | `GET /routes` | pages and API paths of the app behind each site, from the route lists a Next.js build keeps (`control/routes.mjs`), read the same way; new ban paths are checked against them; kept for a minute |
 | `POST /sites/cert`, `GET /sites/cert-jobs` | certificate job per site (one at a time, 10 min timeout) |
 | `POST /sites/ingest-files`, `/sites/ingest-token`, `/sites/ingest-adopt` | API ingest files and token per site |

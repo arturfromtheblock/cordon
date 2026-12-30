@@ -18,6 +18,7 @@ import { monitorSettings } from '@/lib/settings-store';
 import { readBotState } from '@/lib/ua-rules-run';
 import { readApps, readKev, readState, vulnCheckOn } from '@/lib/vulns-store';
 import { softwareView } from '@/lib/vulns-view';
+import { readUploads } from '@/lib/vulns-upload';
 import { LOGIN_AGENT, loginState, parseLogin } from '@/lib/app-login';
 import { loginAddresses } from '@/lib/site-login';
 
@@ -63,6 +64,7 @@ export default async function SitesPage() {
   const refusedBy = canEdit ? methodRefusals(db(), now - methodDays * 86400000, now, sites.filter((s) => s.waf === 'on' && s.kind !== 'login')) : new Map();
   // known vulnerabilities per target, from the last check (lib/vulns-run.ts)
   const vulnApps = new Map(readApps(db()).map((a) => [a.app, a]));
+  const uploads = readUploads(db());
   const vulnState = readState(db()), kevAt = readKev(db())?.at ?? null;
   const cards: SiteCardView[] = sites.map((s) => {
     const bs = botBy.get(s.id) ?? null;
@@ -96,7 +98,7 @@ export default async function SitesPage() {
         : { tone: 'warn', text: t('sites.ingestCertExpiring', { date: f.day(ingEnd), n: ingDays }) },
       legacyIngest: lh && legacyFor === s.id ? lh.hostname : null,
       methodsRefused: hint.length ? t('sites.methodsRefused', { n: methodDays, list: hint.map(([m, n]) => `${m} ${f.n(n)}`).join(', ') }) : null,
-      software: softwareView(vulnApps.get(s.upstream), vulnState, kevAt, T, now, vulnCheckOn(db())),
+      software: softwareView(vulnApps.get(s.upstream), vulnState, kevAt, T, now, vulnCheckOn(db()), uploads.get(s.upstream)),
       updated: s.updated ? t('sites.updated', { when: f.ago(Date.parse(s.updated)), by: s.updatedBy ?? '–' }) : null,
     };
   });

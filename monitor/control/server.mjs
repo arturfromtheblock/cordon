@@ -22,6 +22,7 @@ import { recordRenewal, pruneRenewals, writeRenewals } from './renewals.mjs';
 import { probeArgs, parseProbe, probeFromError, PROBE_EXEC_MS, PROBE_MAX_BYTES, nextHealth, unknownHealth, writeHealth } from './health.mjs';
 import { readCapped } from './read-capped.mjs';
 import { cached, softwareReport } from './software.mjs';
+import { parseUpload } from './lockfile.mjs';
 import { noRoutes, readRoutes } from './routes.mjs';
 import { checkUaRules, renderUaRules } from './ua-rules.mjs';
 import { checkBanPaths, defaultBanPaths, renderBanPaths, storedBanPaths } from './ban-paths.mjs';
@@ -2580,8 +2581,18 @@ const appRoutes = cached(async () => {
   return softwareReport({ docker, sites: await sitesLenient(await siteCtx()), nginx: NGINX, self: null, ms: 15_000, read: readRoutes, none: noRoutes });
 }, 60_000);
 
+/** 422 with a short code for a file that cannot be used: the dashboard has the text for it */
+function readUpload(b) {
+  try { return parseUpload(b.files); } catch (e) {
+    if (String(e?.message).startsWith('lockfile: ')) throw Object.assign(new Error(e.code), { status: 422, public: true });
+    throw e;
+  }
+}
+
 const SITE_ROUTES = {
   'GET /software': () => software(),
+  // reads a lockfile uploaded for a site; keeps nothing (the dashboard stores names and versions)
+  'POST /software/lock': (b) => readUpload(b),
   'GET /routes': () => appRoutes(),
   'GET /sites': () => sitesReport(),
   'POST /sites/save': (b, m) => serial(() => saveSite(b.site, b.isNew, m)),
@@ -2620,7 +2631,7 @@ const server = http.createServer(async (req, res) => {
   try {
     // larger bodies: the allowlist (up to 100 entries with notes), ingest PEM files (4 × 64 KB), one site, the user-agent
     // rules (up to 200 with notes)
-    const LIMITS = { '/allowlist': 262144, '/sites/ingest-files': 262144, '/sites/save': 65536, '/ua-rules': 131072, '/ban-paths': 131072, '/detect': 65536, '/local-nets': 65536 };
+    const LIMITS = { '/allowlist': 262144, '/sites/ingest-files': 262144, '/sites/save': 65536, '/ua-rules': 131072, '/ban-paths': 131072, '/detect': 65536, '/local-nets': 65536, '/software/lock': 20 * 1024 * 1024 };
     const body = req.method === 'POST' ? await readBody(req, LIMITS[url.pathname] ?? 16384) : {};
     const src = body.meta && typeof body.meta === 'object' ? body.meta : body;
     // free text from the dashboard: control and format characters become spaces, so it cannot start a fake line in

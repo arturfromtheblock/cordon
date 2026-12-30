@@ -4,7 +4,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { requireActiveAdmin } from './admin-rules.ts';
 import { immediate } from './tx.ts';
-import { bySeverity, REASONS, SEVERITIES, type AppSoftware, type Entry, type Finding, type Reason, type Severity } from './vulns.ts';
+import { bySeverity, nameOk, parseLockInfo, REASONS, SEVERITIES, type AppSoftware, type Entry, type Finding, type LockInfo, type Reason, type Severity, type UploadInfo } from './vulns.ts';
 
 /** created by schema step 13; safe to run twice, unknown to older versions */
 export const VULN_SCHEMA = `
@@ -42,6 +42,28 @@ CREATE TABLE IF NOT EXISTS vuln_entries (
   used_at INTEGER NOT NULL
 );
 `;
+
+/** schema step 17: what a lockfile adds. The findings table is written anew, because the same package can now be there in
+ *  several versions. Every new column has a default: an older version can go on with the tables. */
+export function addLockColumns(d: DatabaseSync): void {
+  const has = (table: string, col: string) => (d.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === col);
+  if (!has('vuln_apps', 'indirect')) d.exec(`
+ALTER TABLE vuln_apps ADD COLUMN indirect INTEGER NOT NULL DEFAULT 0;   -- how many indirect ones were compared
+ALTER TABLE vuln_apps ADD COLUMN missing TEXT NOT NULL DEFAULT '[]';    -- JSON: names of direct ones without a version
+ALTER TABLE vuln_apps ADD COLUMN lock TEXT;                             -- JSON: LockInfo (lib/vulns.ts)
+ALTER TABLE vuln_apps ADD COLUMN upload TEXT;                           -- JSON: UploadInfo`);
+  if (!has('vuln_findings', 'via')) d.exec(`
+CREATE TABLE vuln_findings_new (
+  app TEXT NOT NULL, package TEXT NOT NULL, vuln TEXT NOT NULL, version TEXT NOT NULL, fixed TEXT, safe TEXT, severity TEXT NOT NULL,
+  exploited INTEGER NOT NULL, cve TEXT, summary TEXT NOT NULL, first_seen INTEGER NOT NULL,
+  via TEXT,                          -- NULL = direct dependency, else the one that brings it along
+  PRIMARY KEY (app, package, vuln, version)
+);
+INSERT INTO vuln_findings_new(app, package, vuln, version, fixed, safe, severity, exploited, cve, summary, first_seen)
+  SELECT app, package, vuln, version, fixed, safe, severity, exploited, cve, summary, first_seen FROM vuln_findings;
+DROP TABLE vuln_findings;
+ALTER TABLE vuln_findings_new RENAME TO vuln_findings;`);
+}
 
 const DAY = 86400000;
 export const STATE_KEY = 'vulns:state';
@@ -117,10 +139,10 @@ export function saveInventory(d: DatabaseSync, apps: readonly AppSoftware[], now
     const drop = d.prepare('DELETE FROM vuln_findings WHERE app = ?');
     const old = new Map((d.prepare('SELECT app, checked_at FROM vuln_apps').all() as { app: string; checked_at: number | null }[]).map((r) => [r.app, r.checked_at]));
     for (const app of old.keys()) if (!keep.has(app)) { drop.run(app); d.prepare('DELETE FROM vuln_apps WHERE app = ?').run(app); }
-    const save = d.prepare(`INSERT INTO vuln_apps(app, sites, container, status, reason, node, packages, skipped, excluded, partial, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
-      ON CONFLICT(app) DO UPDATE SET sites = excluded.sites, container = COALESCE(excluded.container, container), status = excluded.status, reason = excluded.reason`);
+    const save = d.prepare(`INSERT INTO vuln_apps(app, sites, container, status, reason, node, packages, skipped, excluded, partial, checked_at, lock, upload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+      ON CONFLICT(app) DO UPDATE SET sites = excluded.sites, container = COALESCE(excluded.container, container), status = excluded.status, reason = excluded.reason, lock = excluded.lock, upload = excluded.upload`);
     for (const a of apps) {
-      save.run(a.app, JSON.stringify(a.sites), a.container, a.status, a.reason, a.node, a.packages.length, a.skipped, a.excluded, a.partial ? 1 : 0);
+      save.run(a.app, JSON.stringify(a.sites), a.container, a.status, a.reason, a.node, a.packages.length, a.skipped, a.excluded, a.partial ? 1 : 0, a.lock ? JSON.stringify(a.lock) : null, a.upload ? JSON.stringify(a.upload) : null);
       if (a.status === 'unknown' && (a.reason === 'not_node' || (old.get(a.app) ?? now) < now - 7 * DAY)) {
         drop.run(a.app);
         d.prepare('UPDATE vuln_apps SET checked_at = NULL WHERE app = ?').run(a.app);
@@ -136,15 +158,16 @@ export function saveFindings(d: DatabaseSync, app: string, findings: readonly Fi
     const seen = new Map((d.prepare('SELECT package, vuln, first_seen FROM vuln_findings WHERE app = ?').all(app) as { package: string; vuln: string; first_seen: number }[])
       .map((r) => [key(r.package, r.vuln), r.first_seen]));
     d.prepare('DELETE FROM vuln_findings WHERE app = ?').run(app);
-    const add = d.prepare('INSERT OR IGNORE INTO vuln_findings(app, package, vuln, version, fixed, safe, severity, exploited, cve, summary, first_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    // the same package can be installed twice under different names: the worse finding stays
-    for (const f of [...findings].sort(bySeverity)) add.run(app, f.package, f.id, f.version, f.fixed, f.safe, f.severity, f.exploited ? 1 : 0, f.cve, f.summary, seen.get(key(f.package, f.id)) ?? now);
+    const add = d.prepare('INSERT OR IGNORE INTO vuln_findings(app, package, vuln, version, fixed, safe, severity, exploited, cve, summary, first_seen, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    // the same version can be there under two names: the worse finding stays
+    for (const f of [...findings].sort(bySeverity)) add.run(app, f.package, f.id, f.version, f.fixed, f.safe, f.severity, f.exploited ? 1 : 0, f.cve, f.summary, seen.get(key(f.package, f.id)) ?? now, f.via ?? null);
     d.prepare('UPDATE vuln_apps SET checked_at = ? WHERE app = ?').run(now, app);
-    if (compared) d.prepare('UPDATE vuln_apps SET node = ?, packages = ?, skipped = ?, excluded = ?, partial = ? WHERE app = ?').run(compared.node, compared.packages.length, compared.skipped, compared.excluded, compared.partial ? 1 : 0, app);
+    if (compared) d.prepare('UPDATE vuln_apps SET node = ?, packages = ?, skipped = ?, excluded = ?, partial = ?, indirect = ?, missing = ? WHERE app = ?').run(compared.node, compared.packages.length, compared.skipped, compared.excluded, compared.partial ? 1 : 0, compared.indirect?.length ?? 0, JSON.stringify(compared.missing ?? []), app);
   });
 }
 
 export interface AppRow { app: string; sites: string[]; container: string | null; status: 'ok' | 'unknown'; reason: Reason | null; node: string | null; packages: number; skipped: number; excluded: number; partial: boolean; checkedAt: number | null;
+  indirect: number; missing: string[]; lock: LockInfo | null; upload: UploadInfo | null;
   findings: (Finding & { firstSeen: number })[] }
 
 /** every app with its findings, worst first */
@@ -153,18 +176,20 @@ export function readApps(d: DatabaseSync): AppRow[] {
   for (const r of d.prepare('SELECT * FROM vuln_findings').all() as Record<string, string | number | null>[]) {
     const f = {
       id: String(r.vuln), cve: r.cve as string | null, package: String(r.package), version: String(r.version), fixed: r.fixed as string | null, safe: r.safe as string | null,
-      severity: SEVERITIES.find((s) => s === r.severity) ?? ('unknown' as Severity), exploited: r.exploited === 1, summary: String(r.summary), firstSeen: Number(r.first_seen),
+      severity: SEVERITIES.find((s) => s === r.severity) ?? ('unknown' as Severity), exploited: r.exploited === 1, summary: String(r.summary), firstSeen: Number(r.first_seen), ...(typeof r.via === 'string' ? { via: r.via } : {}),
     };
     const l = byApp.get(String(r.app));
     if (l) l.push(f); else byApp.set(String(r.app), [f]);
   }
   return (d.prepare('SELECT * FROM vuln_apps ORDER BY app').all() as Record<string, string | number | null>[]).map((r) => {
-    let sites: unknown = [];
-    try { sites = JSON.parse(String(r.sites)); } catch { /* none */ }
+    const json = (v: unknown): unknown => { try { return JSON.parse(String(v)); } catch { return null; } };
+    const sites = json(r.sites), missing = json(r.missing), up = json(r.upload) as UploadInfo | null;
     return {
       app: String(r.app), sites: Array.isArray(sites) ? sites.filter((s): s is string => typeof s === 'string') : [], container: r.container as string | null,
       status: r.status === 'ok' ? 'ok' : 'unknown', reason: r.status === 'ok' ? null : REASONS.find((x) => x === r.reason) ?? 'unreadable', node: r.node as string | null,
-      packages: Number(r.packages), skipped: Number(r.skipped), excluded: Number(r.excluded), partial: r.partial === 1, checkedAt: r.checked_at as number | null, findings: (byApp.get(String(r.app)) ?? []).sort(bySeverity),
+      packages: Number(r.packages), skipped: Number(r.skipped), excluded: Number(r.excluded), partial: r.partial === 1, checkedAt: r.checked_at as number | null,
+      indirect: Number(r.indirect), missing: Array.isArray(missing) ? missing.filter(nameOk) : [], lock: parseLockInfo(json(r.lock)),
+      upload: up && typeof up === 'object' && time(up.at) !== null ? up : null, findings: (byApp.get(String(r.app)) ?? []).sort(bySeverity),
     };
   });
 }

@@ -1994,6 +1994,9 @@ html .vl-item { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8p
 html .vl-item a { text-decoration: underline; text-decoration-color: var(--line2); text-underline-offset: 3px; }
 html .vl-act { flex-direction: column; gap: 10px; font-size: 13px; }
 html .vl-links { display: flex; flex-wrap: wrap; gap: 8px; }
+html .vl-minor { border-top: 1px solid var(--line); }
+html .vl-up { padding-top: 12px; border-top: 1px solid var(--line); }
+html .vl-up-h { font-weight: 500; }
 html .vl-card { border-top: 1px solid var(--line); padding-top: 4px; }
 html .vl-card > summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; min-height: 40px; cursor: pointer; font-size: 14px; list-style: none; }
 html .vl-card > summary::-webkit-details-marker { display: none; }

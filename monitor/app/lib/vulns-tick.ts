@@ -13,7 +13,7 @@ const FIRST_MS = 90_000;
 /** the agent reads up to 200 small files per app, a few at a time */
 const AGENT_MS = 180_000;
 
-type G = { __cordonVulns?: { busy: boolean; seen: Set<string> } };
+type G = { __cordonVulns?: { busy: boolean; seen: Set<string>; tick?: () => Promise<void> } };
 const g = globalThis as G;
 
 export function startVulnCheck(): void {
@@ -35,6 +35,10 @@ export function startVulnCheck(): void {
       console.error('[vulns] run failed:', e instanceof Error ? e.name : 'error');
     } finally { me.busy = false; }
   };
+  me.tick = tick;
   setInterval(() => void tick(), TICK_MS).unref?.();
   setTimeout(() => void tick(), FIRST_MS).unref?.();
 }
+
+/** after an upload: looks at once instead of within ten minutes; while a run is going on, the next look takes it */
+export const kickVulnCheck = (): void => { void g.__cordonVulns?.tick?.(); };

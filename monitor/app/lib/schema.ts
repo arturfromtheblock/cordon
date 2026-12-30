@@ -4,7 +4,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { PRESETS } from './threat-presets.ts';
 import { ROLLUP_SCHEMA } from './rollup.ts';
 import { hideSecretValues } from './waf-redact.ts';
-import { VULN_SCHEMA } from './vulns-store.ts';
+import { addLockColumns, VULN_SCHEMA } from './vulns-store.ts';
+import { UPLOAD_SCHEMA } from './vulns-upload.ts';
 import { WATCH_SCHEMA } from './waf-watch.ts';
 
 export const ROLE_ADMIN = 1;
@@ -233,6 +234,8 @@ CREATE INDEX IF NOT EXISTS site_signins_ts ON site_signins(ts);`);
     if (!d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'waf'").get()) return;
     if (!(d.prepare('PRAGMA table_info(waf)').all() as { name: string }[]).some((c) => c.name === 'host')) d.exec('ALTER TABLE waf ADD COLUMN host TEXT;');
   },
+  // 17: lockfiles for the vulnerability check (lib/vulns-upload.ts, addLockColumns). v1.2.4 ignores the new columns.
+  (d) => { d.exec(VULN_SCHEMA); addLockColumns(d); d.exec(UPLOAD_SCHEMA); },
 ];
 
 const OLD_JAILS = ['probe', 'notfound', 'limit', 'auth', 'modsec', 'trap', 'recidive'].map((j) => `'edge-${j}'`).join(', ');

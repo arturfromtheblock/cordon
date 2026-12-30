@@ -26,6 +26,8 @@ LABEL cordon.version=${APP_VERSION}
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/launch.mjs ./launch.mjs
+# read by the vulnerability check: the build bundles packages whose versions nothing else in the image tells
+COPY --from=build /app/package-lock.json ./package-lock.json
 # 80 = HTTP (redirects to HTTPS once a certificate is set up), 443 = HTTPS
 EXPOSE 80 443
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s CMD wget -qO- http://127.0.0.1/api/health >/dev/null 2>&1 || exit 1

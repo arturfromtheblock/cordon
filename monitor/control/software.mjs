@@ -7,6 +7,10 @@
 // directories and anything else than a plain file are refused, and only names that follow npm's rules and versions that
 // are semantic versions leave this module. An app that cannot be judged is "unknown" with a reason, never "nothing found".
 import path from 'node:path';
+import { exactVersion, fromNpm, nameOk, parsePackage, PUBLIC_REGISTRY, versionOk } from './package-rules.mjs';
+import { LOCK_FILES, lockFits, MAX_LOCK, parseLock } from './lockfile.mjs';
+
+export { exactVersion, fromNpm, MAX_LOCK, nameOk, parsePackage, versionOk };
 
 export const MAX_PACKAGES = 200;
 /** package.json of the app or of a package: larger ones are not read */
@@ -18,21 +22,14 @@ export const READ_MS = 10_000;
 export const APP_MS = 45_000;
 /** the whole report: below the time the dashboard waits for it (lib/vulns-tick.ts); what is not read by then is "timeout" */
 export const REPORT_MS = 150_000;
-/** npm's own list of what it installed (node_modules/.package-lock.json) grows with the whole tree */
-export const MAX_LOCK = 8 * 1024 * 1024;
 export const CACHE_MS = 5 * 60_000;
 const PARALLEL = 4;
 const MAX_CONTAINERS = 200;
 /** how far up package.json and node_modules are looked for */
 const MAX_UP = 4;
 
-const NAME = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*$/;
-const VERSION = /^(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 export const CONTAINER_ID = /^[a-f0-9]{12,64}$/;
 
-/** a package name as npm allows it (also old names with capitals); as a path it can never leave node_modules */
-export const nameOk = (v) => typeof v === 'string' && v.length <= 214 && NAME.test(v) && !/^(?:node_modules|favicon\.ico)$/i.test(v);
-export const versionOk = (v) => typeof v === 'string' && v.length <= 80 && VERSION.test(v);
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const fail = (code) => Object.assign(new Error(`software: ${code}`), { code });
 
@@ -75,35 +72,6 @@ export function fileFromTar(buf, name, max = MAX_FILE) {
   }
   throw fail('malformed');
 }
-
-const PUBLIC_REGISTRY = /^https?:\/\/registry\.(?:npmjs\.org|yarnpkg\.com)(?:\/|$)/;
-
-/** package.json text → { name, version, private, deps: [[name, spec]] }; null when it is not a JSON object */
-export function parsePackage(buf) {
-  let j;
-  try { j = JSON.parse(buf.toString('utf8')); } catch { return null; }
-  if (!isObj(j)) return null;
-  const own = (k) => (Object.hasOwn(j, k) ? j[k] : undefined);
-  const deps = new Map();
-  for (const k of ['dependencies', 'optionalDependencies']) {
-    const v = own(k);
-    if (isObj(v)) for (const [n, spec] of Object.entries(v)) deps.set(n, typeof spec === 'string' ? spec : '');
-  }
-  // "private", or published to another registry or to a closed circle: its name is nobody else's business
-  const pub = isObj(own('publishConfig')) ? own('publishConfig') : {};
-  const registry = Object.entries(pub).find(([k]) => k === 'registry' || k.endsWith(':registry'))?.[1];
-  const hidden = own('private') === true || pub.access === 'restricted' || (registry !== undefined && !PUBLIC_REGISTRY.test(String(registry)));
-  return { name: nameOk(own('name')) ? own('name') : null, version: versionOk(own('version')) ? own('version') : null, private: hidden, deps: [...deps] };
-}
-
-/** an exact version as written in package.json ("1.2.3", "=1.2.3", "v1.2.3"), else null */
-export function exactVersion(spec) {
-  const v = String(spec).trim().replace(/^[=v]+\s*/, '');
-  return versionOk(v) ? v : null;
-}
-/** Does a spec name something in the npm registry? Only then the package may be named to the outside: a version, a range, a
- *  tag, "npm:…" or pnpm's "catalog:…". Paths, addresses, Git and workspaces all have a slash, a backslash, "@" or ":". */
-export const fromNpm = (spec) => /^\s*(?:npm:|catalog:|[^/\\@:]*$)/.test(spec);
 
 /** npm's list of a node_modules folder → may this package be named? false for links (workspaces) and other registries */
 export function lockAllows(lock, dep) {
@@ -160,10 +128,35 @@ async function readPackage(docker, id, file, signal) {
 }
 
 export const nameOf = (c) => { const name = String(c?.Name ?? '').replace(/^\//, ''); return /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(name) ? name : null; };
-const unknown = (reason, container = null) => ({ container, status: 'unknown', reason, node: null, packages: [], skipped: 0, excluded: 0, partial: false });
+const nothing = { packages: [], indirect: [], missing: [], lock: null, skipped: 0, excluded: 0, partial: false };
+const unknown = (reason, container = null) => ({ container, status: 'unknown', reason, node: null, ...nothing });
+
+/** The app's lockfile: npm's list of what is installed, else the first lockfile beside package.json or above it. null = none,
+ *  { code } = Docker gone or out of time, else { file, data } with data null for one that cannot be used. */
+async function readLock(docker, id, roots, app, lockOf, signal) {
+  const hasRegistry = (l) => isObj(l?.packages) && Object.keys(l.packages).length > 0;
+  for (const root of roots) {
+    const list = await lockOf(root);
+    if (hasRegistry(list)) {
+      try { return { file: '.package-lock.json', data: parseLock('package-lock.json', JSON.stringify(list), app) }; } catch { /* the file itself may do */ }
+    }
+  }
+  for (const root of roots) for (const file of LOCK_FILES) {
+    let buf;
+    try { buf = await readFile(docker, id, path.posix.join(root, file), signal, MAX_LOCK); } catch (e) {
+      return e.code === 'timeout' || e.code === 'docker' ? { code: e.code } : { file, data: null };
+    }
+    if (!buf) continue;
+    try { return { file, data: parseLock(file, buf, app) }; } catch { return { file, data: null }; }
+  }
+  return null;
+}
 
 /** What runs in one container (its inspect answer): Node version and the direct dependencies with their installed version.
- *  skipped = could not be read, excluded = left out on purpose (not from npm), partial = not one package of the app read. */
+ *  What a build has bundled (its folder is gone) comes from the lockfile, when the image has one that fits the packages read.
+ *  indirect = what the direct ones bring along (from the lockfile), missing = names of direct ones without a version,
+ *  lock = { file, state: ok | stale | unreadable }, skipped = could not be read, excluded = left out on purpose (not from
+ *  npm), partial = not one package of the app read. */
 export async function readContainer(docker, c, limits = {}) {
   const container = nameOf(c);
   const id = String(c?.Id ?? '');
@@ -185,7 +178,7 @@ export async function readContainer(docker, c, limits = {}) {
   };
   if (!app) {
     if (await gone()) return unknown('not_found', container);
-    return node ? { container, status: 'ok', reason: null, node, packages: [], skipped: 0, excluded: 0, partial: true } : unknown('not_node', container);
+    return node ? { container, status: 'ok', reason: null, node, ...nothing, partial: true } : unknown('not_node', container);
   }
 
   const roots = upwards(dir);
@@ -194,11 +187,12 @@ export async function readContainer(docker, c, limits = {}) {
     if (!locks.has(root)) locks.set(root, readFile(docker, id, path.posix.join(root, 'node_modules/.package-lock.json'), signal, limits.lock ?? MAX_LOCK).then((b) => (b ? JSON.parse(b.toString('utf8')) : null)).catch(() => null));
     return locks.get(root);
   };
-  let installed = 0, excluded = 0, stop = null;
+  let installed = 0, stop = null;
   const wanted = app.deps.slice(0, MAX_PACKAGES);
+  // per dependency: { name, version }, 'excluded', or null (no version found)
   const found = await pool(wanted, PARALLEL, async ([dep, spec]) => {
     if (stop || !nameOk(dep)) return null;
-    if (!fromNpm(spec)) { excluded++; return null; }
+    if (!fromNpm(spec)) return 'excluded';
     for (const root of roots) {
       let p;
       try { p = await readPackage(docker, id, path.posix.join(root, 'node_modules', dep, 'package.json'), signal); } catch (e) {
@@ -208,20 +202,41 @@ export async function readContainer(docker, c, limits = {}) {
       if (!p) continue;
       installed++;
       // the installed name counts ("x": "npm:y@1" installs y in the folder x)
-      if (p.private || !lockAllows(await lockOf(root), dep)) { excluded++; return null; }
+      if (p.private || !lockAllows(await lockOf(root), dep)) return 'excluded';
       return p.version ? { name: p.name ?? dep, version: p.version } : null;
     }
     const v = exactVersion(spec); // bundled into the build: the folder is gone, an exact version still tells which one
     return v ? { name: dep, version: v } : null;
   });
+  let lock = null, indirect = [];
+  if (!stop && wanted.length) {
+    const r = await readLock(docker, id, roots, app, lockOf, signal);
+    if (r?.code) stop = r.code;
+    else if (r) {
+      lock = { file: r.file, state: r.data ? 'ok' : 'unreadable' };
+      if (r.data && !lockFits(r.data, found.filter((p) => p && p !== 'excluded'))) lock.state = 'stale';
+      // the file knows the registry of a package whose folder does not tell; an old file does too
+      const secret = new Set(r.data?.secret);
+      wanted.forEach(([dep], i) => { if (secret.has(dep) || secret.has(found[i]?.name)) found[i] = 'excluded'; });
+      if (lock.state === 'ok') {
+        const never = new Set(wanted.filter((_, i) => found[i] === 'excluded').map(([d]) => d));
+        const byDep = new Map(r.data.direct.map((p) => [p.dep, p]));
+        wanted.forEach(([dep], i) => { const p = byDep.get(dep); if (!found[i] && p) found[i] = { name: p.name, version: p.version }; });
+        indirect = r.data.indirect.filter((p) => !never.has(p.name)).map((p) => (never.has(p.via) ? { ...p, via: '' } : p));
+      }
+    }
+  }
   // an answer that is only half there would read as "nothing found": better none at all
   if (stop) return unknown(stop, container);
   if (await gone()) return unknown('not_found', container);
   // a package.json alone does not make a Node app (build tools of a PHP or Python app have one too)
   if (!node && !installed) return unknown('not_node', container);
-  const packages = new Map(found.filter(Boolean).map((p) => [`${p.name}@${p.version}`, p]));
-  return { container, status: 'ok', reason: null, node, packages: [...packages.values()], skipped: app.deps.length - found.filter(Boolean).length - excluded, excluded,
-    partial: app.deps.length > 0 && !packages.size };
+  const known = found.filter((p) => p && p !== 'excluded');
+  const excluded = found.filter((p) => p === 'excluded').length;
+  const packages = new Map(known.map((p) => [`${p.name}@${p.version}`, p]));
+  return { container, status: 'ok', reason: null, node, packages: [...packages.values()], indirect: indirect.filter((p) => !packages.has(`${p.name}@${p.version}`)),
+    missing: app.deps.filter(([d], i) => nameOk(d) && !found[i]).map(([d]) => d).slice(0, MAX_PACKAGES), lock,
+    skipped: app.deps.length - known.length - excluded, excluded, partial: app.deps.length > 0 && !packages.size };
 }
 
 /** the container a target name or address means: container name, alias or DNS name first, then host name, then address */

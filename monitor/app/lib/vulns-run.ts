@@ -6,6 +6,7 @@
 // Apps are compared one by one, so an app whose list the source refuses cannot stop the check of the others.
 import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { applyUploads, changedAt } from './vulns-upload.ts';
 import { findingsFor, queriesOf, queryKey, type AppSoftware, type Entry } from './vulns.ts';
 import { loadEntries, loadKev, queryAll, type Fetch } from './vulns-osv.ts';
 import { cachedEntry, pruneEntries, readKev, readState, saveFindings, saveInventory, storeEntry, writeKev, writeState, type CheckState } from './vulns-store.ts';
@@ -31,7 +32,7 @@ export function compareDue(s: CheckState, hash: string, now: number): boolean {
 
 /** what is installed, as one value: apps that could not be read do not count */
 export function fingerprint(apps: readonly AppSoftware[]): string {
-  const lines = apps.filter((a) => a.status === 'ok').map((a) => `${a.app}\t${a.skipped}\t${a.excluded}\t${a.partial}\t${queriesOf(a).map(queryKey).sort().join('\t')}`).sort();
+  const lines = apps.filter((a) => a.status === 'ok').map((a) => `${a.app}\t${a.skipped}\t${a.excluded}\t${a.partial}\t${(a.missing ?? []).join()}\t${queriesOf(a).map(queryKey).sort().join('\t')}`).sort();
   return crypto.createHash('sha256').update(lines.join('\n')).digest('hex');
 }
 
@@ -46,13 +47,16 @@ export interface RunDeps {
 export async function runCheck(deps: RunDeps, now: number): Promise<'idle' | 'agent' | 'source' | 'unchanged' | 'ok'> {
   const { d } = deps;
   const s = readState(d);
-  if (!inventoryDue(s, now)) return 'idle';
-  const apps = await deps.software();
-  if (!apps) {
+  // an uploaded or removed lockfile counts at once
+  const upload = changedAt(d);
+  if (!(upload !== null && upload <= now && (s.inventoryAt === null || upload >= s.inventoryAt)) && !inventoryDue(s, now)) return 'idle';
+  const read = await deps.software();
+  if (!read) {
     // a pending "source" error stays pending: it is what must be repeated
     writeState(d, { ...s, inventoryAt: now, error: 'agent' });
     return 'agent';
   }
+  const apps = applyUploads(d, read, now);
   saveInventory(d, apps, now);
   const seen: CheckState = { ...s, inventoryAt: now, error: s.error === 'agent' ? null : s.error };
   const hash = fingerprint(apps);

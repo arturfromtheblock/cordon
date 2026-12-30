@@ -368,10 +368,11 @@ Cordon compares the software of the apps behind it with public vulnerability dat
 
 - **What is read:** the app's `package.json`, the `package.json` of each package named there, and the Node.js version of the
   container. The control agent reads these files through Docker's archive interface. Nothing is started in the app's container.
+  A lockfile adds what is missing there, see [below](#lockfile-for-bundled-packages).
 - **What is sent:** package names and versions, and `node` with its version, to [OSV.dev](https://osv.dev) (run by Google). No site names, domains
   or addresses. Left out are packages from a file, a Git address, a workspace
   or another registry, and packages marked private or restricted. Cordon sees that from `package.json` and from npm's own list in
-  `node_modules`. That list is missing with pnpm, Yarn and slimmed-down builds: there, a package of your own that is written like one from npm and
+  `node_modules` or a lockfile. Without them, and with pnpm, whose lockfile usually does not name the registry: a package of your own that is written like one from npm and
   not marked `"private": true` is asked for by its name. The entries
   are matched with the [list of exploited vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) of the US agency CISA (its copy on GitHub, once a day).
 - **Switch:** Settings › System › Regular checks. Off on a new installation until it is chosen, on after an update from an earlier version.
@@ -382,12 +383,36 @@ Cordon compares the software of the apps behind it with public vulnerability dat
 - **Notification:** "Known vulnerability in an app" is sent once per app and vulnerability when it is critical, high or actively
   exploited, and again when a known one becomes actively exploited. New ones of the same app come in one message.
 
+### Lockfile for bundled packages
+
+Slimmed-down builds such as `output: 'standalone'` of Next.js put many packages into the built code and leave out their folders. `package.json` often names
+only a range like `^4.0.0`, so Cordon lists these packages as "not readable" and does not check them. The lockfile names every version, also those of the
+packages your packages bring along. There are two ways to give it to Cordon:
+
+1. **In the image (recommended):** copy it next to `package.json` in the last stage of the app's Dockerfile. It then always belongs to the running
+   version, and there is nothing to do after an update.
+
+   ```dockerfile
+   COPY package-lock.json ./
+   ```
+
+2. **Upload:** Sites › Edit › Software, with the permission "Sites" and the password. For `yarn.lock` (and `package-lock.json` of npm 6 and older) choose
+   `package.json` as well. Cordon keeps names, versions and the date, not the file. After an update of the app, upload the new file: when a
+   version in it differs from one read in the container, Cordon stops using it and says so. A change that only concerns bundled packages cannot be noticed that way.
+   For an app outside of Docker or on another machine there is nothing to compare with; the page then reminds you after 30 days.
+
+Read are `package-lock.json` and `npm-shrinkwrap.json`, `pnpm-lock.yaml` (format 5 to 9) and `yarn.lock`, up to 8 MB. What was read from the container always
+comes first. After a complete `npm ci` in the image no lockfile is needed, because npm leaves its own list in `node_modules`.
+
+Indirect packages are marked with the package that brings them along. Those with only medium or low findings are folded away on the page; the
+notification covers critical, high and actively exploited ones, like for direct packages. Development packages and packages for other operating systems are left out.
+
 If a vulnerability is already being exploited and the app cannot be updated at once, limit the site to the local network or switch it off in its
 settings, or use maintenance mode. Cordon does not update the apps.
 
-Limits: only Node.js apps in a container on the same host, found by the site's target (container name, alias or address in Cordon's Docker networks).
-Only direct dependencies are checked, not the packages below them, and not the packages of the operating system in the image. If a build
-bundles its packages and leaves no `node_modules`, a version counts only when `package.json` names it exactly.
+Limits: only Node.js apps. Without an uploaded lockfile the app has to run in a container on the same host, found by the site's target (container name,
+alias or address in Cordon's Docker networks). Packages of the operating system in the image are not checked. Without a lockfile only direct dependencies are
+checked, and one the build has bundled only when `package.json` names its version exactly.
 
 ## User-agent rules and bot check
 
@@ -773,7 +798,7 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
   only with "Update images" or a new version. [Ready-made images](#ready-made-images) contain the Node image of the day of the release.
 - The trial run of a new firewall image uses copies of your configuration and a small stand-in application. It proves that attacks
   are refused and plain requests pass, not that every page of your application still works with changed rules.
-- The vulnerability check covers direct dependencies of Node.js apps in containers on this host, nothing else. "No known
+- The vulnerability check covers Node.js apps, and indirect packages only with a lockfile. "No known
   vulnerabilities" is no proof that an app is safe.
 - An encrypted backup in the default folder (`data/backups`) lies on the same disk as Cordon. It protects against mistakes, not
   against the loss of the server; have the folder copied elsewhere.

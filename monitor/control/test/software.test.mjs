@@ -90,7 +90,7 @@ function fake({ containers = [], files = {}, calls = [], strict = false }) {
     if (m) { const c = containers.find((x) => x.Id === m[1] || x.Name === `/${m[1]}`); if (!c && !strict && files[m[1]]) return { Id: m[1] }; if (!c && !strict && !containers.length) return { Id: m[1] }; if (!c) throw notFound; return c; }
     m = /^\/containers\/([^/]+)\/archive\?path=(.+)$/.exec(url);
     assert.ok(m, url);
-    assert.ok(opts.raw && opts.maxBytes <= (url.endsWith('.package-lock.json') ? MAX_LOCK + 8192 : MAX_TAR) && opts.timeout <= 10000 && opts.signal, 'capped and limited');
+    assert.ok(opts.raw && opts.maxBytes <= (/lock\.(?:json|yaml)$|shrinkwrap\.json$|yarn\.lock$/.test(url) ? MAX_LOCK + 8192 : MAX_TAR) && opts.timeout <= 10000 && opts.signal, 'capped and limited');
     const f = files[m[1]]?.[decodeURIComponent(m[2])];
     if (!f) throw notFound;
     if (f instanceof Error) throw f;
@@ -163,6 +163,32 @@ test('readContainer: at most 200 packages; Node without a package.json is checke
   assert.equal(none.partial, false, 'an app without dependencies is complete');
   const lost = await readContainer(fake({ files: { [ID(1)]: { '/app/package.json': pkg({ dependencies: { a: '^1.0.0' } }) } } }), box(1, 'a'));
   assert.deepEqual([lost.partial, lost.skipped], [true, 1]);
+});
+
+test('bundled packages come from the lockfile in the image, with what the others bring along', async () => {
+  const REG = 'https://registry.npmjs.org/x.tgz';
+  const app = pkg({ dependencies: { next: '^16.0.0', zod: '^4.0.0', closed: '^1.0.0', mine: '^1.0.0', newer: '^1.0.0' } });
+  const lock = { packages: { '': {}, 'node_modules/next': { version: '16.0.7', resolved: REG, dependencies: { ms: '2' } }, 'node_modules/ms': { version: '2.1.0' }, 'node_modules/zod': { version: '4.0.1', resolved: REG },
+    'node_modules/closed': { version: '1.0.0', dependencies: { deep: '1' } }, 'node_modules/deep': { version: '1.0.0' }, 'node_modules/mine': { version: '1.0.0', resolved: 'https://npm.acme.lan/mine.tgz' } } };
+  const base = { '/app/package.json': app, '/app/node_modules/next/package.json': pkg({ name: 'next', version: '16.0.7' }), '/app/node_modules/closed/package.json': pkg({ name: 'closed', version: '1.0.0', private: true }) };
+  const read = (over) => readContainer(fake({ containers: [box(1, 'a')], files: { [ID(1)]: { ...base, ...over } } }), box(1, 'a'));
+  const file = (o, name = 'package-lock.json') => tar(name, typeof o === 'string' ? o : JSON.stringify(o));
+  const r = await read({ '/app/package-lock.json': file(lock) });
+  assert.deepEqual(r.packages, [{ name: 'next', version: '16.0.7' }, { name: 'zod', version: '4.0.1' }]);
+  assert.deepEqual(r.indirect, [{ name: 'ms', version: '2.1.0', via: 'next' }, { name: 'deep', version: '1.0.0', via: '' }], 'the private one is not named as the way');
+  assert.deepEqual([r.missing, r.skipped, r.excluded, r.lock], [['newer'], 1, 2, { file: 'package-lock.json', state: 'ok' }]);
+  // beside another state of the app the file is worth nothing
+  const old = await read({ '/app/package-lock.json': file({ packages: { ...lock.packages, 'node_modules/next': { version: '16.0.1' } } }) });
+  assert.deepEqual([old.packages.length, old.indirect, old.missing, old.lock.state], [1, [], ['zod', 'newer'], 'stale'], 'only the registry it names still counts');
+  for (const bad of [file('{'), tar('package-lock.json', '', { type: '2', link: '/etc/passwd' }), tar('package-lock.json', 'x', { size: MAX_LOCK + 1 })]) {
+    const b = await read({ '/app/package-lock.json': bad });
+    assert.deepEqual([b.status, b.packages.length, b.lock], ['ok', 1, { file: 'package-lock.json', state: 'unreadable' }]);
+  }
+  assert.equal((await read({})).lock, null);
+  assert.equal((await read({ '/app/package-lock.json': new Error('gone') })).reason, 'docker');
+  // a full install has npm's own list of what is really there: it comes before the file
+  const both = await read({ '/app/package-lock.json': file('{'), '/app/node_modules/.package-lock.json': file(lock, '.package-lock.json') });
+  assert.deepEqual([both.lock, both.indirect.length], [{ file: '.package-lock.json', state: 'ok' }, 2]);
 });
 
 test('only packages of the public npm registry are named', async () => {
@@ -262,8 +288,15 @@ test('GET /software on the running agent: token needed, unreadable sites are an 
   assert.equal((await get({})).status, 401);
   assert.equal((await get(auth)).status, 500);
   writeFileSync(sites, '{"version":1,"sites":[]}');
+  // an uploaded lockfile: read and answered, a file that cannot be used has a short code
+  const up = (files) => fetch(`http://127.0.0.1:${port}/software/lock`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ files }) });
+  const good = await up([{ name: 'package.json', text: '{"dependencies":{"a":"1.0.0"}}'.padEnd(100_000) }]);
+  assert.deepEqual([good.status, (await good.json()).direct], [200, [{ dep: 'a', name: 'a', version: '1.0.0' }]]);
+  const no = await up([{ name: 'yarn.lock', text: '# yarn lockfile v1' }]);
+  assert.deepEqual([no.status, await no.json()], [422, { error: 'needsPackage' }]);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/software/lock`, { method: 'POST', body: '{}' })).status, 401);
   const r = await get(auth);
   assert.equal(r.status, 200);
   const j = await r.json();
-  assert.deepEqual(j.apps, [{ upstream: null, self: true, sites: [], container: 'cordon-monitor', status: 'ok', reason: null, node: '22.14.0', packages: [{ name: 'next', version: '15.0.3' }], skipped: 0, excluded: 0, partial: false }]);
+  assert.deepEqual(j.apps, [{ upstream: null, self: true, sites: [], container: 'cordon-monitor', status: 'ok', reason: null, node: '22.14.0', packages: [{ name: 'next', version: '15.0.3' }], indirect: [], missing: [], lock: null, skipped: 0, excluded: 0, partial: false }]);
 });

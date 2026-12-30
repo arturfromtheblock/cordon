@@ -15,6 +15,7 @@ export const REASONS = ['not_found', 'not_node', 'unreadable', 'timeout', 'docke
 export type Reason = (typeof REASONS)[number];
 export const MAX_APPS = 60;
 export const MAX_PACKAGES = 200;
+export const MAX_INDIRECT = 5000;
 
 const NAME = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*$/;
 const VERSION = /^\d{1,10}\.\d{1,10}\.\d{1,10}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -29,6 +30,13 @@ export const idOk = (v: unknown): v is string => typeof v === 'string' && ID.tes
 
 // ── what the agent reports ──
 export interface Pkg { name: string; version: string }
+/** brought along by a direct one; via: the first direct one it was reached through ('' = not named) */
+export interface IndirectPkg extends Pkg { via: string }
+/** the lockfile in the app's image: used, not agreeing with what is installed, or not readable */
+export interface LockInfo { file: string; state: 'ok' | 'stale' | 'unreadable' }
+/** the lockfile uploaded for the site: waiting = Docker did not answer, unneeded = the image has its own; checked = the
+ *  container showed versions to compare the file with */
+export interface UploadInfo { state: 'used' | 'stale' | 'waiting' | 'unneeded'; at: number; checked: boolean }
 export interface AppSoftware {
   /** host:port, or SELF_APP */
   app: string; sites: string[]; container: string | null; status: 'ok' | 'unknown'; reason: Reason | null;
@@ -37,7 +45,19 @@ export interface AppSoftware {
   skipped: number; excluded: number;
   /** not one package of the app was read: "nothing found" would say nothing about it */
   partial: boolean;
+  /** from a lockfile: what the direct ones bring along */
+  indirect?: IndirectPkg[];
+  /** names of direct ones whose version is not known (shown to the person, never sent) */
+  missing?: string[];
+  lock?: LockInfo | null; upload?: UploadInfo | null;
 }
+
+export const parseIndirect = (v: unknown): IndirectPkg[] => arr(v).slice(0, MAX_INDIRECT)
+  .flatMap((p) => (isObj(p) && nameOk(p.name) && versionOk(p.version) ? [{ name: p.name, version: p.version, via: nameOk(p.via) ? p.via : '' }] : []));
+export const parseLockInfo = (v: unknown): LockInfo | null => {
+  const state = isObj(v) ? (['ok', 'stale', 'unreadable'] as const).find((s) => s === v.state) : undefined;
+  return isObj(v) && state && typeof v.file === 'string' && /^[a-z.-]{1,40}$/.test(v.file) ? { file: v.file, state } : null;
+};
 
 /** the agent's answer, checked again; null when it is not such an answer (older agent, error) */
 const count = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? Math.min(v, 100000) : 0);
@@ -56,6 +76,7 @@ export function parseSoftware(data: unknown): AppSoftware[] | null {
       node: ok && versionOk(a.node) ? a.node : null,
       packages: ok ? arr(a.packages).slice(0, MAX_PACKAGES).flatMap((p) => (isObj(p) && nameOk(p.name) && versionOk(p.version) ? [{ name: p.name, version: p.version }] : [])) : [],
       skipped: count(a.skipped), excluded: count(a.excluded), partial: ok && a.partial === true,
+      indirect: ok ? parseIndirect(a.indirect) : [], missing: ok ? arr(a.missing).filter(nameOk).slice(0, MAX_PACKAGES) : [], lock: ok ? parseLockInfo(a.lock) : null,
     });
   }
   return [...out.values()];
@@ -63,13 +84,15 @@ export function parseSoftware(data: unknown): AppSoftware[] | null {
 
 // ── queries ──
 export type Ecosystem = 'npm' | 'Bitnami';
-export interface Query { ecosystem: Ecosystem; name: string; version: string }
+/** via: only for an indirect package (IndirectPkg) */
+export interface Query { ecosystem: Ecosystem; name: string; version: string; via?: string }
 export const queryKey = (q: Query): string => `${q.ecosystem}|${q.name}|${q.version}`;
 /** what is asked for one app: its packages, and the Node runtime (OSV has no npm entry for it; Bitnami's covers every
  *  release line, with ordinary version ranges) */
 export const queriesOf = (a: AppSoftware): Query[] => [
   ...(a.node ? [{ ecosystem: 'Bitnami' as const, name: 'node', version: a.node }] : []),
   ...a.packages.map((p) => ({ ecosystem: 'npm' as const, name: p.name, version: p.version })),
+  ...(a.indirect ?? []).map((p) => ({ ecosystem: 'npm' as const, name: p.name, version: p.version, via: p.via })),
 ];
 
 // ── entries of OSV.dev ──
@@ -132,7 +155,9 @@ export function parseKev(j: unknown, min = 500): string[] | null {
 // ── findings ──
 export interface Finding { id: string; cve: string | null; package: string; version: string;
   /** the version that fixes this one · the one that fixes everything fixable in this package; null = none known */
-  fixed: string | null; safe: string | null; severity: Severity; exploited: boolean; summary: string }
+  fixed: string | null; safe: string | null; severity: Severity; exploited: boolean; summary: string;
+  /** set for an indirect package: the direct one that brings it along ('' = not named) */
+  via?: string }
 
 const rankOf = (id: string) => (id.startsWith('GHSA-') ? 0 : id.startsWith('MAL-') ? 1 : id.startsWith('BIT-') ? 2 : 3);
 const worse = (a: Severity, b: Severity): Severity => {
@@ -184,7 +209,7 @@ export function findingsFor(q: Query, entries: readonly Entry[], kev: ReadonlySe
     return {
       id: list[0].id, cve: cves.find((c) => kev.has(c)) ?? cves[0] ?? null, package: q.ecosystem === 'Bitnami' ? NODE_PACKAGE : q.name, version: q.version,
       fixed: fixOf[i], safe, severity: list.reduce<Severity>((s, e) => worse(s, e.severity), 'unknown'),
-      exploited: cves.some((c) => kev.has(c)), summary: list.find((e) => e.summary)?.summary ?? '',
+      exploited: cves.some((c) => kev.has(c)), summary: list.find((e) => e.summary)?.summary ?? '', ...(q.via === undefined ? {} : { via: q.via }),
     };
   });
 }
