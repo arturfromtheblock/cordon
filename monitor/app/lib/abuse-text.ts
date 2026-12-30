@@ -15,6 +15,7 @@ export interface AbuseContact { emails: string[]; network: string | null; org: s
 export interface AbuseData {
   ip: string;
   country: string | null;
+  /** our own names and addresses the requests were sent to, not the foreign names a scanner puts into the Host header */
   hosts: string[];
   first: number | null;
   last: number | null;
@@ -74,6 +75,14 @@ export function maskSecrets(s: string): string {
 }
 /** a logged path or match for the text: one line, secrets masked before it is cut */
 export const line = (s: string | null | undefined, max: number) => clean(maskSecrets(s ?? ''), max);
+
+/** the request of a log line: method, host (if given) and path. Without method and path nginx got no request it could read,
+ *  usually a TLS connection that names no domain, as address scanners open it. */
+export function requestText(r: Pick<AbuseRequest, 'method' | 'uri' | 'host'>, max: number, withHost: boolean): string {
+  if (!r.method && !r.uri) return 'no valid HTTP request';
+  const host = withHost && r.host && r.host !== '_' ? clean(r.host, 253) : '';
+  return `${clean(r.method, 10) || '-'} ${host}${line(r.uri, max) || '-'}`;
+}
 
 /** kinds of attack by the rule families of the OWASP Core Rule Set */
 export const KINDS = {
@@ -190,9 +199,9 @@ export function abuseText(d: AbuseData, opts: { maxRequests?: number; maxWafRequ
     L.push(`Log excerpt (UTC${d.total > maxReq ? `, newest ${Math.min(maxReq, d.requests.length)} of ${d.total} requests` : ''})`);
     // user agent per line only if the address used several (otherwise it is in the summary)
     const perLineUa = d.uas.length > 1;
-    const perLineHost = d.hosts.length > 1;
+    const perLineHost = d.hosts.length > 1 || d.requests.some((r) => r.host && r.host !== '_' && !d.hosts.includes(r.host));
     for (const r of d.requests.slice(0, maxReq))
-      L.push(`  ${utc(r.ts)}  ${clean(r.method, 10) || '-'} ${perLineHost && r.host ? clean(r.host, 253) : ''}${line(r.uri, 140) || '-'}  ${r.status}${perLineUa && r.ua ? `  "${clean(r.ua, 160)}"` : ''}`);
+      L.push(`  ${utc(r.ts)}  ${requestText(r, 140, perLineHost)}  ${r.status}${perLineUa && r.ua ? `  "${clean(r.ua, 160)}"` : ''}`);
     L.push('');
   }
 

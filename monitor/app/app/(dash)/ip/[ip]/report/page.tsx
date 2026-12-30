@@ -29,7 +29,7 @@ import { PagedTable, type Col } from '@/components/ListPager';
 import { PrintButton } from '@/components/PrintButton';
 import { BarList, ColumnChart, ReportHead } from '@/components/ReportParts';
 import { attackFamilies, type AttackFamily } from '@/lib/abuse-text';
-import { byHourOfDay, chartSeries } from '@/lib/report-series';
+import { byHourOfDay, chartSeries, shareText } from '@/lib/report-series';
 
 export const dynamic = 'force-dynamic';
 
@@ -67,7 +67,7 @@ export default async function IpReportPage({ params, searchParams }: { params: P
   const clock = byHourOfDay(r.hours, (ms) => Number(f.hm(ms).slice(0, 2)));
   const kinds = attackFamilies(r.rules);
   const stopped = r.rejected + r.blocked;
-  const share = r.total ? (stopped === r.total ? 100 : Math.min(99, Math.round((stopped / r.total) * 100))) : 0; // 100 only when it is all of them
+  const share = shareText(stopped, r.total);
   const label = (p: ReportPeriod) => (p === 'all' ? t('rep.all') : t(`range.${p}`));
   const path = `/ip/${encodeURIComponent(ip)}`;
   const code = (s: number | null) => (s === null ? '–' : <span className={`badge ${statusTone(s)}`}>{s}</span>);
@@ -88,7 +88,7 @@ export default async function IpReportPage({ params, searchParams }: { params: P
     [t('rep.first'), r.first ? f.full(r.first) : '–'],
     [t('rep.last'), r.last ? f.full(r.last) : '–'],
     [t('rep.bytes'), f.bytes(r.bytes)],
-    [t('rep.hosts'), r.hosts.map((x) => `${x.host} (${n(x.n)})`).join(', ') || '–'],
+    [t('rep.hosts'), r.hosts.filter((x) => named(x.host)).map((x) => `${x.host} (${n(x.n)})`).join(', ') || '–'],
     [t('rep.methods'), r.methods.map((x) => `${x.method} (${n(x.n)})`).join(', ') || '–'],
     [t('ip.answers'), r.statuses.length ? <span className="rep-codes">{r.statuses.map((x) => <span key={x.status} className={`badge ${statusTone(x.status)}`}>{x.status} × {n(x.n)}</span>)}</span> : '–'],
   ];
@@ -205,7 +205,7 @@ export default async function IpReportPage({ params, searchParams }: { params: P
         <section className="card">
           <h2>{t('rep.requests')}</h2>
           <PagedTable label={t('rep.requests')} cols={[{ label: t('bview.time'), ...when }, { label: t('rep.colRequest'), ...wide }, { label: t('ip.colAnswer') }]}
-            rows={r.requests.map((q) => ({ key: String(q.id), cells: [f.full(q.ts), <Lines key="q" a={`${q.method ?? ''} ${q.host ?? ''}${q.uri ?? ''}`.trim() || t('rq.noSni')} b={q.ua} />, code(q.status)] }))} />
+            rows={r.requests.map((q) => ({ key: String(q.id), cells: [f.full(q.ts), <Lines key="q" a={q.method || q.uri ? `${q.method ?? ''} ${named(q.host)}${q.uri ?? ''}`.trim() : t('rq.noSni')} b={q.ua} />, code(q.status)] }))} />
           {more('rep.newest', r.requests.length, r.total)}
         </section>
       ) : null}
@@ -215,6 +215,8 @@ export default async function IpReportPage({ params, searchParams }: { params: P
 }
 
 /** a line and a quieter one below it */
+/** "_" in the log = the client named no host */
+const named = (host: string | null) => (host === '_' ? '' : host ?? '');
 function Lines({ a, b }: { a: string; b: string | null }) {
   return <><span>{a}</span>{b ? <span className="sub">{b}</span> : null}</>;
 }

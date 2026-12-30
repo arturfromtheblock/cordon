@@ -41,6 +41,14 @@ export function byHourOfDay(hours: readonly HourRow[], hourOf: (ms: number) => n
   return out;
 }
 
+/** `part` of `total` in whole percent for a sentence: 100 only when it is all of them, "< 1" instead of a rounded 0 */
+export function shareText(part: number, total: number): string {
+  if (!part || !total) return '0';
+  if (part >= total) return '100';
+  const p = (part / total) * 100;
+  return p < 1 ? '< 1' : String(Math.min(99, Math.round(p)));
+}
+
 /** round values for the axis: 0 up to at least `max`, whole numbers, at most five lines */
 export function axisTicks(max: number): number[] {
   let step = 1;

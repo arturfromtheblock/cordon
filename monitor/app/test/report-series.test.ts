@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { axisTicks, byHourOfDay, chartSeries } from '../lib/report-series.ts';
+import { axisTicks, byHourOfDay, chartSeries, shareText } from '../lib/report-series.ts';
 
 const H = 3600000, T0 = Date.UTC(2026, 11, 1, 10);
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -31,4 +31,8 @@ test('nothing stored, hour of the day, round axis', () => {
   assert.deepEqual(axisTicks(3), [0, 1, 2, 3]);
   assert.deepEqual(axisTicks(105), [0, 50, 100, 150]);
   for (const m of [1, 4, 5, 9, 11, 41, 99, 101, 999, 237444]) { const t = axisTicks(m); assert.ok(t.at(-1)! >= m && t.length <= 5 && t.every(Number.isInteger), String(m)); }
+});
+
+test('share in a sentence: never "0 %" for something, never "100 %" for less than all', () => {
+  assert.deepEqual([[0, 5], [0, 0], [12, 237500], [1, 100], [1, 3], [999, 1000], [5, 5]].map(([a, b]) => shareText(a, b)), ['0', '0', '< 1', '1', '33', '99', '100']);
 });

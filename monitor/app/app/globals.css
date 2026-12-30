@@ -2118,6 +2118,7 @@ html .seg.sm { align-items: center; }
 button.pager-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (hover: hover) and (pointer: fine) { button.pager-btn:not(:disabled):hover { color: var(--text); background: color-mix(in srgb, var(--raised) 60%, transparent); } }
 table.t td.any { overflow-wrap: anywhere; line-height: 1.45; }
+table.t.rep-t td.full { width: 100%; } /* the text column takes the room, dates and figures only what they need */
 table.t.ip-t td, table.t.rep-t td { height: auto; padding-block: 10px; vertical-align: top; }
 table.t.dt-names td { height: auto; padding-block: 7px; }
 table.t.dt-names td:last-child { width: 1%; }

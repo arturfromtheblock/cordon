@@ -75,7 +75,8 @@ async function lookup(ip: string): Promise<{ c: AbuseContact | null; ok: boolean
   if (isDemo()) return { c: { emails: ['abuse@example.net'], network: 'EXAMPLE-HOSTING-NET', org: 'Example Hosting', source: 'demo' }, ok: true };
   try {
     const res = await fetch(`https://rdap.org/ip/${encodeURIComponent(ip)}`, {
-      headers: { accept: 'application/rdap+json, application/json' },
+      // rdap.org refuses requests with the default name of the runtime (403)
+      headers: { accept: 'application/rdap+json, application/json', 'user-agent': 'cordon-monitor (abuse contact lookup)' },
       redirect: 'follow',
       signal: AbortSignal.timeout(8000),
     });

@@ -6,7 +6,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { Fragment, type ReactNode } from 'react';
 import { abuseData, abuseEmpty } from '@/lib/abuse';
-import { attackKinds, clean, groupWaf, line, utc } from '@/lib/abuse-text';
+import { attackKinds, clean, groupWaf, line, requestText, utc } from '@/lib/abuse-text';
 import { ABUSE_LINES, REPORT_PERIODS, type AbuseLines, type ReportPeriod } from '@/lib/report-periods';
 import { parsePeriod } from '@/lib/ip-report';
 import { byHourOfDay, chartSeries } from '@/lib/report-series';
@@ -110,7 +110,7 @@ export default async function AbusePage({ params, searchParams }: { params: Para
               <section className="card">
                 <h2>Log excerpt <span className="faint">UTC</span></h2>
                 <PagedTable label="Log excerpt" cols={[{ label: 'Time', cls: 'faint nowrap' }, { label: 'Request', cls: 'any full' }, { label: 'Answer' }]}
-                  rows={d.requests.map((r, i) => ({ key: String(i), cells: [utc(r.ts), <Fragment key="q"><span>{clean(r.method, 10)} {r.host ? clean(r.host, 253) : ''}{line(r.uri, 160) || '–'}</span>{r.ua ? <span className="sub">{clean(r.ua, 160)}</span> : null}</Fragment>, r.status] }))} />
+                  rows={d.requests.map((r, i) => ({ key: String(i), cells: [utc(r.ts), <Fragment key="q"><span>{requestText(r, 160, true)}</span>{r.ua ? <span className="sub">{clean(r.ua, 160)}</span> : null}</Fragment>, r.status] }))} />
                 {d.requests.length < d.total ? <p className="card-foot">Newest {n(d.requests.length)} of {n(d.total)} requests.</p> : null}
               </section>
             ) : null}

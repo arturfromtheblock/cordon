@@ -92,8 +92,12 @@ test('the switch has its own rules: not through /stack, needs mail and an addres
 });
 
 test('while it runs: in the status with its own answer as health, restart allowed; a password is taken over by itself', async (t) => {
-  const a = await agent(t); a.login = RUNNING; await sleep(1600);
-  const c = (await a.call('/status')).containers.find((x) => x.name === 'cordon-login'); assert.deepEqual([c.running, c.health], [true, 'healthy']);
+  const a = await agent(t); a.login = RUNNING;
+  // asked for once a second; a busy machine can need more than one round
+  const status = async () => (await a.call('/status')).containers.find((x) => x.name === 'cordon-login');
+  let c = await status();
+  for (let i = 0; i < 100 && c.health !== 'healthy'; i++) { await sleep(100); c = await status(); }
+  assert.deepEqual([c.running, c.health], [true, 'healthy']);
   assert.equal((await a.call('/stack')).current.COMPOSE_PROFILES, 'login'); assert.equal((await a.call('/containers/cordon-login/restart', {})).status, 200);
   assert.equal((await a.call('/login/person', { user: 'anna', name: 'Anna', email: 'anna@example.com', sites: [], disabled: false })).status, 200);
   const f = path.join(a.dir, 'login/users.yml'), j = JSON.parse(fs.readFileSync(f, 'utf8')); j.users.anna.password = `$argon2id$v=19$m=65536,t=3,p=4$${'A'.repeat(22)}$${'b'.repeat(43)}`;

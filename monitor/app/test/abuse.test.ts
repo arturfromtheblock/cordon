@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { abuseSubject, abuseText, attackFamilies, attackKinds, clean, EVIDENCE_HEAD, evidenceRows, maskSecrets, utc, type AbuseData } from '../lib/abuse-text.ts';
+import { abuseSubject, abuseText, attackFamilies, attackKinds, clean, EVIDENCE_HEAD, evidenceRows, maskSecrets, requestText, utc, type AbuseData } from '../lib/abuse-text.ts';
 import { parseRdapAbuse } from '../lib/rdap.ts';
 
 const base: AbuseData = {
@@ -79,9 +79,11 @@ test('RDAP lookup: one request per address at a time, oversized answers cut off 
     pull(c) { if (chunks-- > 0) c.enqueue(new Uint8Array(1_000_000).fill(32)); else c.close(); },
   });
   try {
-    globalThis.fetch = (async () => { calls++; return new Response(body(5), { status: 200 }); }) as typeof fetch;
+    let agent = '';
+    globalThis.fetch = (async (_: unknown, o: RequestInit) => { calls++; agent = new Headers(o.headers).get('user-agent') ?? ''; return new Response(body(5), { status: 200 }); }) as typeof fetch;
     const [a, b] = await Promise.all([abuseContact('198.51.100.20', () => false), abuseContact('198.51.100.20', () => false)]);
     assert.equal(calls, 1);
+    assert.match(agent, /^cordon-monitor/); // rdap.org answers 403 to the default name of the runtime
     assert.equal(a, null); assert.equal(b, null);
     globalThis.fetch = (async () => { calls++; throw new Error('down'); }) as typeof fetch;
     await abuseContact('198.51.100.21', () => false);
@@ -132,4 +134,17 @@ test('masking hostile addresses takes time in proportion to their length', () =>
 test('the summary and the days count rejected requests alike', () => {
   const t = abuseText({ ...base, total: 10, rejected: 0, stopped: 10, waf: [], days: [{ day: '2026-10-21', n: 5, stopped: 5 }, { day: '2026-10-20', n: 5, stopped: 5 }] });
   assert.match(t, /10 requests in total, all rejected or blocked/);
+});
+
+test('log lines without a host name or without a request', () => {
+  const r = { method: 'GET', uri: '/get', host: 'elsewhere.example' };
+  assert.equal(requestText(r, 100, true), 'GET elsewhere.example/get');
+  assert.equal(requestText(r, 100, false), 'GET /get');
+  assert.equal(requestText({ ...r, host: '_' }, 100, true), 'GET /get');
+  assert.equal(requestText({ method: null, uri: null, host: '_' }, 100, true), 'no valid HTTP request');
+  // a foreign host name is shown in the line even when all requests to our names went to one
+  const t = abuseText({ ...base, requests: [{ ...base.requests[0], host: 'elsewhere.example' }, { ts: base.first!, method: null, uri: null, status: 400, ua: null, host: '_' }] });
+  assert.match(t, /GET elsewhere\.example\/wp-config\.php  444/);
+  assert.match(t, /  no valid HTTP request  400/);
+  assert.match(t, /Target:        app\.example\.org\n/);
 });

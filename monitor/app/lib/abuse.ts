@@ -11,6 +11,10 @@ import { abuseContact } from './rdap';
 import { isDemo } from './demo-flag';
 import { threatListsWith } from './threat';
 import { byDay, periodStart, type ReportPeriod } from './ip-report';
+import { hostKind } from './host-kind';
+import { knownHosts } from './site-stats';
+import { readSitesFile } from './sites-view';
+import { monitorSettings } from './settings-store';
 import type { AbuseLines } from './report-periods';
 import { abuseSubject, abuseText, evidenceRows, type AbuseBan, type AbuseData, type AbuseRequest, type AbuseWafHit } from './abuse-text';
 
@@ -46,6 +50,7 @@ export async function abuseData(ip: string, opts: { period: ReportPeriod; lines:
     `SELECT COUNT(*) AS total, MIN(ts) AS first, MAX(ts) AS last, SUM(${REJECTED}) AS rejected, SUM(${REJECTED} OR ${BLOCKED_403}) AS stopped, SUM(status = 429) AS limited, MAX(cc) AS cc FROM requests WHERE ip = ? AND ts >= ?`, ip, from)!;
   const wafFirst = get<{ first: number | null; last: number | null; n: number }>(
     `SELECT MIN(ts) AS first, MAX(ts) AS last, COUNT(*) AS n FROM waf WHERE ip = ? AND ts >= ? AND rule_id NOT IN (${SUMMARY})`, ip, from)!;
+  const known = new Set(knownHosts(readSitesFile())), own = monitorSettings().ownAddresses;
   const cc = s.cc ?? country(ip);
   const ban = activeBans().find((b) => b.ip === ip);
   const top = <R>(col: string, limit: number) => all<R>(`SELECT ${col}, COUNT(*) AS n FROM requests WHERE ip = ? AND ts >= ? AND ${col} IS NOT NULL AND ${col} <> '' GROUP BY ${col} ORDER BY n DESC LIMIT ${limit}`, ip, from);
@@ -55,7 +60,7 @@ export async function abuseData(ip: string, opts: { period: ReportPeriod; lines:
   return {
     ip,
     country: cc && cc !== 'LAN' && cc !== 'VPN' ? `${countryName(cc, 'en')} (${cc})` : null,
-    hosts: top<{ host: string }>('host', 10).map((h) => h.host),
+    hosts: top<{ host: string }>('host', 100).map((h) => h.host).filter((h) => ['site', 'own'].includes(hostKind(h, known, own))).slice(0, 10),
     first: [s.first, wafFirst.first].filter((x): x is number => x !== null).sort((a, b) => a - b)[0] ?? null,
     last: [s.last, wafFirst.last].filter((x): x is number => x !== null).sort((a, b) => b - a)[0] ?? null,
     total: s.total,
