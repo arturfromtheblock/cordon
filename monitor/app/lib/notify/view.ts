@@ -68,6 +68,7 @@ export function detailText(r: Pick<RecentRow, 'event' | 'subject'>, t: T['t'], c
       if (s?.startsWith('images:')) return t('nset.detail.images');
       return s ? t('nset.detail.version', { version: s.replace(/^v/, '') }) : '–';
     case 'login_failures': return t('nset.detail.dashboard');
+    case 'secrets_exported': return t('tr.title');
     case 'attack_mode': return t('nset.detail.allSites');
     case 'dns_failover': return t('nset.detail.dnsRecord');
     case 'backup_overdue': return t('nset.detail.backup');

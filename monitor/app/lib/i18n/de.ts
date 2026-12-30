@@ -12,6 +12,7 @@ import { deBp } from './parts/bp.de.ts';
 import { deSiteInfo } from './parts/siteinfo.de.ts';
 import { deFailover } from './parts/failover.de.ts';
 import { deBackup } from './parts/backup.de.ts';
+import { deTransfer } from './parts/transfer.de.ts';
 import { deWaf } from './parts/waf.de.ts';
 import { deVulns } from './parts/vulns.de.ts';
 import { deDetect } from './parts/detect.de.ts';
@@ -123,4 +124,4 @@ const core = {
   'language.unknown': 'Unbekannte Sprache',
 };
 
-export const de: Record<TKey, string> = { ...core, ...deA, ...deB, ...deC, ...deSites, ...deDemo, ...deNotify, ...deUa, ...deBp, ...deSiteInfo, ...deFailover, ...deBackup, ...deWaf, ...deVulns, ...deDetect, ...deProtect, ...deFront, ...deLogin, ...deForward, ...deHooks, ...deNets, ...deDns, ...deSetup, ...deAccess, ...deAppLogin, ...deReport };
+export const de: Record<TKey, string> = { ...core, ...deA, ...deB, ...deC, ...deSites, ...deDemo, ...deNotify, ...deUa, ...deBp, ...deSiteInfo, ...deFailover, ...deBackup, ...deTransfer, ...deWaf, ...deVulns, ...deDetect, ...deProtect, ...deFront, ...deLogin, ...deForward, ...deHooks, ...deNets, ...deDns, ...deSetup, ...deAccess, ...deAppLogin, ...deReport };

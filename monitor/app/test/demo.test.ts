@@ -226,8 +226,9 @@ test('every write handler is refused in the demo', () => {
       assert.match(h.body, /stillAllowed\(/, `${rel} ${h.method}: changes something without stillAllowed`);
       // any demoOk at all: language and appearance always; the sites route only for its read-only "check" action
       const ok = /demoOk:/.test(h.body);
-      assert.equal(ok, rel === 'me/locale/route.ts' || rel === 'me/appearance/route.ts' || rel === 'abuse/route.ts' || rel === 'sites/route.ts', `${rel} ${h.method}: demoOk only for language, appearance, the abuse report (writes nothing) and the site check`);
+      assert.equal(ok, rel === 'me/locale/route.ts' || rel === 'me/appearance/route.ts' || rel === 'abuse/route.ts' || rel === 'sites/route.ts' || rel === 'transfer/route.ts', `${rel} ${h.method}: demoOk only for language, appearance, the abuse report (writes nothing), the site check, and check and export of the settings`);
       if (rel === 'sites/route.ts') assert.match(h.body, /demoOk: b\.action === 'check' \}/, 'sites: demoOk only for "check"');
+      else if (rel === 'transfer/route.ts') assert.match(h.body, /demoOk: b\.action === 'check' \|\| \(b\.action === 'export' && b\.complete !== true\) \|\| b\.action === 'release' \}/, 'transfer: demoOk only for what changes nothing');
       else if (ok) assert.match(h.body, /demoOk:\s*true/);
     }
   }

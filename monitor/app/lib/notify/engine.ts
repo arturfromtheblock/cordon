@@ -22,7 +22,7 @@ import type { UpdateStatus } from '../updates.ts';
 import type { Channel, EventKey, Finding, Thresholds } from './config.ts';
 import type { DeliverResult, NotifyMessage } from './deliver.ts';
 import {
-  DASHBOARD_CERT, NGINX_CONTAINER, attackFinding, backupFinding, certFindings, failoverFinding, certSiteIds, loginFinding, modeFinding, renewFindings, serviceFindings, spikeFinding,
+  DASHBOARD_CERT, NGINX_CONTAINER, attackFinding, backupFinding, certFindings, failoverFinding, certSiteIds, loginFinding, modeFinding, secretsFinding, renewFindings, serviceFindings, spikeFinding,
   targetFindings, tripwireFindings, updateFinding, wafFinding, type CertJobRef, type ContainerRef, type Health, type RenewalsFile, type SiteRef,
 } from './rules.ts';
 import { flushQuiet } from './quiet.ts';
@@ -179,6 +179,7 @@ async function evaluate(deps: TickDeps, t: Thresholds, now: number, sinceTs: num
   }, true);
   await rule('spike', () => spikeFinding(deps.d, t, now));
   await rule('mode', () => modeFinding(deps.d, sinceTs), true);
+  await rule('secrets', () => secretsFinding(deps.d, sinceTs), true);
   if (deps.tripwires) await rule('tripwire', () => tripwireFindings(deps.d, deps.tripwires!(), sites, sinceTs), true);
   if (agentUp) await rule('update', async () => updateFinding(await deps.updateStatus()));
   if (agentUp) await rule('waf', async () => wafFinding(await deps.updateStatus(), now));

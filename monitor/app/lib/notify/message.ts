@@ -60,6 +60,8 @@ function facts(t: Translate, f: Finding): Facts {
       return { site: null, vars: { count: num(d.count), minutes: num(d.minutes) } };
     case 'mode_changed':
       return { site: null, vars: { mode: line(d.mode, 30), actor: line(d.actor, NAME_MAX), reason: line(d.reason, REASON_MAX) } };
+    case 'secrets_exported':
+      return { site: null, vars: { actor: line(d.actor, NAME_MAX), time: isoSecond(d.at) } };
     case 'update_available':
       return { site: null, vars: { version: line(d.version, 40), images: line(d.images, 200).split(',').map((s) => s.trim()).filter(Boolean).join(', ') } };
     case 'login_failures':

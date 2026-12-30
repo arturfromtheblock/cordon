@@ -1,4 +1,6 @@
 // Suggested threat lists (Threat lists › Add). Pure – also read by the schema step that turns the Tor list on by default.
+/** hours between two downloads of a list */
+export const INTERVALS = [1, 2, 4, 6, 12, 24, 48, 168];
 export type PresetId = 'firehol' | 'ipsum' | 'spamhaus' | 'blocklistde' | 'cins' | 'tor';
 /** suggested lists; the description of each is the dictionary text `tla.preset.<id>` */
 export const PRESETS: { id: PresetId; name: string; url: string; interval_h: number }[] = [

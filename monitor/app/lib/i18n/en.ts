@@ -11,6 +11,7 @@ import { enBp } from './parts/bp.en.ts';
 import { enSiteInfo } from './parts/siteinfo.en.ts';
 import { enFailover } from './parts/failover.en.ts';
 import { enBackup } from './parts/backup.en.ts';
+import { enTransfer } from './parts/transfer.en.ts';
 import { enWaf } from './parts/waf.en.ts';
 import { enVulns } from './parts/vulns.en.ts';
 import { enDetect } from './parts/detect.en.ts';
@@ -130,6 +131,6 @@ const core = {
   'language.unknown': 'Unknown language',
 } as const;
 
-export const en = { ...core, ...enA, ...enB, ...enC, ...enSites, ...enDemo, ...enNotify, ...enUa, ...enBp, ...enSiteInfo, ...enFailover, ...enBackup, ...enWaf, ...enVulns, ...enDetect, ...enProtect, ...enFront, ...enLogin, ...enForward, ...enHooks, ...enNets, ...enDns, ...enSetup, ...enAccess, ...enAppLogin, ...enReport } as const;
+export const en = { ...core, ...enA, ...enB, ...enC, ...enSites, ...enDemo, ...enNotify, ...enUa, ...enBp, ...enSiteInfo, ...enFailover, ...enBackup, ...enTransfer, ...enWaf, ...enVulns, ...enDetect, ...enProtect, ...enFront, ...enLogin, ...enForward, ...enHooks, ...enNets, ...enDns, ...enSetup, ...enAccess, ...enAppLogin, ...enReport } as const;
 
 export type TKey = keyof typeof en;

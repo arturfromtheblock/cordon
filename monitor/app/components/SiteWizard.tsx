@@ -3,6 +3,7 @@
 // sign-in and bots, paths and sizes, certificate and headers, ingest host, review. Every value starts as for a new site
 // in the edit form, rarely needed settings sit folded under "More settings". "Next" lets the server check the whole
 // site without saving (action "check"); an error in this or an earlier step stops there, one in a later step does not.
+// On the Sites page it opens in a dialog (modal), in the setup assistant it stands on the page.
 // "Add site" saves with the password like the edit form; a field error leads back to its step.
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -16,6 +17,8 @@ import { StepUpButton, send } from './StepUp';
 import { IngestFields } from './IngestForm';
 import { NavIcon } from './NavIcon';
 import { DiscardDialog } from './DiscardDialog';
+import { Portal } from './Portal';
+import { useDialogKeys } from './useDialogKeys';
 import { Summary } from './site-form/Summary';
 import type { FieldError } from './FormBits';
 import {
@@ -28,9 +31,17 @@ interface Props { ids: string[]; wafTrial: boolean; botState: BotState; acmeRead
   /** start with a certificate of its own (setup assistant: the shared one is self-signed) */
   ownCert?: boolean;
   /** filled in at the start: the site from .env that is taken over */
-  from?: FallbackSite | null }
+  from?: FallbackSite | null;
+  /** in a dialog over the page: head and buttons stay in view, the step scrolls between them */
+  modal?: boolean }
 
-export function SiteWizard({ ids, wafTrial, botState, acmeReady, login = null, onDone, ownCert, from = null }: Props) {
+/** the portal renders its content a moment later than the wizard itself: runs once it is there */
+function OnOpen({ run }: { run: () => void }) {
+  useEffect(run, [run]);
+  return null;
+}
+
+export function SiteWizard({ ids, wafTrial, botState, acmeReady, login = null, onDone, ownCert, from = null, modal = false }: Props) {
   const router = useRouter();
   const { t } = useT();
   const uid = useId();
@@ -45,6 +56,8 @@ export function SiteWizard({ ids, wafTrial, botState, acmeReady, login = null, o
   const [opened, setOpened] = useState<Partial<Record<StepKey, boolean>>>({});
   const headRef = useRef<HTMLHeadingElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const overRef = useRef<HTMLDivElement>(null);
   const moved = useRef(false);
   const ownId = useRef(false); // the id follows the first domain until somebody types one
   const set = (p: Partial<Draft>) => {
@@ -68,14 +81,15 @@ export function SiteWizard({ ids, wafTrial, botState, acmeReady, login = null, o
     if (!moved.current) return;
     moved.current = false;
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const card = bodyRef.current?.closest('.site-wiz');
+    if (modal && scrollRef.current) scrollRef.current.scrollTop = 0;
+    const card = modal ? null : bodyRef.current?.closest('.site-wiz');
     if (card && card.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
     const bad = err && fieldStep(err.field) === step ? bodyRef.current?.querySelector<HTMLElement>("[aria-invalid='true'], .error[role='alert']") : null;
     if (bad) {
       bad.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
       if (bad.matches('input, select, textarea')) bad.focus({ preventScroll: true });
     } else headRef.current?.focus({ preventScroll: true });
-  }, [at, err, step]);
+  }, [at, err, step, modal]);
 
   /** a field error from the server: show it at its step */
   const showError = (field: string, message: string) => {
@@ -115,7 +129,11 @@ export function SiteWizard({ ids, wafTrial, botState, acmeReady, login = null, o
 
   const cancelRef = useRef<HTMLButtonElement>(null);
   const cancel = () => { if (isDirty(d, start)) setAsking(true); else onDone(); };
+  const focusHead = useCallback(() => headRef.current?.focus({ preventScroll: true }), []);
   const keep = useCallback(() => { setAsking(false); cancelRef.current?.focus(); }, []);
+
+  // as a dialog: Esc closes (asks first when something was entered), Tab stays inside
+  useDialogKeys(overRef, cancel, modal);
 
   const more = (k: StepKey, children: React.ReactNode) => {
     const open = opened[k] ?? advancedOpen(k, d, err?.field ?? null);
@@ -127,8 +145,16 @@ export function SiteWizard({ ids, wafTrial, botState, acmeReady, login = null, o
     );
   };
 
-  return (
-    <section className="card site-form site-wiz" aria-labelledby={f('h')}>
+  const forward = at === last ? (
+    <StepUpButton area="sites" label={t('sites.addButton')} buttonClass="btn primary lg"
+      title={t('sites.addDialog')} description={t('sites.saveDesc')} confirmLabel={t('ui.save')} onConfirm={save} />
+  ) : (
+    <button type="button" className="btn primary lg" disabled={busy} aria-busy={busy || undefined} onClick={next}>{busy ? t('wizard.checking') : t('wizard.next')}</button>
+  );
+  const back = at > 0 ? <button type="button" className="btn lg" disabled={busy} onClick={() => { setGeneral(null); go(at - 1); }}>{t('wizard.back')}</button> : null;
+
+  const inner = (
+    <>
       <div className="card-head">
         <h2 id={f('h')}>{t('sites.addTitle')}</h2>
         <button ref={cancelRef} type="button" className="btn sm ghost" onClick={cancel}>{t('ui.cancel')}</button>
@@ -151,6 +177,7 @@ export function SiteWizard({ ids, wafTrial, botState, acmeReady, login = null, o
         </div>
       </nav>
 
+      <div ref={scrollRef} className="wiz-scroll">
       <div ref={bodyRef} className="wiz-body">
         <div className="wiz-head">
           <h3 ref={headRef} tabIndex={-1}>{t(`wizard.step.${step}`)}</h3>
@@ -224,19 +251,19 @@ export function SiteWizard({ ids, wafTrial, botState, acmeReady, login = null, o
       {general ? <p className="error" role="alert">{general}</p> : null}
       {err && fieldStep(err.field) === step && step === 'review' ? <p className="error" role="alert">{err.message}</p> : null}
       {err && fieldStep(err.field) === step && step !== 'review' ? <p className="error small" role="status">{t('wizard.fixHere')}</p> : null}
-
-      <div className="site-save wiz-nav">
-        {at === last ? (
-          <StepUpButton area="sites" label={t('sites.addButton')} buttonClass="btn primary lg"
-            title={t('sites.addDialog')} description={t('sites.saveDesc')} confirmLabel={t('ui.save')} onConfirm={save} />
-        ) : (
-          <button type="button" className="btn primary lg" disabled={busy} aria-busy={busy || undefined} onClick={next}>{busy ? t('wizard.checking') : t('wizard.next')}</button>
-        )}
-        {at > 0 ? <button type="button" className="btn lg" disabled={busy} onClick={() => { setGeneral(null); go(at - 1); }}>{t('wizard.back')}</button> : null}
       </div>
 
+      <div className="site-save wiz-nav">{modal ? <>{back}{forward}</> : <>{forward}{back}</>}</div>
+
       {asking ? <DiscardDialog title={t('wizard.discardTitle')} text={t('wizard.discardText')} onKeep={keep} onDiscard={onDone} /> : null}
-    </section>
+    </>
+  );
+  if (!modal) return <section className="card site-form site-wiz" aria-labelledby={f('h')}>{inner}</section>;
+  return (
+    <Portal><div ref={overRef} className="overlay wiz-over" data-dialog-open onMouseDown={(e) => { if (e.target === e.currentTarget) cancel(); }}>
+      <section role="dialog" aria-modal="true" className="dialog site-form site-wiz wiz-dialog" aria-labelledby={f('h')}>{inner}</section>
+      <OnOpen run={focusHead} />
+    </div></Portal>
   );
 }
 

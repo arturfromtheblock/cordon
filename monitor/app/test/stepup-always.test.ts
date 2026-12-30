@@ -13,7 +13,7 @@ const read = (p: string) => fs.readFileSync(path.join(APP, p), 'utf8').replace(/
 const ALWAYS = [
   'app/api/settings/invites/route.ts', 'app/api/settings/invites/test/route.ts', 'app/api/settings/stepup/route.ts',
   'app/api/users/invites/route.ts', 'app/api/users/[id]/route.ts', 'app/api/users/[id]/sessions/route.ts', 'app/api/roles/route.ts',
-  'app/api/backup/route.ts',
+  'app/api/backup/route.ts', 'app/api/transfer/route.ts',
 ];
 
 test('routes that always ask: stepUp without an area, no passwordFor', () => {

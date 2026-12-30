@@ -22,6 +22,7 @@ const SAMPLE: Record<EventKey, { subject: string | null; data: Finding['data'] }
   login_failures: { subject: null, data: { count: 12, minutes: 15 } },
   dns_failover: { subject: null, data: {} },
   attack_mode: { subject: null, data: { auto: 1 } },
+  secrets_exported: { subject: '13', data: { actor: 'ana', at: NOW } },
   backup_overdue: { subject: null, data: {} },
   waf_update_failed: { subject: null, data: { code: 'trial' } },
   tripwire_hit: { subject: 'svc-4f9a2c7e', data: { name: 'svc-4f9a2c7e', note: 'team wiki', site: 'app', count: 1 } },

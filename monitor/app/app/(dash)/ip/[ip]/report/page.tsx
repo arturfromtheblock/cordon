@@ -195,8 +195,8 @@ export default async function IpReportPage({ params, searchParams }: { params: P
       {r.actions.length ? (
         <section className="card">
           <h2>{t('rep.actions')}</h2>
-          <PagedTable label={t('rep.actions')} cols={[{ label: t('bview.time'), ...when }, { label: t('pg.control.colWho'), cls: 'any' }, { label: t('pg.control.colWhat'), ...wide }]}
-            rows={r.actions.map((a) => ({ key: String(a.id), cells: [f.full(a.ts), a.actor, <Lines key="a" a={`${a.ok ? '' : `${t('pg.control.failed')}: `}${a.action} ${a.target ?? ''}`} b={a.reason} />] }))} />
+          <PagedTable label={t('rep.actions')} cols={[{ label: t('bview.time'), ...when }, { label: t('pg.control.colWho') }, { label: t('pg.control.colWhat'), ...wide }]}
+            rows={r.actions.map((a) => ({ key: String(a.id), cells: [f.full(a.ts), <span key="w" className="rep-who">{a.actor}</span>, <Lines key="a" a={`${a.ok ? '' : `${t('pg.control.failed')}: `}${a.action} ${a.target ?? ''}`} b={a.reason} />] }))} />
           {r.actions.length === REPORT_MAX.actions ? <p className="card-foot">{t('fw.newest')}</p> : null}
         </section>
       ) : null}

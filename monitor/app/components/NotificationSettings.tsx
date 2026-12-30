@@ -343,6 +343,7 @@ function ThresholdsCard({ admin }: { admin: NotifyAdmin }) {
     hook_new_sender: t('nset.thr.hookSender'),
     hook_refused: t('nset.thr.hookRefused'),
     attack_mode: t('nset.thr.atOnce'),
+    secrets_exported: t('nset.thr.atOnce'),
   };
   return (
     <section className="card" aria-labelledby="nev-h">

@@ -24,8 +24,10 @@ own LAN address. nginx terminates TLS, filters by country, drops banned and list
 runs every request through ModSecurity before it reaches an app. Fail2Ban reads the logs and bans addresses that probe,
 brute-force or trigger the firewall.
 
-The dashboard sits on a second LAN address and is never published through the proxy. It shows what the proxy is doing
-and lets you change it: sites, certificates, bans, country filter, operating mode, users and roles.
+The dashboard sits on a second LAN address and is not published through the proxy unless you give it a domain of its own. It
+shows what the proxy is doing and lets you change it: sites, certificates, bans, country filter, operating mode, users and roles.
+
+Cordon also runs on a rented server that has only a public address, see [Rented server](#rented-server-without-a-lan).
 
 ## Features
 
@@ -40,7 +42,8 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
   requests without one), with suggestions to pick from and a preview of what a rule would have hit.
 - Ban paths: a request for a path only scanners ask for (`/.git/config`, `/.env`, `/wp-login.php` …) is closed and its
   address is banned on the second hit. Version control and secret files are on from the start; groups for WordPress,
-  PHP tools, admin consoles and backups are one click away.
+  PHP tools, admin consoles and backups are one click away, and any path in a firewall hit or on an IP page can be banned right
+  there (see [Ban paths](#ban-paths)).
 - Detection: a shipped list of attack tools banned on the first request, a decoy path per site, decoy user names,
   tripwires (invented credentials to leave where nobody should look) and a stricter firewall level that only watches
   (see [Detection](#detection)). Every part can be switched off.
@@ -72,7 +75,8 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
 - Requests can be exported as CSV: every row of the current filter and range, not just the page shown. The Site column
   marks host names that belong to no site ("foreign host") and the proxy's own public addresses ("own line", e.g. a
   scanner calling the main or failover connection by its IP), set under Settings › System › Monitor.
-- An IP page per address: timeline, paths it tried, clients, WAF hits, bans, network and abuse contact (RDAP).
+- An IP page per address: overview, WAF hits, paths it tried and bans, with network, abuse contact (RDAP) and the actions at the
+  top. For every ban it says whether it expired, was lifted by hand or ended for another reason.
   **Full report** shows everything stored about the address on one page for a chosen period, with charts, to print or
   save as PDF. The abuse report is ready to send: kinds of attack, activity per day and log lines in UTC, with values
   that look like secrets masked, a report with charts as PDF and the evidence as a CSV file to attach.
@@ -91,8 +95,8 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
 **Notifications and monitoring**
 - The proxy reports by itself when something needs attention: target not reachable (and reachable again), certificate
   expiring (14 days or less, one reminder per day), failed certificate renewal, container stopped or unhealthy, attack
-  spike (WAF blocks or new bans), operating mode changed, failed dashboard sign-ins, DNS failover switched (and back),
-  tripwire used to sign in, known vulnerabilities in an app (critical, high or actively exploited), and, off by default,
+  spike (WAF blocks or new bans), operating mode or attack mode changed, failed dashboard sign-ins, DNS failover switched (and
+  back), tripwire used to sign in, access data exported, known vulnerabilities in an app (critical, high or actively exploited), and, off by default,
   a new version.
 - A successful sign-in from a country that was not seen on that site for 90 days, see
   [Sign-in from a new country](#sign-in-from-a-new-country).
@@ -102,18 +106,19 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
   [Log forwarding](#log-forwarding).
 - Channels: e-mail (through the SMTP settings), webhook (JSON `POST`, optional secret header) and ntfy; up to 10, each
   with its own events, language and quiet hours. Telegram, Slack and similar services connect through the webhook.
-- Every site's target is probed once a minute from inside the nginx container; the site card shows state, response time
+- Every site's target is probed once a minute from inside the nginx container; the Sites page shows state, response time
   and certificate expiry. A target counts as down after the set number of failed checks in a row (3 by default).
   Thresholds are editable within fixed limits.
 - Quiet hours hold back everything but the urgent events (target down, service down, renewal failed, DNS failover,
-  tripwire used) and send it as one digest when the window ends. Urgent messages are sent first. Every delivery is retried after 1, 5 and
+  tripwire used, attack mode, access data exported) and send it as one digest when the window ends. Urgent messages are sent first. Every delivery is retried after 1, 5 and
   15 minutes; the latest ones are listed under Settings › Notifications, and admins see a hint in the header when a delivery failed.
 
 **Sites and certificates**
 - Several apps behind one proxy, each with its own domains, target, body limit, WAF mode, login paths, hidden paths and
   special upload, download or webhook paths.
 - Per site: the main certificate, or its own Let's Encrypt certificate requested and renewed from the dashboard.
-
+- The Sites page is a list with one line per site, or cards. A new site is added in a dialog with a step-by-step wizard; editing one
+  opens an overview and one section per topic.
 - Known vulnerabilities in the Node.js apps behind the proxy: which package is affected, which version fixes it, and whether
   attackers already use it, see [Known vulnerabilities in the apps](#known-vulnerabilities-in-the-apps).
 
@@ -132,6 +137,8 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
 **Backup**
 - One encrypted file per night with settings, sites, users, rules and certificates, written into a folder of your choice.
   Only the private key, shown once, opens it. `restore.sh` tests a backup or brings it back on a new server.
+- All settings as one file to export and import: readable without access data, or complete with passwords, tokens and keys and then
+  always encrypted (see [Export and import settings](#export-and-import-settings)).
 
 **Languages**
 - English and German, chosen per user.
@@ -242,7 +249,7 @@ System. An update from an earlier version changes no setting and does not open i
 
 If the wizard set up a first site (`DOMAIN` in `.env`), `sudo ./cert.sh --test` and then `sudo ./cert.sh` issue the main
 certificate for that domain; without `DOMAIN`, `LETSENCRYPT_EMAIL` and `ACME_ALIAS` in `.env`, cert.sh stops and points to the
-site card (with another DNS provider it needs no `ACME_ALIAS`).
+Sites page (with another DNS provider it needs no `ACME_ALIAS`).
 
 Let the firewall only log for a few days, check the Firewall page for false positives from your own app (a hit can
 be excluded for its site right there), then switch it to Block under Settings › System and run `sudo ./setup.sh --apply`.
@@ -349,7 +356,7 @@ on a site in use the untrusted test certificate replaces the real one.
 
 | Where | What | Takes effect |
 |---|---|---|
-| Dashboard | sites (with the health path), site certificates, API ingest, notification channels, events, thresholds and quiet hours, bans, ban rules, country filter, allowlist, threat lists, operating mode, users and roles, e-mail, Let's Encrypt e-mail, DNS provider for certificates with its access and ACME alias, retention, encrypted backup, local networks, location on the map, own public addresses, nightly firewall update, regular checks (new versions, known vulnerabilities), DNS failover, protection service in front, sign-ins from new countries, log forwarding, log rotation (size, old copies, rotate or delete now), appearance, language | at once |
+| Dashboard | sites (with the health path), site certificates, API ingest, notification channels, events, thresholds and quiet hours, bans, ban rules, country filter, allowlist, threat lists, operating mode, users and roles, e-mail, Let's Encrypt e-mail, DNS provider for certificates with its access and ACME alias, retention, encrypted backup, export and import of the settings, local networks, location on the map, own public addresses, nightly firewall update, regular checks (new versions, known vulnerabilities), DNS failover, protection service in front, sign-ins from new countries, log forwarding, log rotation (size, old copies, rotate or delete now), appearance, language | at once |
 | Dashboard, then `sudo ./setup.sh --apply` | proxy and dashboard addresses (on a rented server: address and ports of the dashboard), interface, subnet, gateway, DNS, time zone, WAF engine and paranoia level, anomaly thresholds, Fail2Ban exceptions, deSEC token, dashboard host name, app sign-in on or off | on the host, after `--apply` shows old → new and you confirm |
 | Only on the host | `CONTROL_TOKEN`, `MONITOR_SECRET`, the initial admin password, own error pages (`PAGES_DIR`), container names | edit `.env` / `monitor/.env`, then `sudo ./deploy.sh --rebuild` |
 
@@ -359,7 +366,8 @@ containers only when network values changed.
 
 ## Sites and certificates
 
-A site is one app behind the proxy. New sites are added with a step-by-step wizard. "Edit" on an existing one opens its
+A site is one app behind the proxy. The Sites page lists them one line each, or as cards (chosen per person); "Details"
+opens the rest of a site. New sites are added with a step-by-step wizard in a dialog. "Edit" on an existing one opens its
 own view: an overview of every value, and one section each for basics, firewall, sign-in, bots, paths and sizes,
 certificate and headers, ingest host and vulnerabilities. Changes in several sections are saved together. Each setting has an info button (ⓘ) that explains what it does, what to enter
 and its default. "Next" in the wizard checks the site with the same rules as saving, without saving anything. Its
@@ -927,6 +935,8 @@ ruleset(name="cordon") { action(type="omfile" file="/var/log/cordon.log" templat
   ingest folder, readable by root and nginx), the deSEC token (write-only; it lives in `.env` on the host), the access to
   another DNS provider (write-only; only root can read it, see [Other DNS providers](#other-dns-providers)), passwords in
   clear text (scrypt). The SMTP password is encrypted with `MONITOR_SECRET`.
+- One way out for these secrets: the [complete export](#export-and-import-settings), which root has to release on the server for
+  15 minutes and one file. The dashboard passes them on only encrypted with the password of that file.
 - Notifications: channels, events, thresholds and quiet hours can only be changed by an admin with the password again,
   and every change is written to the action log; the list of recent messages needs only a session. Webhook header values
   and ntfy tokens are write-only: sealed with `MONITOR_SECRET` like the SMTP password and never sent back to the browser.
@@ -1149,6 +1159,54 @@ their own there. `restore.sh` therefore names the parts that could run commands 
 in `.env`) and asks first. If the server has other addresses or another network interface, correct them in `.env` and `monitor/.env` before the first start. Everyone who holds the private key and a
 file can read all secrets of the installation: store the two in different places.
 
+### Export and import settings
+
+Settings › Backup also writes the settings into one JSON file, and imports such a file on the same or another server. It does not
+replace the encrypted backup:
+
+| | Encrypted backup | Settings file |
+|---|---|---|
+| For | the emergency: the server is gone | looking things up, going back after a change, a second server set up the same way |
+| Holds | everything, with keys, people and bans | settings, and the access data if wanted |
+| Brought back with | `restore.sh` on a new server | the dashboard, area by area, while everything runs |
+
+There are two kinds of file:
+
+- **Without access data:** readable. Passwords, tokens and private keys are not in it, nor are channel and list addresses that contain
+  a key. The file only names them, and the import lists what has to be entered by hand.
+- **Complete:** with the access data for the DNS provider, deSEC, DNS failover, mail server, notification channels and threat lists, and
+  with the certificate files and tokens of webhook receivers. It is always encrypted with a password of its own (scrypt, AES-256-GCM);
+  without that password nobody can open it. The import sees that a file is encrypted and asks for the password.
+
+A complete export asks for more than any other action, and the server checks all of it:
+
+1. An admin with the password of the account.
+2. The passkey, asked for afresh. Under an address where the person's passkey does not work the export is refused; somebody without a
+   passkey confirms with the password only.
+3. A release by root on the server, valid for 15 minutes and one export. The control agent holds DNS access and webhook keys and gives
+   them out only then, so a stolen session or a dashboard somebody has taken over cannot fetch them:
+
+   ```sh
+   sudo ./cordon.sh secrets
+   ```
+
+Every complete export and every refused attempt is in the action log; an export also raises the notification "Access data exported",
+which does not wait for quiet hours.
+
+- Export and import are for admins and always ask for the account's password. Both are in the action log, without any secret.
+- Either file is confidential: it shows domains, internal addresses, ban rules, the names of tripwires and the topics of ntfy channels,
+  which are readable by everyone who knows them on a public ntfy server.
+- Choosing a file only checks it. The dialog lists what is new or different per area; each area can be left out. Areas that belong to
+  one server (addresses, local networks, DNS failover, the dashboard's domain, the protection service in front) are not selected by
+  default.
+- An import adds and changes, it never deletes. Access data stored on the importing server stays; only what is missing there is taken
+  from the file. Every value passes the same checks as on its own page; an entry that does not pass is left out and named with the reason.
+- In neither file: people, passkeys, certificates of sites (request them again after the import), device certificates, bans, logs, the
+  operating mode and the attack mode.
+
+A new setting is added in `monitor/app/lib/transfer-sections.ts`; `test/transfer.test.ts` fails for one that is neither exported nor
+left out with a reason.
+
 ## Demo mode
 
 ```sh
@@ -1213,6 +1271,7 @@ Not in Git: `.env`, `monitor/.env`, `data/`, `monitor/data/`, own error pages.
 | `sudo ./cordon.sh mode [normal\|lockdown\|maintenance]` | show or set the operating mode |
 | `sudo ./cordon.sh logs` | live log |
 | `sudo ./cordon.sh passkey-rule [off]` | roles that sign in only with a passkey; switch the rule off for all of them |
+| `sudo ./cordon.sh secrets` | release one complete export of the settings with all access data, for 15 minutes |
 | `sudo ./backup.sh [--list]` | encrypted backup now; list the files |
 | `sudo ./backup.sh --approve` | put the backup key and folder chosen in the dashboard to use |
 | `sudo ./restore.sh [--check] FILE` | restore a backup into a fresh copy; `--check` only tests it |
@@ -1228,7 +1287,8 @@ dark, English or German after the browser's language, no external files). To use
 Cordon ist ein abgesicherter Eingang für selbst gehostete Web-Apps, mit einem Dashboard im LAN zum Beobachten und
 Steuern. Vor deine Apps kommen nginx, ModSecurity mit dem OWASP Core Rule Set, Fail2Ban und Let's-Encrypt-Zertifikate;
 alles läuft in Docker. Der Router leitet TCP 443 an einen eigenen nginx-Container mit eigener LAN-Adresse weiter. Das
-Dashboard hat eine zweite LAN-Adresse und ist nie über den Proxy erreichbar.
+Dashboard hat eine zweite LAN-Adresse und ist nicht über den Proxy erreichbar, solange es keine eigene Domain bekommt. Cordon läuft
+auch auf einem gemieteten Server, der nur eine öffentliche Adresse hat.
 
 Was Cordon tut:
 - TLS mit Let's Encrypt über DNS-01, Port 80 bleibt zu. DNS-Anbieter: deSEC (empfohlen), Cloudflare, Hetzner, IONOS, INWX,
@@ -1238,7 +1298,8 @@ Was Cordon tut:
 - Web Application Firewall (ModSecurity + OWASP CRS) pro Site an, nur protokollieren oder aus. Was sie aufhält, was durchkommt und was sie
   zu Unrecht ablehnt, steht gemessen in [docs/waf-results.md](docs/waf-results.md) (englisch), mit Skript zum Wiederholen.
 - Fail2Ban sperrt Adressen, die scannen, Passwörter durchprobieren oder die Firewall auslösen – in Stufen bis dauerhaft.
-- Sperrpfade (`/.git/config`, `/.env`, `/wp-login.php` …) sperren beim zweiten Treffer, User-Agent-Regeln und eine
+- Sperrpfade (`/.git/config`, `/.env`, `/wp-login.php` …) sperren beim zweiten Treffer und lassen sich direkt aus einem
+  Firewall-Treffer oder von der IP-Seite anlegen. User-Agent-Regeln und eine
   Bot-Prüfung ohne Fremddienst halten Scanner fern. Site-Icons (`/favicon.ico`, `/apple-touch-icon.png` …) und
   Web-App-Manifeste sind von der Bot-Prüfung ausgenommen, weil Browser sie ohne Cookie abrufen.
 - Erkennung (Sperren › Erkennung): bekannte Angriffswerkzeuge werden bei der ersten Anfrage gesperrt, dazu ein Köderpfad je Site,
@@ -1251,6 +1312,8 @@ Was Cordon tut:
 - Betrieb hinter einem Schutzdienst wie Cloudflare (Einstellungen › System › Schutzdienst vor dem Server, ab Werk aus): Sperren,
   Limits und Länderfilter gelten für die echte Besucheradresse. Zuerst in Cordon einschalten, dann das DNS umstellen (Ablauf oben
   unter „Protection service in front“).
+- Sites als Liste oder Karten; eine neue Site führt ein Assistent in einem Dialog durch alle Schritte, beim Bearbeiten hat jedes Thema
+  einen eigenen Bereich.
 - Dashboard mit Live-Weltkarte, Anfragen, Firewall-Treffern, Bans, IP-Seiten mit Abuse-Bericht, Betriebsmodi, Benutzern
   und Passkeys; auf dem Handy voll nutzbar, auf Deutsch und Englisch.
 - Anfragen lassen sich als CSV exportieren (alle Zeilen des aktiven Filters und Zeitraums). Hosts ohne Site erscheinen als
@@ -1281,6 +1344,10 @@ Was Cordon tut:
   Backup-Programm oder Cloud-Sync an einen anderen Ort übertragen. Der private Schlüssel erscheint nur einmal; ohne ihn
   lässt sich kein Backup öffnen. Schlüssel und Ordner gelten erst nach der Freigabe auf dem Server
   (`sudo ./backup.sh --approve`).
+- Einstellungen exportieren und importieren (Einstellungen › Backup): ohne Zugangsdaten als lesbare Datei, oder vollständig mit
+  Passwörtern, Tokens und Schlüsseln und dann immer mit einem eigenen Passwort verschlüsselt. Der vollständige Export braucht
+  zusätzlich den Passkey, falls vorhanden, und eine Freigabe auf dem Server (`sudo ./cordon.sh secrets`). Der Import zeigt zuerst, was
+  sich ändert, und löscht nichts. Personen, Passkeys, Zertifikate der Sites und Bans enthält nur das verschlüsselte Backup.
 
 ### Installation
 

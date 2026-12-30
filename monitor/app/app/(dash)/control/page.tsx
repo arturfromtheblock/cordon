@@ -209,7 +209,7 @@ export default async function Control({ searchParams }: { searchParams: Promise<
                 <tr key={a.id}>
                   <td className="faint nowrap">{f.when(a.ts)}</td>
                   <td className="ellipsis" style={{ maxWidth: 220 }}>{a.actor}</td>
-                  <td className="full">
+                  <td className="any full">
                     {a.ok ? null : <span className="badge ban" style={{ marginRight: 8 }}>{t('pg.control.failed')}</span>}
                     {a.action}{a.target ? <span className="muted"> {a.target}</span> : null}
                     {a.reason ? <span className="muted"> · {a.reason}</span> : null}

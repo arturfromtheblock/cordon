@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -99,9 +99,10 @@ function mockDocker(sock) {
 }
 const TOKEN = 'test-token-'.padEnd(40, 'x');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function start(t) {
+async function start(t, before = () => {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'cordon-f2b-'));
   for (const d of ['ctl', 'agent', 'bl', 'jail']) mkdirSync(path.join(dir, d));
+  before(dir);
   const sock = path.join(dir, 'docker.sock');
   const srv = await mockDocker(sock);
   const port = 21000 + Math.floor(Math.random() * 2000);
@@ -141,6 +142,38 @@ test('ban rules: every *-xs jail gets the rule of its jail; "enabled" only when 
   assert.equal(j['cordon-limit'].enabled, 'false');
   // the permanent ban keeps its two values (count and window); the gate reads the window from it
   assert.deepEqual(j['cordon-recidive'], { enabled: 'true', maxretry: '4', findtime: '7d' });
+});
+
+/** length of the n-th ban in seconds as Fail2Ban calculates it: the first one plain, then bantime * factor * multiplier */
+function lengths(d) {
+  const base = Number(/^(\d+)m$/.exec(d.bantime)[1]) * 60;
+  const [a, b] = d['bantime.factor'].split('/').map(Number);
+  const m = d['bantime.multipliers'].split(' ').map(Number);
+  assert.ok(m.every(Number.isInteger), 'Fail2Ban reads the multipliers as whole numbers');
+  return [base, ...[1, 2].map((n) => base * (a / b) * m[n])];
+}
+
+test('ban rules: the first ban lasts the first stage, the next ones theirs – to the second', async (t) => {
+  const { jail, call } = await start(t);
+  for (const stages of [[10, 60, 1440], [1, 1, 1], [7, 11, 13], [49, 98, 10080], [1440, 10080, 525600]]) {
+    assert.equal((await call('POST', '/f2b/policy', { policy: { ...policy(), stages } })).status, 200);
+    assert.deepEqual(lengths(ini(path.join(jail, 'zz-policy.local')).DEFAULT), stages.map((s) => s * 60), stages.join(' '));
+  }
+});
+
+test('ban rules: a file rendered by an older version is brought in line at the start, the saved rules stay as they are', async (t) => {
+  const saved = JSON.stringify({ policy: { ...policy(), stages: [15, 60, 1440] }, savedAt: '2026-12-01T10:00:00.000Z', by: 'admin@example.com' });
+  let ctl;
+  const { jail } = await start(t, (dir) => {
+    ctl = path.join(dir, 'ctl/f2b-policy.json');
+    writeFileSync(ctl, saved);
+    writeFileSync(path.join(dir, 'jail/zz-policy.local'), '[DEFAULT]\nbantime = 1m\nbantime.multipliers = 15 60 1440\n');
+  });
+  const file = path.join(jail, 'zz-policy.local');
+  for (let i = 0; i < 30 && ini(file).DEFAULT.bantime === '1m'; i++) await sleep(100);
+  assert.deepEqual(lengths(ini(file).DEFAULT), [900, 3600, 86400]);
+  assert.match(readFileSync(file, 'utf8'), /^# 2026-12-01T10:00:00\.000Z by admin@example\.com$/m);
+  assert.equal(readFileSync(ctl, 'utf8'), saved);
 });
 
 test('ban rules: a policy saved before the ban paths existed gives cordon-trap (and its twin) 2 requests', async (t) => {

@@ -9,6 +9,7 @@
 #   sudo ./cordon.sh mode [normal|lockdown|maintenance]   show / set the operating mode (same as Cordon)
 #   sudo ./cordon.sh passkey-rule [off]  which roles may sign in only with a passkey / switch it off for all of them
 #                                        (way back into the dashboard when every passkey is lost)
+#   sudo ./cordon.sh secrets             releases one complete export of the settings with all access data (15 minutes)
 #   sudo ./cordon.sh test                check the nginx configuration
 #   sudo ./cordon.sh logs                live nginx log
 # ─────────────────────────────────────────────────────────────
@@ -114,6 +115,14 @@ if (process.env.CORDON_RULE_OFF === '1' && on.length) {
   console.log(`Switched off for: ${on.join(', ')}. Signing in with e-mail and password works again.`);
 } else console.log(on.length ? `Sign-in only with a passkey: ${on.join(', ')}` : 'No role is limited to passkeys.');
 JS
+    ;;
+  secrets)
+    # read by the control agent (POST /secrets/read), which removes it after one reading. data/agent belongs to root alone
+    [ -d data/agent ] && [ ! -L data/agent ] || { echo "data/agent is missing – run setup.sh first"; exit 1; }
+    new=$(umask 077; mktemp data/agent/.secrets-open.XXXXXX)
+    echo $(( $(date +%s) + 900 )) > "$new"
+    mv -f "$new" data/agent/secrets-open
+    echo "Released for 15 minutes and one export: Settings › Backup › Export, \"Complete\"."
     ;;
   test) $DC exec -T nginx nginx -t ;;
   logs) tail -f data/logs/cordon.access.log ;;

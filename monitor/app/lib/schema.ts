@@ -261,6 +261,17 @@ CREATE INDEX IF NOT EXISTS site_signins_ts ON site_signins(ts);`);
   created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER
 );`);
   },
+  // 20: complete export of the settings (lib/transfer-run.ts): a channel that hears about failed sign-ins also hears about it.
+  //     v1.2.6 drops the unknown event.
+  (d) => {
+    if (!d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get()) return;
+    const row = d.prepare("SELECT value FROM settings WHERE key = 'notify_channels'").get() as { value: string } | undefined;
+    let list: unknown;
+    try { list = JSON.parse(row?.value ?? ''); } catch { return; }
+    if (!Array.isArray(list)) return;
+    for (const c of list) if (Array.isArray(c?.events) && c.events.includes('login_failures') && !c.events.includes('secrets_exported')) c.events.push('secrets_exported');
+    d.prepare("UPDATE settings SET value = ? WHERE key = 'notify_channels'").run(JSON.stringify(list));
+  },
 ];
 
 const OLD_JAILS = ['probe', 'notfound', 'limit', 'auth', 'modsec', 'trap', 'recidive'].map((j) => `'edge-${j}'`).join(', ');

@@ -127,6 +127,8 @@ function answer(method: 'GET' | 'POST', p: string, now: number): Answer {
     case '/sites/cert-jobs': return ok(certJobs(now));
     case '/acme': return ok(ACME_ANSWER);
     case '/stack': return ok(stack());
+    case '/secrets': return ok({ until: null });
+    case '/logs': return ok({ policy: { maxMB: 50, keep: 1 } });
     case '/local-nets': return ok({ ...demoLocalNets() });
     case '/update/status': return ok(updates(now));
     case '/ua-rules': return ok({ ...demoUaRules(now) });

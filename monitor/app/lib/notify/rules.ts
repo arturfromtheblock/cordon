@@ -172,6 +172,12 @@ export function modeFinding(d: DatabaseSync, sinceTs: number): Finding[] {
     data: { mode: r.target ?? '', actor: r.actor, reason: r.reason ?? '' } }));
 }
 
+/** secrets_exported: complete exports of the settings since sinceTs, from the action log like mode_changed */
+export function secretsFinding(d: DatabaseSync, sinceTs: number): Finding[] {
+  const rows = d.prepare("SELECT id, ts, actor FROM audit WHERE ts >= ? AND ok = 1 AND action = 'Settings exported with access data' ORDER BY ts, id LIMIT 20").all(sinceTs) as { id: number; ts: number; actor: string }[];
+  return rows.map((r) => ({ event: 'secrets_exported' as const, subject: String(r.id), active: true, data: { actor: r.actor, at: r.ts } }));
+}
+
 /** update_available: the newest tag newer than the running version (subject = version), else newer base images (subject
  *  'images:<sorted names joined by ,>', so each distinct set notifies once), else inactive (see the header). A last check that
  *  failed, or none yet, says nothing. */

@@ -30,7 +30,8 @@ import { isAllowable } from '@/lib/allowlist';
 import { statusTone } from '@/lib/explain';
 import { pageUser } from '@/lib/auth';
 import { abuseContactQuick } from '@/lib/rdap';
-import { banLevelLabel } from '@/lib/policy';
+import { banLevelLabel, fMinutes, readPolicy } from '@/lib/policy';
+import { banEnds, type BanEnd } from '@/lib/ban-end';
 import { isCrossSiteJail, jailHint } from '@/lib/jail-xs';
 import { wafRuleText } from '@/lib/waf-watch';
 import { getT } from '@/lib/i18n/server';
@@ -41,9 +42,13 @@ export const dynamic = 'force-dynamic';
 // a timeline line longer than this gets its full text as a tooltip (it may be cut after three lines)
 const LONG = 120;
 const DOT: Record<string, string> = { ban: 'var(--ban)', waf: 'var(--waf)', rej: 'var(--rej)', rate: 'var(--rate)', ok: 'var(--ok)', neutral: 'var(--faint)' };
-function story(e: LiveEvent, t: T['t']): { title: string; detail: string } {
+function story(e: LiveEvent, t: T['t'], ends: Map<string, BanEnd>): { title: string; detail: string } {
   if (e.kind === 'Ban') return { title: t('ip.storyBan'), detail: isCrossSiteJail(e.msg) ? t('jail.xsStory', { jail: e.msg }) : t('ip.storyBanDetail', { jail: e.msg || t('ip.storyUnknownJail') }) };
-  if (e.kind === 'Unban') return { title: t('ip.storyUnban'), detail: t('ip.storyUnbanDetail') };
+  if (e.kind === 'Unban') {
+    const end = ends.get(e.key);
+    if (end?.why === 'expired') return { title: t('ip.storyExpired'), detail: t('ip.storyExpiredDetail', { length: fMinutes(end.minutes, t) }) };
+    return end?.why === 'hand' ? { title: t('ip.storyUnban'), detail: t('ip.storyUnbanDetail') } : { title: t('ip.storyEnded'), detail: t('ip.storyEndedDetail') };
+  }
   if (e.kind.startsWith('WAF')) return { title: e.kind === 'WAF' ? t('ip.storyWafBlocked') : t('ip.storyWafMatched'), detail: e.msg };
   const [head, ...rest] = e.msg.split(' · ');
   return { title: `${head} (${e.kind})`, detail: rest.join(' · ') || '' };
@@ -121,6 +126,7 @@ export default async function IpPage({ params, searchParams }: { params: Promise
   async function overview() {
     const rdns = await reverseDns(ip, 800);
     const events = liveEvents(40, Date.now() - 90 * 86400000, ip, t);
+    const ends = banEnds(d, ip, Date.now() - 90 * 86400000, readPolicy().policy.stages);
     // newest first in `events`; shown oldest → newest. FitList keeps the newest ones that fit (rank = age), at least 10 rows
     const timeline = events.slice(0, 40).map((e, rank) => ({ e, rank })).reverse();
     const firstShown = timeline[0]?.e.ts;
@@ -163,7 +169,7 @@ export default async function IpPage({ params, searchParams }: { params: Promise
                     <span className="what"><span>{t('ip.firstContact')}</span><span className="d">{t('ip.firstContactDetail')}</span></span></li>
                 ) : null}
                 {timeline.map(({ e, rank }) => {
-                  const st = story(e, t);
+                  const st = story(e, t, ends);
                   return (
                     <li key={e.key} data-fit={rank} hidden={rank >= 9}><span className="when">{f.when(e.ts)}</span><span className="rail"><i style={{ background: DOT[e.tone] }} /><b /></span>
                       <span className="what"><span title={st.title.length > LONG ? st.title : undefined}>{st.title}</span>{st.detail ? <span className="d" title={st.detail.length > LONG ? st.detail : undefined}>{st.detail}</span> : null}</span></li>
@@ -283,7 +289,7 @@ export default async function IpPage({ params, searchParams }: { params: Promise
               <tbody>{actions.map((a) => (
                 <tr key={a.id}>
                   <td className="faint nowrap">{f.when(a.ts)}</td>
-                  <td className="nowrap">{a.actor}</td>
+                  <td><span className="rep-who">{a.actor}</span></td>
                   <td className="any full">{a.ok ? '' : `${t('pg.control.failed')}: `}{a.action} {a.target}{a.reason ? <span className="sub">{a.reason}</span> : null}</td>
                 </tr>))}
               </tbody>

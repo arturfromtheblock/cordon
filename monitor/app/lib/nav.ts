@@ -2,7 +2,7 @@
 import type { Permission } from './permissions.ts';
 import type { TKey } from './i18n/en.ts';
 
-export type IconName = 'radar' | 'traffic' | 'shield' | 'control' | 'bans' | 'more' | 'search' | 'globe' | 'alert' | 'list'
+export type IconName = 'chevron' | 'radar' | 'traffic' | 'shield' | 'control' | 'bans' | 'more' | 'search' | 'globe' | 'alert' | 'list'
   | 'gear' | 'fw' | 'lock' | 'wrench' | 'restart' | 'x' | 'unlock' | 'sites' | 'info' | 'check';
 
 /** labelKey = i18n key of the name – show t(labelKey) */

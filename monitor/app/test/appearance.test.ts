@@ -5,13 +5,13 @@ import { mergeAppearance, parseAppearance, serializeAppearance, DEFAULT_APPEARAN
 test('parseAppearance falls back to the default for missing, broken or unknown values', () => {
   assert.deepEqual(parseAppearance(null), DEFAULT_APPEARANCE);
   assert.deepEqual(parseAppearance('{oops'), DEFAULT_APPEARANCE);
-  assert.deepEqual(parseAppearance('{"theme":"<script>","mode":"light"}'), { mode: 'light', glass: 45, anim: 'shield', map: 'flat', nav: 'hubs', refresh: 5, feed: true, kpis: true, errs: ['critical', 'error', 'warn'], latest: 10, hide: [] });
-  assert.deepEqual(parseAppearance('{"theme":"aurora","mode":"system","glass":70,"anim":"comet","nav":"dock"}'), { mode: 'system', glass: 70, anim: 'comet', map: 'flat', nav: 'dock', refresh: 5, feed: true, kpis: true, errs: ['critical', 'error', 'warn'], latest: 10, hide: [] });
-  assert.deepEqual(parseAppearance('{"theme":"aurora","mode":"system","glass":"100%","anim":"<b>","nav":"tabs"}'), { mode: 'system', glass: 45, anim: 'shield', map: 'flat', nav: 'hubs', refresh: 5, feed: true, kpis: true, errs: ['critical', 'error', 'warn'], latest: 10, hide: [] });
+  assert.deepEqual(parseAppearance('{"theme":"<script>","mode":"light"}'), { mode: 'light', glass: 45, anim: 'shield', map: 'flat', nav: 'hubs', refresh: 5, feed: true, kpis: true, errs: ['critical', 'error', 'warn'], latest: 10, hide: [], sites: 'list' });
+  assert.deepEqual(parseAppearance('{"theme":"aurora","mode":"system","glass":70,"anim":"comet","nav":"dock"}'), { mode: 'system', glass: 70, anim: 'comet', map: 'flat', nav: 'dock', refresh: 5, feed: true, kpis: true, errs: ['critical', 'error', 'warn'], latest: 10, hide: [], sites: 'list' });
+  assert.deepEqual(parseAppearance('{"theme":"aurora","mode":"system","glass":"100%","anim":"<b>","nav":"tabs"}'), { mode: 'system', glass: 45, anim: 'shield', map: 'flat', nav: 'hubs', refresh: 5, feed: true, kpis: true, errs: ['critical', 'error', 'warn'], latest: 10, hide: [], sites: 'list' });
 });
 
 test('mergeAppearance accepts only known values and only the two fields', () => {
-  const cur = { mode: 'dark', glass: 45, anim: 'pulse', map: 'flat', nav: 'hubs', refresh: 5, feed: true, kpis: true, errs: ['critical', 'error', 'warn'] as ('critical' | 'error' | 'warn')[], latest: 10 as const, hide: [] as ('map' | 'latest' | 'chart' | 'why' | 'sources' | 'errors')[] };
+  const cur = { mode: 'dark', glass: 45, anim: 'pulse', map: 'flat', nav: 'hubs', refresh: 5, feed: true, kpis: true, errs: ['critical', 'error', 'warn'] as ('critical' | 'error' | 'warn')[], latest: 10 as const, hide: [] as ('map' | 'latest' | 'chart' | 'why' | 'sources' | 'errors')[], sites: 'list' as const };
   assert.deepEqual(mergeAppearance(cur, { refresh: 2 }), { ...cur, refresh: 2 });
   assert.deepEqual(mergeAppearance(cur, { refresh: 60 }), { ...cur, refresh: 60 });
   for (const refresh of [0, 1, 3, 10, 120, '5', null, [5]]) assert.equal(mergeAppearance(cur, { refresh }), null, String(refresh));
@@ -34,7 +34,7 @@ test('mergeAppearance accepts only known values and only the two fields', () => 
 
 test('every field survives storing and reading', () => {
   for (const nav of NAVS) {
-    const a = { mode: 'light', glass: 70, anim: 'beam', map: 'radar', nav, refresh: 30, feed: false, kpis: true, errs: ['error'] as ('critical' | 'error' | 'warn')[], latest: 50, hide: ['map', 'why'] as ('map' | 'why')[] } as const;
+    const a = { mode: 'light', glass: 70, anim: 'beam', map: 'radar', nav, refresh: 30, feed: false, kpis: true, errs: ['error'] as ('critical' | 'error' | 'warn')[], latest: 50, hide: ['map', 'why'] as ('map' | 'why')[], sites: 'cards' } as const;
     assert.deepEqual(parseAppearance(serializeAppearance(a)), a);
   }
   assert.deepEqual(JSON.parse(serializeAppearance({ ...DEFAULT_APPEARANCE, extra: 1 } as never)), DEFAULT_APPEARANCE);
@@ -114,4 +114,14 @@ test('hide: overview parts switched off – known names only, no repeats, stored
   assert.deepEqual(mergeAppearance({ ...cur, hide: ['map'] }, { hide: [] })?.hide, []);
   for (const v of ['map', ['x'], ['map', 'map'], [null], {}, null, ["map' OR 1=1"]]) assert.equal(mergeAppearance(cur, { hide: v }), null, JSON.stringify(v));
   assert.deepEqual(parseAppearance(serializeAppearance({ ...cur, hide: ['why', 'latest'] })).hide, ['latest', 'why']);
+});
+
+test('sites: list or cards on the Sites page – list unless chosen, anything else refused', () => {
+  assert.equal(parseAppearance(null).sites, 'list');
+  assert.equal(parseAppearance('{"sites":"cards"}').sites, 'cards');
+  assert.equal(parseAppearance('{"sites":"grid"}').sites, 'list');
+  const cur = parseAppearance(null);
+  assert.equal(mergeAppearance(cur, { sites: 'cards' })?.sites, 'cards');
+  assert.equal(mergeAppearance({ ...cur, sites: 'cards' }, { mode: 'dark' })?.sites, 'cards');
+  for (const v of ['grid', null, 1, ['list'], '']) assert.equal(mergeAppearance(cur, { sites: v }), null, JSON.stringify(v));
 });

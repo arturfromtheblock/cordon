@@ -21,6 +21,7 @@ const P: Record<IconName, React.ReactNode> = {
   sites: <><rect x="3.5" y="4" width="17" height="6.5" rx="2" /><rect x="3.5" y="13.5" width="17" height="6.5" rx="2" /><circle cx="7.5" cy="7.25" r="1.2" className="f" /><circle cx="7.5" cy="16.75" r="1.2" className="f" /><path d="M11 7.25h6M11 16.75h6" /></>,
   x: <path d="m6 6 12 12M18 6 6 18" />,
   info: <><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5.5" /><circle cx="12" cy="7.8" r="1.1" className="f" /></>,
+  chevron: <path d="m6 9 6 6 6-6" />,
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
 };
 

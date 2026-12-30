@@ -9,7 +9,7 @@ export const deBackup: Record<keyof typeof enBackup, string> = {
   'err.backup.agent': 'Der Steuer-Agent hat das nicht ausgeführt. Ob er läuft, zeigt Steuerung › Dienste.',
 
   'settings.tab.backup': 'Backup',
-  'settings.lead.backup': 'Einstellungen, Sites, Benutzer, Regeln und Zertifikate als eine verschlüsselte Datei pro Nacht.',
+  'settings.lead.backup': 'Die verschlüsselte Kopie des ganzen Servers und die Einstellungen als lesbare Datei zum Exportieren und Importieren.',
 
   'bak.title': 'Verschlüsseltes Backup',
   'bak.lead': 'Cordon schreibt jede Nacht eine verschlüsselte Datei in einen Ordner auf diesem Server. Ein Backup-Programm oder Cloud-Sync sollte diesen Ordner an einen anderen Ort übertragen, damit bei einem Verlust des Servers eine Kopie bleibt. Nur der private Schlüssel öffnet die Datei.',

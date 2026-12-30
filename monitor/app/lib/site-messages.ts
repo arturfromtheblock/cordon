@@ -124,6 +124,7 @@ const RULES: Rule[] = [
   R(/^Set the Let's Encrypt e-mail first$/, 'dns.err.email'),
   R(/^Enter the access for the DNS provider first$/, 'dns.err.access'),
   R(/^Unknown DNS provider$/, 'dns.err.provider'),
+  R(/^Not released on the server$/, 'tr.err.notReleased'),
   R(/^Not a valid value for this access$/, 'dns.err.value'),
   R(/^This field is required$/, 'dns.err.required'),
   R(/^The DNS provider did not take the record/, 'dns.err.refused'),

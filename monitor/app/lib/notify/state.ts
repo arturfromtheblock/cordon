@@ -18,6 +18,7 @@
 //     raised once, clears silently. New ones of one app are joined into one message (bundleVulnerabilities).
 //   - mode_changed: every change has its own key (subject = audit id), raised once and never again; the rows stay
 //     (one small row per change) so the same change is not raised twice across ticks or restarts.
+//   - secrets_exported: like mode_changed; raised for every complete export of the settings (Settings › Backup).
 //   - login_new_country: like mode_changed, one key per finding; several of one site are joined, a flood pauses for an hour
 //     (login-rule.ts).
 //   - hook_new_sender, hook_refused: the same pause, per site; new senders that come meanwhile are in the next message
@@ -44,7 +45,7 @@ export const PAUSE_MS = HOUR;
 export const RETRY_MS = [60000, 5 * 60000, 15 * 60000] as const;
 const WITH_RECOVERY: ReadonlySet<EventKey> = new Set(['target_down', 'service_down', 'cert_expiring', 'dns_failover', 'backup_overdue', 'waf_update_failed', 'forward_failed', 'attack_mode']);
 /** every finding is its own key: raised once, never again, no recovery */
-const ONE_OFF: ReadonlySet<EventKey> = new Set(['mode_changed', 'login_new_country']);
+const ONE_OFF: ReadonlySet<EventKey> = new Set(['mode_changed', 'login_new_country', 'secrets_exported']);
 const PAUSED: ReadonlySet<EventKey> = new Set(['attack_spike', 'login_failures', 'tripwire_hit', 'hook_new_sender', 'hook_refused']);
 
 export const stateKey = (f: Pick<Finding, 'event' | 'subject'>): string => `${f.event}|${f.subject ?? ''}`;

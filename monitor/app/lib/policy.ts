@@ -2,8 +2,8 @@
 // and rendered into a Fail2Ban jail file. Without that file the defaults below apply (same values as fail2ban/jail.d/cordon.local).
 import fs from 'node:fs';
 import path from 'node:path';
-import { CORDON_CONTROL } from './paths';
-import { makeT, type T } from './i18n/index';
+import { CORDON_CONTROL } from './paths.ts';
+import { makeT, type T } from './i18n/index.ts';
 import type { Translate } from './messages.ts';
 
 export interface JailRule { enabled: boolean; maxretry: number; findtime: number /* minutes */ }

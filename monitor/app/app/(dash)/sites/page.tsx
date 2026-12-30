@@ -1,4 +1,5 @@
 import { pageUser } from '@/lib/auth';
+import { readAppearance } from '@/lib/appearance-store';
 import { agent } from '@/lib/control';
 import { getT } from '@/lib/i18n/server';
 import { certReady, tokenInEffect } from '@/lib/dns-providers';
@@ -117,6 +118,6 @@ export default async function SitesPage() {
   return (
     <SitesAdmin sites={cards} jobs={jobViews(jobs, t, f.ago)} legacyIngest={rep.ok && rep.data.legacyIngest === true} jobsRunning={jobsRep.ok && jobsRep.data.running} canEdit={canEdit} agentOk={rep.ok}
       managed={managed} acmeReady={acmeReady} wafTrial={engine === 'DetectionOnly'} certWarnDays={certWarnDays} botState={botState}
-      login={signIn ? { switchedOn: signIn.on && signIn.wanted, running: loginState(signIn) === 'running', addresses: loginAddresses(sites) } : null} notes={notes} />
+      login={signIn ? { switchedOn: signIn.on && signIn.wanted, running: loginState(signIn) === 'running', addresses: loginAddresses(sites) } : null} view={readAppearance(me.id).sites} notes={notes} />
   );
 }

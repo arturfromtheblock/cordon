@@ -16,13 +16,12 @@ const LIST_DIR = path.join(THREAT_DIR, 'lists');
 export const THREAT_FILE = path.join(THREAT_DIR, 'threat.conf');
 export const MAX_ENTRIES = 300000;    // all lists together
 const TIMEOUT_MS = 45000;
-export const INTERVALS = [1, 2, 4, 6, 12, 24, 48, 168];
 
 export interface ThreatList {
   id: number; name: string; url: string; interval_h: number; enabled: number; created_at: number;
   last_run: number | null; last_ok: number | null; last_error: string | null; entries: number; skipped: number;
 }
-export { PRESETS, type PresetId } from './threat-presets.ts';
+export { INTERVALS, PRESETS, type PresetId } from './threat-presets.ts';
 
 export function listThreatLists(): ThreatList[] {
   return all<ThreatList>('SELECT id, name, url, interval_h, enabled, created_at, last_run, last_ok, last_error, entries, skipped FROM threat_lists ORDER BY name')

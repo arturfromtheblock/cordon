@@ -7,7 +7,7 @@ export const enBackup = {
   'err.backup.agent': 'The control agent did not carry this out. Control › Services shows whether it is running.',
 
   'settings.tab.backup': 'Backup',
-  'settings.lead.backup': 'Settings, sites, users, rules and certificates as one encrypted file per night.',
+  'settings.lead.backup': 'The encrypted copy of the whole server, and the settings as a readable file to export and import.',
 
   'bak.title': 'Encrypted backup',
   'bak.lead': 'Every night Cordon writes one encrypted file into a folder on this server. A backup program or cloud sync should carry that folder to another place, so a copy survives if the server is lost. Only the private key opens the file.',

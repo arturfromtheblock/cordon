@@ -34,6 +34,7 @@ import { monitorSettings, monitorSettingsView } from '@/lib/settings-store';
 import { agent, backupStatus, updateStatus } from '@/lib/control';
 import { backupView } from '@/lib/backup';
 import { BackupSettings } from '@/components/BackupSettings';
+import { SettingsTransfer } from '@/components/SettingsTransfer';
 import { AGENT, call, type AcmeReport, type StackReport } from '@/lib/sites-client';
 import { SystemSettings } from '@/components/SystemSettings';
 import { LocalNetsSettings } from '@/components/LocalNetsSettings';
@@ -284,13 +285,17 @@ async function SystemTab(me: Me, T: T) {
   );
 }
 
-/** Encrypted backup (admins only; the API checks again). The private key never comes through here. */
+/** Encrypted backup, export and import of the settings (admins only; the API checks again). The private key never comes through here. */
 async function BackupTab(me: Me, T: T) {
   if (!me.perms.has('admin')) return null;
   const s = await backupStatus();
-  if (!s) return <section className="card"><h3>{T.t('bak.title')}</h3><p className="note">{T.t('bak.unavailable')}</p></section>;
   const channels = readConfig(setting).channels.filter((c) => c.enabled && c.events.includes('backup_overdue')).length;
-  return <BackupSettings v={backupView(s, T, Date.now())} channels={channels} />;
+  return (
+    <>
+      {s ? <BackupSettings v={backupView(s, T, Date.now())} channels={channels} /> : <section className="card"><h3>{T.t('bak.title')}</h3><p className="note">{T.t('bak.unavailable')}</p></section>}
+      <SettingsTransfer />
+    </>
+  );
 }
 
 /** Notifications: the list for everyone; channels and thresholds only for admins (the API checks again). Times and
