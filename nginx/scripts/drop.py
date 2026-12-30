@@ -47,10 +47,10 @@ def log(*a):
     print('[cordon-drop]', *a, flush=True)
 
 
-def read(path):
-    """text of a regular file; '' when it is missing. Links are not followed."""
+def read(path, links=False):
+    """text of a regular file; '' when it is missing. Links are not followed unless `links`."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | (0 if links else os.O_NOFOLLOW))
     except FileNotFoundError:
         return ''
     with os.fdopen(fd, encoding='utf-8', errors='replace') as f:
@@ -228,7 +228,7 @@ class Lists:
         self.keep = allowed(read(others[0]))
         self.keep |= {net(x) for x in read(others[1]).split()}
         # Docker's own resolver asks the real name servers from this network; it names them in a comment
-        self.keep |= {net(x) for x in re.findall(r'[0-9A-Fa-f.:]{3,}', read(others[2]))}
+        self.keep |= {net(x) for x in re.findall(r'[0-9A-Fa-f.:]{3,}', read(others[2], links=True))}  # a link on many systems
         self.keep.discard(None)
         out = plan(self.sets.values(), self.keep)
         if len(out) > MAX_ROUTES:
