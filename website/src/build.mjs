@@ -44,8 +44,9 @@ function page(t) {
     <div class="try">
       <p class="try-h" id="try-h">${t.try}</p>
       <div class="picks" role="group" aria-labelledby="try-h">${t.shots.map((s, i) => `<button type="button" data-i="${i}" aria-pressed="${i === 1}">${s.b}</button>`).join('')}</div>
-      <div class="out" id="out"><b class="code">${t.shots[1].code}</b><p><strong>${t.shots[1].t}.</strong> <span>${t.shots[1].d}</span></p></div>
+      <div class="out" id="out"><p class="req">${esc(t.shots[1].steps[0].q)}</p><b class="code">${t.shots[1].steps[0].code}</b><p class="res"><strong>${t.shots[1].steps[0].t}.</strong> <span>${t.shots[1].steps[0].d}</span></p></div>
     </div>
+    <ol class="chk" aria-hidden="true">${t.rings.map((x) => `<li><i></i><span>${x}</span><b></b></li>`).join('')}</ol>
   </div>
 </section>
 
@@ -82,6 +83,7 @@ function page(t) {
     <div class="dash-head"><h2 class="rv">${t.dashH}</h2><p class="big rv">${t.dashP}</p></div>
     <figure class="globe rv">${img('globe', 2400, 1052, t.globeAlt, ['globe-m', 1000, 734])}</figure>
     <div class="pair one"><div class="tx rv"><h3>${t.ipH}</h3><p>${t.ipP}</p></div><figure class="rv">${img('ip', 1680, 1270, t.ipAlt)}</figure></div>
+    <div class="pair rep"><div class="sheets"><figure class="rv">${img('report', 1240, 1754, t.repAlt[0])}</figure><figure class="rv">${img('abuse', 1240, 1754, t.repAlt[1])}</figure></div><div class="tx rv"><h3>${t.repH}</h3><p>${t.repP}</p></div></div>
     <div class="duo">
       <div><figure class="rv">${img('bans', 1626, 750, t.bansAlt)}</figure><div class="tx rv"><h3>${t.bansH}</h3><p>${t.bansP}</p></div></div>
       <div><figure class="rv">${img('firewall', 1500, 995, t.fwAlt, ['firewall-m', 1000, 1000])}</figure><div class="tx rv"><h3>${t.fwH}</h3><p>${t.fwP}</p></div></div>
@@ -137,6 +139,7 @@ sudo ./setup.sh
 
 <i>${t.code[2]}</i>
 sudo ./deploy.sh --rebuild</code></pre></div>
+    <div class="pair one"><div class="tx rv"><h3>${t.asH}</h3><p>${t.asP}</p></div><figure class="rv">${img('setup', 2400, 1316, t.asAlt, ['setup-m', 732, 1140])}</figure></div>
     <div class="inst-in">
       <div class="rv"><h3>${t.needH}</h3><ul>${t.need.map((x) => `<li>${x}</li>`).join('')}</ul></div>
       <div class="rv"><h3>${t.thenH}</h3><ol>${t.then.map((x) => `<li>${x}</li>`).join('')}</ol></div>
@@ -153,7 +156,7 @@ npm run demo</code></pre><p><a class="btn" href="${GH}#readme">${t.close}</a></p
     <div class="foot"><p>${t.foot}</p><p>${t.thanks}</p><nav>${t.links.map(([n, h]) => `<a href="${GH}${h}">${n}</a>`).join('')}<a href="${l === 'en' ? 'de/' : '../'}" lang="${t.other}">${t.otherName}</a></nav></div>
   </div>
 </footer>
-<script type="application/json" id="data">${JSON.stringify({ shots: t.shots, rings: t.rings, modes: t.modes }).replace(/</g, '\\u003c')}</script>
+<script type="application/json" id="data">${JSON.stringify({ shots: t.shots, modes: t.modes }).replace(/</g, '\\u003c')}</script>
 <script src="${a}site.js"></script>
 </body>
 </html>
