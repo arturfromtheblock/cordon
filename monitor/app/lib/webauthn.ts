@@ -44,6 +44,8 @@ export async function saveChallenge(kind: 'reg' | 'auth', challenge: string, use
   // A full sign-in pool makes room (the largest holder loses its oldest) instead of refusing everybody.
   if (kind === 'auth') authPool.makeRoom(db());
   else {
+    // one open registration per person: starting again replaces the last one, so nobody fills the pool for the others
+    run('DELETE FROM webauthn_challenges WHERE kind = ? AND user_id IS ?', kind, userId);
     const open = get<{ n: number }>('SELECT COUNT(*) AS n FROM webauthn_challenges WHERE kind = ?', kind)!.n;
     if (open > 500) throw new Error('Too many sign-in attempts at the moment – please wait a few minutes');
   }

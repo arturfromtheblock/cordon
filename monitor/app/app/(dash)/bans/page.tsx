@@ -45,6 +45,7 @@ export default async function Bans({ searchParams }: { searchParams: Promise<Rec
   const n = f.n;
   const canBan = me.perms.has('bans');
   const canRules = me.perms.has('ban_rules');
+  const canLog = me.perms.has('action_log'); // who changed something is part of the action log
   const sp = firstParams(await searchParams);
   // four main tabs (?tab=logs / ?tab=rules / ?tab=agents); the type filter belongs to the bans tab
   const tab = pickTab(sp.tab, TABS);
@@ -173,7 +174,7 @@ export default async function Bans({ searchParams }: { searchParams: Promise<Rec
           </div>
           {canRules ? (
             <BanPolicyForm initial={pol.policy} defaults={DEFAULT_POLICY} jails={jailInfo(t)} custom={pol.custom}
-              savedNote={pol.savedAt ? (pol.by ? t('bans.changedBy', { when: f.when(Date.parse(pol.savedAt)), by: pol.by }) : t('bans.changed', { when: f.when(Date.parse(pol.savedAt)) })) : null} />
+              savedNote={pol.savedAt ? (pol.by && canLog ? t('bans.changedBy', { when: f.when(Date.parse(pol.savedAt)), by: pol.by }) : t('bans.changed', { when: f.when(Date.parse(pol.savedAt)) })) : null} />
           ) : (
             <section className="card">
               <p className="muted">{stagesLine}</p>
@@ -199,7 +200,7 @@ export default async function Bans({ searchParams }: { searchParams: Promise<Rec
                   rows={uaPage.rows.map((r) => {
                     const at = r.at ? Date.parse(r.at) : NaN;
                     return { text: r.text, action: r.action, note: r.note, hits: n(uaHits.byRule.get(r.text.toLowerCase()) ?? 0),
-                      added: [r.by, Number.isNaN(at) ? '' : f.day(at)].filter(Boolean).join(' · ') || '–' };
+                      added: [canLog ? r.by : '', Number.isNaN(at) ? '' : f.day(at)].filter(Boolean).join(' · ') || '–' };
                   })} />
                 <p className="card-foot">{t('uar.foot')}</p>
                 {canRules ? null : <p className="note">{t('bans.noRole')}</p>}
@@ -224,7 +225,7 @@ export default async function Bans({ searchParams }: { searchParams: Promise<Rec
                   rows={bpPage.rows.map((r) => {
                     const at = r.at ? Date.parse(r.at) : NaN;
                     return { path: r.path, note: r.note, hits: n(bpHits.byRule.get(r.path.toLowerCase()) ?? 0),
-                      added: [r.by, Number.isNaN(at) ? '' : f.day(at)].filter(Boolean).join(' · ') || '–' };
+                      added: [canLog ? r.by : '', Number.isNaN(at) ? '' : f.day(at)].filter(Boolean).join(' · ') || '–' };
                   })} />
                 {bpHits.partial ? <p className="note">{t('bp.hitsPartial')}</p> : null}
                 <p className="card-foot">{t('bp.foot')}</p>
@@ -235,8 +236,8 @@ export default async function Bans({ searchParams }: { searchParams: Promise<Rec
         </>
       ) : null}
 
-      {tab === DETECT_TAB ? <DetectionTab canEdit={canRules} /> : null}
-      {tab === PROTECT_TAB ? <ProtectTab canEdit={canRules} /> : null}
+      {tab === DETECT_TAB ? <DetectionTab canEdit={canRules} canLog={canLog} /> : null}
+      {tab === PROTECT_TAB ? <ProtectTab canEdit={canRules} canLog={canLog} /> : null}
     </>
   );
 }

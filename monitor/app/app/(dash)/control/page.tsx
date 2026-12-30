@@ -74,6 +74,8 @@ export default async function Control({ searchParams }: { searchParams: Promise<
     };
   }
   const mode = readMode();
+  // who and why come from the action log, which needs its own permission
+  if (!me.perms.has('action_log')) { mode.by = null; mode.reason = null; }
   const sp = firstParams(await searchParams);
   // the action log needs its own permission (lib/permissions.ts): without it nothing is read and the card is left out
   const canLog = me.perms.has('action_log');

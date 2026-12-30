@@ -12,7 +12,11 @@ export function banCandidate(path: string): string | null {
 
 /** a WAF hit whose match lies in the requested path itself (config.json, .env …), not in a parameter, cookie, header or
  *  the method: there the path may well be an ordinary page somebody attacked. Only the first kind is offered in one go. */
-export const pathHit = (data: string | null): boolean => /^REQUEST_(?:FILENAME|BASENAME|URI|URI_RAW|LINE)$/.test(/\bfound within ([A-Z_]+)/.exec(data ?? '')?.[1] ?? '');
+export const pathHit = (data: string | null): boolean => {
+  // the text in front of "found within" is the visitor's own: with a second one in it nobody can tell which is ModSecurity's
+  const all = [...(data ?? '').matchAll(/\bfound within ([A-Z_]*)/g)];
+  return all.length > 0 && all.every((m) => /^REQUEST_(?:FILENAME|BASENAME|URI|URI_RAW|LINE)$/.test(m[1]));
+};
 /** the same question for a tried path: not found or closed without an answer, and nothing passed along */
 export const pathProbe = (uri: string, status: number): boolean => (status === 404 || status === 444) && !uri.includes('?');
 

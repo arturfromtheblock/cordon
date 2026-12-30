@@ -15,7 +15,8 @@
 #
 # Encryption keeps others from reading a backup; it does not prove who made it. Whoever knows the public key and may write
 # into the folder with the backups can put a file of their own there. Restore only files from a place you trust. Parts that
-# could run commands as root (docker-compose.override.yml, unusual lines in .env) are listed and need a "yes".
+# could run commands as root (docker-compose.override.yml, unusual lines or names in .env, commands for acme.sh or Fail2Ban,
+# another key for later backups) are listed and need a "yes".
 # ─────────────────────────────────────────────────────────────
 set -eu
 FROM=$(pwd)
@@ -97,13 +98,14 @@ echo "Decrypting …"
 # the key travels as the first line of standard input: not an argument, not a variable, not a file on this server
 rc=0
 { printf '%s\n' "$KEY"; cat -- "$FILE"; } | docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --tmpfs /tmp --entrypoint sh "$AGENT_IMAGE" -c 'umask 077; t=${CORDON_TMP:-/tmp}; IFS= read -r k; printf "%s\n" "$k" > "$t/key"; age -d -i "$t/key"' \
+  --tmpfs /tmp --entrypoint sh "$AGENT_IMAGE" -c 'umask 077; t=${CORDON_TMP:-/tmp}; IFS= read -r k; printf "%s\n" "$k" > "$t/key"; age -d -i "$t/key" && echo "pub $(age-keygen -y "$t/key" 2>/dev/null)" >&2' \
   > "$W/all.tar" 2>"$W/said" || rc=$?
 KEY=
 if [ "$rc" != 0 ] || [ ! -s "$W/all.tar" ]; then
   if grep -qi 'no identity matched' "$W/said"; then die "This key does not belong to this backup."; fi
   die "The backup could not be decrypted – the file is damaged or incomplete."
 fi
+PUB=$(sed -n 's/^pub //p' "$W/said" | head -n 1)   # the public key that belongs to the private key just typed
 mkdir "$W/in"
 tar -C "$W/in" -xpf "$W/all.tar" --numeric-owner || die "The backup could not be unpacked."
 rm -f "${W:?}/all.tar"
@@ -117,6 +119,10 @@ case /$PAGES/ in
   //) ;;
   //*|*/../*|*/./*|/data/*|/monitor/*|/fail2ban/*|/nginx/*|/.git/*) die "The backup names an unexpected folder ($PAGES)." ;;
 esac
+# a folder of the operator's own: never a file, and never something this copy of Cordon brings along (setup.sh, modsecurity …)
+if [ -n "$PAGES" ] && { [ ! -d "$W/in/$PAGES" ] || [ -L "$W/in/$PAGES" ] || { [ "$CHECK" != 1 ] && { [ -e "$PAGES" ] || [ -L "$PAGES" ]; }; }; }; then
+  die "The backup names an unexpected folder ($PAGES)."
+fi
 # only the paths backup.sh collects, only files and folders: whoever knows the public key could have made this file
 known() {
   case $1 in
@@ -173,16 +179,49 @@ odd() { # FILE → the lines that are more than NAME=value
   awk -v q="'" 'BEGIN { v = "(" q "[^" q "]*" q "|\"[^\"$`\\\\]*\"|[^][:space:]\"$`\\\\;&|<>()#" q "]*)" }
     /^[ \t\r]*(#.*)?$/ { next } $0 !~ ("^[A-Za-z_][A-Za-z0-9_]*=" v "[ \t\r]*([ \t]#.*)?$") { printf "%s ", NR }' "$1"
 }
+# names no version of Cordon writes (PATH, LD_PRELOAD, DOCKER_HOST …), and those that decide which files Compose reads or
+# where root writes, unless they have the value setup.sh gives them
+foreign() { # FILE EXAMPLE → the names
+  awk -v ex="$2" 'BEGIN { while ((getline l < ex) > 0) if (match(l, /^#? ?[A-Z][A-Z0-9_]*=/)) { k = substr(l, 1, RLENGTH - 1); sub(/^#? ?/, "", k); ok[k] = 1 }
+      ok["COMPOSE_FILE"] = 1 }
+    match($0, /^[A-Za-z_][A-Za-z0-9_]*=/) { k = substr($0, 1, RLENGTH - 1); v = substr($0, RLENGTH + 1); sub(/[ \t\r]+(#.*)?$/, "", v); gsub(/^["\047]|["\047]$/, "", v)
+      if (!(k in ok) || (k == "COMPOSE_FILE" && v != "" && v != "docker-compose.yml" && v != "docker-compose.yml:docker-compose.hosted.yml") ||
+          (k == "CORDON_DATA_DIR" && v != "" && v != "../data") || (k == "PAGES_DIR" && v ~ /^\/|(^|\/)\.\.(\/|$)/)) printf "%s ", k }' "$1"
+}
+# acme.sh reads its .conf files as shell text and runs the commands named in them, in the certificate container
+acme() { # → the files that hold more than Cordon writes
+  find "$W/in/data/acme" -type f \( -name '*.conf' -o -name '*.sh' \) 2>/dev/null | sort | while IFS= read -r f; do
+    r=$(awk -F= '/^Le_ReloadCmd=/ { gsub(/^[^=]*=|\047|__ACME_BASE64__(START|END)_/, ""); print }' "$f" | base64 -d 2>/dev/null | tr '\n' ' ')
+    case $f in *.sh) ;; *) if [ -z "$(odd "$f")" ] && ! grep -Eq "^Le_(Pre|Post|Renew)Hook=['\"]?[^'\"]" "$f" && printf '%s\n' "$r" | awk '{ gsub(/;|&&|\|\|/, " ")
+      for (i = 1; i <= NF; i++) if ($i !~ /^(chmod|chown|-h|for|f|in|do|done|if|then|fi|echo|exit|\[|\]|!|-L|-f|"?\$f"?|[0-9:]+|\/(certs|sitecerts)\/[A-Za-z0-9._\/-]+|is|not|a|plain|file")$/) exit 1 }'; then continue; fi ;; esac
+    printf '%s\n' "${f#"$W/in/"}" | tr -cd '[:print:]\n'
+  done
+}
 RISK=
 for p in docker-compose.override.yml monitor/docker-compose.override.yml; do [ ! -f "$W/in/$p" ] || RISK="$RISK
   $p"; done
 for p in .env monitor/.env; do
   l=$(odd "$W/in/$p"); [ -z "$l" ] || RISK="$RISK
   $p, line $l"
+  l=$(foreign "$W/in/$p" "${p%.env}.env.example"); [ -z "$l" ] || RISK="$RISK
+  $p: $l"
 done
+l=$(acme | sed 's/^/  /'); [ -z "$l" ] || RISK="$RISK
+$l"
+# Cordon's own jail files hold numbers and addresses only; Fail2Ban also runs commands named in such a file
+for f in "$W/in/fail2ban/jail.d"/*.local; do
+  [ -f "$f" ] && grep -Eiq '^[[:space:]]*([a-z_.]*(action|command)[a-z_.]*|before|after)[[:space:]]*[=:]' "$f" || continue
+  RISK="$RISK
+  fail2ban/jail.d/$(basename "$f" | tr -cd '[:print:]')"
+done
+# later backups are encrypted for the key in this file: it has to be the one that just opened this backup
+if [ -f "$W/in/data/agent/backup.env" ] && [ "$(sed -n 's/^RECIPIENT=//p' "$W/in/data/agent/backup.env" | sort -u)" != "$PUB" ]; then
+  RISK="$RISK
+  data/agent/backup.env: later backups would open with another key than this one"
+fi
 if [ -n "$RISK" ]; then
   echo
-  echo "These parts can run commands as root on this server:$RISK"
+  echo "These parts can run commands as root on this server or in its containers, or let others read its secrets:$RISK"
   echo "They are fine if they are your own. A backup does not prove who made it."
 fi
 

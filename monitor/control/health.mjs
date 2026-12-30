@@ -3,16 +3,13 @@
 // control/health.json, which the dashboard reads. Pure (no Docker, no timers) – server.mjs runs the probes and calls
 // writeHealth; the checks and the state machine live here so tests can load them.
 //
-// Probe tool: the nginx image (owasp/modsecurity-crs:nginx-alpine) ships BusyBox wget v1.37.0 (no curl). Flags, checked
-// against that image:
-//   -q       no progress output        -S   server answer on stderr ("  HTTP/1.1 200 OK", one block per hop)
-//   -T 5     5 s network timeout       -O /dev/null   body discarded
-// Observed: 200/404/500 print their status line; 4xx and 5xx make wget exit 1 ("server returned error"), so the status is
-// read from the output, not the exit code. BusyBox follows redirects: the 302 block is printed, then the target's. The first
-// status line counts – a redirect is an answer, whatever it leads to (it may be a host the edge cannot reach). A refused
-// connection ("can't connect"), an unknown name ("bad address") and a hanging listener ("download timed out" after 5 s)
-// print no status line and exit 1. The target comes from a validated site (host:port, healthPath) and is passed as one
-// element of an argument array, never through a shell.
+// Probe tool: curl, which the nginx image (owasp/modsecurity-crs:nginx-alpine) ships. Flags, checked against that image:
+//   -s   no progress output          -D - -o /dev/null   answer headers on stdout, body discarded
+//   -m 5 5 s for the whole request   -g --noproxy '*'    the address as it stands, never through a proxy
+// Redirects are not followed: a redirect is an answer, whatever it leads to, and the target must not be able to send the
+// probe to another address. The status is read from the output, not the exit code. A refused connection, an unknown name and
+// a hanging listener print no status line. The target comes from a validated site (host:port, healthPath) and is passed as
+// one element of an argument array, never through a shell.
 import fs from 'node:fs/promises';
 import { constants as FS } from 'node:fs';
 import path from 'node:path';
@@ -23,9 +20,8 @@ import { DASH_SOCKET } from './site-dashboard.mjs';
 /** failed probes in a row before a target counts as down */
 export const HEALTH_FAILS = 3;
 export const PROBE_TIMEOUT_S = 5;
-/** total deadline of one probe inside the container: wget's -T is per read, so a trickling answer or a redirect chain with a
- *  slow second hop could run on for ever. BusyBox `timeout -k 2 10 PROG` (checked in the image) sends TERM after 10 s and KILL 2 s
- *  later – no wget outlives its probe. */
+/** total deadline of one probe inside the container, should curl not keep to its own: BusyBox `timeout -k 2 10 PROG` (checked in
+ *  the image) sends TERM after 10 s and KILL 2 s later – nothing outlives its probe. */
 export const PROBE_DEADLINE_S = 10;
 export const PROBE_KILL_S = 2;
 /** at most this much of a probe's output is read: a target flooding its answer headers cannot grow the agent's memory; the
@@ -34,13 +30,13 @@ export const PROBE_MAX_BYTES = 64 * 1024;
 /** how long the agent waits for the exec call: longer than deadline + kill, so the in-container limit always strikes first */
 export const PROBE_EXEC_MS = 15000;
 
-/** wget argument list for one (checked) site; the URL is exactly http://<target><healthPath> */
+/** argument list for one (checked) site; the URL is exactly http://<target><healthPath> */
 export function probeArgs(site) {
   // a login address has no target: the sign-in service answers on a socket, which only curl can ask
   if (site.kind === 'login') return ['timeout', '-k', String(PROBE_KILL_S), String(PROBE_DEADLINE_S), 'curl', '-s', '-m', String(PROBE_TIMEOUT_S), '-D', '-', '-o', '/dev/null', '--unix-socket', LOGIN_SOCKET, 'http://login/api/health'];
   // the dashboard's own address: its front door answers on a socket too, for this name only
   if (site.kind === 'dashboard') return ['timeout', '-k', String(PROBE_KILL_S), String(PROBE_DEADLINE_S), 'curl', '-s', '-m', String(PROBE_TIMEOUT_S), '-D', '-', '-o', '/dev/null', '--unix-socket', DASH_SOCKET, `http://${site.domains[0]}/api/health`];
-  return ['timeout', '-k', String(PROBE_KILL_S), String(PROBE_DEADLINE_S), 'wget', '-q', '-S', '-T', String(PROBE_TIMEOUT_S), '-O', '/dev/null', `http://${site.upstream}${site.healthPath ?? '/'}`];
+  return ['timeout', '-k', String(PROBE_KILL_S), String(PROBE_DEADLINE_S), 'curl', '-s', '-g', '--noproxy', '*', '-A', 'Wget', '-m', String(PROBE_TIMEOUT_S), '-D', '-', '-o', '/dev/null', `http://${site.upstream}${site.healthPath ?? '/'}`];
 }
 
 const STATUS_LINE = /^\s*HTTP\/\d(?:\.\d)?\s+(\d{3})(?:\s|$)/m;

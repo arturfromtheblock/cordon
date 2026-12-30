@@ -135,7 +135,7 @@ server {
     # monitor/control/sites.mjs; one rule per line, quotes escaped for nginx). Several directives, split between rules
     # (never inside a chain): nginx reads a parameter into a buffer of 4096 bytes (modsecTokens, MODSEC_TOKEN_MAX)
     modsecurity_rules 'SecAction "id:11000,phase:1,pass,nolog,setvar:tx.cordon_site_waf=1"
-SecRule REQUEST_FILENAME "@rx (?:^/api/c/[^/]+/imports$|^/api/c/[^/]+/dsfinvk$|^/api/c/[^/]+/documents$|^/api/c/[^/]+/packages$|^/api/c/[^/]+/exports/inspect$|^/api/feedback/[^/]+/screens$|^/api/admin/company-import$)" "id:11001,phase:1,pass,nolog,ctl:requestBodyAccess=Off"
+SecRule REQUEST_FILENAME "@rx (?:\A/api/c/[^/]+/imports\z|\A/api/c/[^/]+/dsfinvk\z|\A/api/c/[^/]+/documents\z|\A/api/c/[^/]+/packages\z|\A/api/c/[^/]+/exports/inspect\z|\A/api/feedback/[^/]+/screens\z|\A/api/admin/company-import\z)" "id:11001,phase:1,pass,nolog,ctl:requestBodyAccess=Off"
 SecAction "id:11002,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=attack-sqli;REQUEST_COOKIES:better-auth.session_token,ctl:ruleRemoveTargetByTag=attack-sqli;REQUEST_COOKIES:__Secure-better-auth.session_token,ctl:ruleRemoveTargetByTag=attack-xss;REQUEST_COOKIES:better-auth.session_token,ctl:ruleRemoveTargetByTag=attack-xss;REQUEST_COOKIES:__Secure-better-auth.session_token,ctl:ruleRemoveTargetByTag=attack-protocol;REQUEST_COOKIES:better-auth.session_token,ctl:ruleRemoveTargetByTag=attack-protocol;REQUEST_COOKIES:__Secure-better-auth.session_token"
 SecRule REQUEST_FILENAME "@rx \A/(?:login/verify|api/auth/magic-link/verify)\z" "id:11003,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:token"
 SecAction "id:11004,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=OWASP_CRS;REQUEST_HEADERS:Next-Router-State-Tree,ctl:ruleRemoveTargetByTag=OWASP_CRS;REQUEST_HEADERS:Next-Router-Prefetch,ctl:ruleRemoveTargetByTag=OWASP_CRS;REQUEST_HEADERS:Next-Action,ctl:ruleRemoveTargetByTag=OWASP_CRS;REQUEST_HEADERS:Next-Url,ctl:ruleRemoveTargetByTag=OWASP_CRS;REQUEST_HEADERS:RSC,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:_rsc"
@@ -210,6 +210,8 @@ SecAction "id:11011,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=attack-rce;ARGS
     # certificates) – hidden whether INGEST_DOMAIN is set or not, as before v0.8.0
     location ~* "^/api(;[^/]*)?/health(/|;|$)" { return 404; }
     location ~* "^/api(;[^/]*)?/ingest(/|;|$)" { return 404; }
+    # … and the data files Next.js hands out for the same paths
+    location ~* "^/(_next/data/[^/]+/([a-z]{2,3}(-[a-z0-9]{2,8})*/)?api/health|api/_next/data/[^/]+/([a-z]{2,3}(-[a-z0-9]{2,8})*/)?health|_next/data/[^/]+/([a-z]{2,3}(-[a-z0-9]{2,8})*/)?api/ingest|api/_next/data/[^/]+/([a-z]{2,3}(-[a-z0-9]{2,8})*/)?ingest)(/|;|\.json|$)" { return 404; }
     # typical attack and probe paths → close right away, Fail2Ban counts them
     include /etc/nginx/cordon/block-probes.conf;
     # Next.js static files: long caching, no WAF, still rate limited

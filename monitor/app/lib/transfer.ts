@@ -138,12 +138,15 @@ export function diff(cur: Obj, next: Obj, lists: ListRules, path = ''): Change[]
   return out;
 }
 
+/** a path segment made of words and short numbers ("firehol_level1.netset", "how-to-2024"): no key */
+const plainName = (s: string) => s.length < 8 || (s.length < 64 && s.split(/[^A-Za-z0-9]+/).every((w) => /^(?:[A-Z]?[a-z]{0,19}|[A-Z]{1,12}|v?\d{1,8}|[a-z]{2,12}\d{1,3})$/.test(w)));
+
 /** true for an address that carries its own key: services for chat messages and lists put it into the path or the query */
 export function secretUrl(raw: string): boolean {
   let u: URL;
   try { u = new URL(raw); } catch { return true; }
-  return !!u.username || !!u.password || [...u.searchParams].some(([k, v]) => v !== '' && (v.length >= 16 || /key|token|secret|auth|pass|sig|code|user|id$/i.test(k)))
-    || u.pathname.split('/').some((s) => /[A-Za-z0-9_~+=-]{20,}/.test(s) && !/^[a-z]+(?:[-_][a-z0-9]+)*(?:\.[a-z]+)?$/.test(s));
+  return !!u.username || !!u.password || [...u.searchParams].some(([k, v]) => v !== '' && (!plainName(v) || /key|token|secret|auth|pass|sig|code|user|id$/i.test(k)))
+    || u.pathname.split('/').some((s) => !plainName(s));
 }
 
 /** what the exporting server had set and this one has not */

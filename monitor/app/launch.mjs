@@ -97,6 +97,8 @@ function proxy(req, res, proto, via = null, open = false) {
   headers['x-cordon-client-ip'] = via ? String(req.headers['x-real-ip'] ?? '') : clientIp(req);
   if (via) headers['x-cordon-via'] = via;
   headers['x-forwarded-proto'] = proto;
+  // a body whose length was not declared stays a body: without the framing its bytes would follow as the next request
+  if (req.headers['transfer-encoding'] !== undefined) { delete headers['content-length']; headers['transfer-encoding'] = 'chunked'; }
   const up = http.request({ host: '127.0.0.1', port: INTERNAL, method: req.method, path: req.url, headers }, (r) => {
     const out = { ...r.headers };
     for (const h of HOP) delete out[h];

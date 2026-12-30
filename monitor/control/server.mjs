@@ -34,7 +34,7 @@ import { HOOK_SCRIPT, SECURE_CMD, SYNC_SCRIPT, USE_CMD, dnsRefused, domainArgs, 
 import { checkLoginSites, createLogin, loginErr } from './login.mjs';
 import { loginAddresses } from './site-login.mjs';
 import { createDevices } from './devices.mjs';
-import { storedSites, checkSite, checkStack, checkStackMerged, checkStackValue, checkIngestToken, emailOk as emailRule, normHost, normUpstream, renderEnvAllow, renderIngest, renderSite, siteErr, stackKeyFits, STACK_KEYS } from './sites.mjs';
+import { storedSites, checkSite, checkStack, checkStackMerged, checkStackValue, checkIngestToken, emailOk as emailRule, forbiddenTarget, normHost, normUpstream, renderEnvAllow, renderIngest, renderSite, siteErr, stackKeyFits, STACK_KEYS } from './sites.mjs';
 
 const PORT = Number(process.env.PORT || 7070);
 const TOKEN = process.env.CONTROL_TOKEN || '';
@@ -524,7 +524,10 @@ async function syncDrop(p, sites, front = null) {
     }
     const nginx = await inspectContainer(NGINX);
     const f = front ?? await getFront(); // unreadable: nothing is dropped, rather than everybody behind the service
-    await writeAtomic(DROP_KEEP, keepList(sites, nginx?.HostConfig?.Dns, f.enabled ? frontNets(f) : []).join('\n') + '\n');
+    // targets given as a name: their addresses must stay reachable as well, whoever got them onto a list
+    const named = [...new Set((sites ?? []).filter((s) => s.enabled && s.upstream).map((s) => s.upstream))];
+    const ups = nginx?.State?.Running ? (await Promise.all(named.map(resolveInNginx))).flat() : [];
+    await writeAtomic(DROP_KEEP, keepList(sites, nginx?.HostConfig?.Dns, [...(f.enabled ? frontNets(f) : []), ...ups]).join('\n') + '\n');
     await writeAtomic(DROP_TXT, dropNow(p, sites, Date.now()) ? 'on\n' : 'off\n'); // a new file each time: its age is the sign of life
     if (!nginx?.State?.Running) { if (c) await remove(); dropState = { running: false, error: 'nginx' }; return; }
     const spec = dropSpec(nginx, await inspectContainer(F2B), process.env.APP_VERSION || 'dev');
@@ -2092,6 +2095,26 @@ async function sitesReport() {
 }
 const sameSite = (a, b) => JSON.stringify({ ...a, updated: null, updatedBy: null }) === JSON.stringify({ ...b, updated: null, updatedBy: null });
 
+/** the addresses of a target's name, as nginx finds them; [] for an address, an unknown name or without an answer */
+async function resolveInNginx(upstream) {
+  const host = upstream.slice(0, upstream.lastIndexOf(':'));
+  if (net.isIP(host)) return [];
+  const r = await exec(NGINX, ['timeout', '5', 'getent', 'ahosts', host], 8000).catch(() => null);
+  return r?.exitCode === 0 ? [...new Set(r.output.split('\n').map((l) => l.trim().split(/\s+/)[0]).filter((x) => net.isIP(x)))] : [];
+}
+/** Where a target name leads now, seen from nginx: never to the server itself, a link-local address (the metadata service of
+ *  a cloud) or a container of Cordon – normUpstream only sees the name. A name nobody knows yet is accepted (the application
+ *  may start later), and so is everything while nginx cannot be asked. */
+async function checkSiteTarget(upstream) {
+  const found = await resolveInNginx(upstream);
+  if (!found.length) return;
+  const own = new Set();
+  for (const n of [...SELF, ...CONTAINERS]) {
+    const c = await docker('GET', `/containers/${n}/json`, undefined, { timeout: 10000 }).catch(() => null);
+    for (const x of Object.values(c?.NetworkSettings?.Networks ?? {})) for (const ip of [x?.IPAddress, x?.GlobalIPv6Address]) if (ip) own.add(ip);
+  }
+  if (found.some((ip) => own.has(ip) || forbiddenTarget(ip))) throw siteErr('upstream', 'This target address is not allowed');
+}
 async function saveSite(raw, isNew, meta) {
   if (!isObj(raw)) throw siteErr('site', 'Site missing');
   const id = checkId(raw.id);
@@ -2109,6 +2132,7 @@ async function saveSite(raw, isNew, meta) {
   await loginGuard(list, checked);
   const i = idx >= 0 ? idx : checked.length - 1;
   // asking for a certificate nobody has would only lock everybody out of this address
+  if (checked[i].upstream) await checkSiteTarget(checked[i].upstream);
   if (checked[i].deviceCert && list[idx]?.deviceCert !== true && !(await devices.serials()).length) throw siteErr('deviceCert', 'Create a device certificate first');
   // the same settings again: keep the stored date and author, so nothing changes on disk
   if (idx >= 0) { try { const old = checkSite(list[idx], [], ctx); if (sameSite(old, checked[i])) checked[i] = { ...checked[i], updated: old.updated, updatedBy: old.updatedBy }; } catch {} }
@@ -2727,13 +2751,16 @@ async function setStack(values, meta, { switchLogin = false } = {}) {
 // reading, so a dashboard that somebody has taken over cannot fetch them by itself.
 const RELEASE_FILE = path.join(AGENT_DIR, 'secrets-open');
 const RELEASE_MS = 15 * 60000;
-async function releasedUntil() {
-  const m = /^(\d{10})\n?$/.exec(await readRegular(RELEASE_FILE).catch(() => null) ?? '');
+/** passkeys: [person, passkey] of the admins as root saw and confirmed them, and per person one entry ".…" that stands for
+ *  the password; the dashboard compares them with its own */
+async function release() {
+  const m = /^(\d{10})(?:\n((?:\d{1,12} (?:\.[0-9a-f]{16}|[A-Za-z0-9_-]{1,1400})\n)*))?$/.exec(await readRegular(RELEASE_FILE).catch(() => null) ?? '');
   const left = m ? Number(m[1]) * 1000 - Date.now() : 0;
-  return left > 0 && left <= RELEASE_MS + 5000 ? new Date(Number(m[1]) * 1000).toISOString() : null;
+  if (!(left > 0 && left <= RELEASE_MS + 5000)) return { until: null };
+  return { until: new Date(Number(m[1]) * 1000).toISOString(), passkeys: (m[2] ?? '').split('\n').filter(Boolean).map((l) => l.split(' ')).map(([u, k]) => [Number(u), k]) };
 }
 async function readSecrets(meta) {
-  if (!(await releasedUntil())) throw pubErr(403, 'Not released on the server');
+  if (!(await release()).until) throw pubErr(403, 'Not released on the server');
   const [dns, acme, pending, sites] = [await readDns(), envOf(await inspectContainer(ACME)), await readPending(), await sitesLenient(await siteCtx())];
   const ingest = {};
   for (const s of sites) {
@@ -2788,12 +2815,13 @@ async function addDevice(b, meta) {
   log(`device certificate created for "${r.device.name}"`, by(meta));
   return r;
 }
-/** off the list first: if nginx cannot be told now, the sync of the sites does it within a minute */
+/** off the list first: if nginx cannot be told now, the sync of the sites does it within a minute – also after a refusal,
+ *  which otherwise waits for a change: until it worked the device still gets in */
 async function removeDevice(b, meta) {
   const d = await devices.remove(b.serial);
   if (!d) throw pubErr(404, 'Unknown device');
   log(`device certificate of "${d.name}" removed`, by(meta));
-  await devicesFollow(meta);
+  try { await devicesFollow(meta); } catch (e) { sitesFailedHash = null; throw e; }
   return { removed: d.name };
 }
 
@@ -2853,7 +2881,7 @@ const SITE_ROUTES = {
   'GET /acme': () => getAcme(),
   'POST /acme': (b, m) => serial(() => setAcme(b, m)),
   'POST /acme/dns': (b, m) => serial(() => setDns(b, m)),
-  'GET /secrets': async () => ({ until: await releasedUntil() }),
+  'GET /secrets': release,
   'POST /secrets/read': (b, m) => serial(() => readSecrets(m)),
   'POST /acme/dns/remove': (b, m) => serial(() => removeDns(b.provider, m)),
   'GET /stack': () => getStack(),
@@ -2878,7 +2906,8 @@ const SITE_ROUTES = {
 };
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://x');
+  let url;
+  try { url = new URL(req.url, 'http://x'); } catch { return send(res, 400, { error: 'bad request' }); }
   if (req.method === 'GET' && url.pathname === '/health') return send(res, 200, { ok: true });
   if (!authorized(req)) return send(res, 401, { error: 'not authorized' });
   try {

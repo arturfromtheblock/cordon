@@ -20,22 +20,22 @@ test('probeArgs: target is exactly http://<target><healthPath>, no shell metacha
     const args = probeArgs(site);
     assert.ok(Array.isArray(args) && args.every((a) => typeof a === 'string'), c.name);
     assert.deepEqual(args.slice(0, 4), ['timeout', '-k', '2', '10'], c.name);
-    assert.deepEqual(args.slice(4, 11), ['wget', '-q', '-S', '-T', '5', '-O', '/dev/null'], c.name);
-    assert.equal(args.length, 12, c.name);
-    assert.equal(args[11], `http://${site.upstream}${site.healthPath}`, c.name);
-    assert.ok(!/[\s;&|`$<>()\\'"*?{}!#]/.test(args[11]), `${c.name}: ${args[11]}`);
+    // no -L: a redirect is an answer and is not followed
+    assert.deepEqual(args.slice(4, -1), ['curl', '-s', '-g', '--noproxy', '*', '-A', 'Wget', '-m', '5', '-D', '-', '-o', '/dev/null'], c.name);
+    assert.equal(args.at(-1), `http://${site.upstream}${site.healthPath}`, c.name);
+    assert.ok(!/[\s;&|`$<>()\\'"*?{}!#]/.test(args.at(-1)), `${c.name}: ${args.at(-1)}`);
     n++;
   }
   assert.ok(n > 40, `only ${n} valid fixture sites`);
 });
 
 test('probeArgs: custom health path and default', () => {
-  assert.equal(probeArgs(checkSite(build({ healthPath: '/api/health' })))[11], 'http://app:3000/api/health');
-  assert.equal(probeArgs(checkSite(build()))[11], 'http://app:3000/');
+  assert.equal(probeArgs(checkSite(build({ healthPath: '/api/health' }))).at(-1), 'http://app:3000/api/health');
+  assert.equal(probeArgs(checkSite(build())).at(-1), 'http://app:3000/');
 });
 
 const OUT = (...lines) => lines.map((l) => `  ${l}`).join('\n');
-test('parseProbe: the deadline killing wget (TERM 143, KILL 137) without a status is a failed probe', () => {
+test('parseProbe: the deadline killing the probe (TERM 143, KILL 137) without a status is a failed probe', () => {
   assert.deepEqual(parseProbe(143, '', 10000), { up: false, status: null, ms: 10000 });
   assert.deepEqual(parseProbe(137, OUT('Server: x'), 12000), { up: false, status: null, ms: 12000 });
 });

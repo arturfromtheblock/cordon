@@ -13,7 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { SCHEMA } from '../lib/db.ts';
 import { migrate } from '../lib/schema.ts';
 import { checkForward, clean, DEFAULT_FORWARD, frame, pathOnly, syslogLine, type ForwardConfig, type ForwardSource } from '../lib/forward.ts';
-import { backlog, clampCursors, readForward, readForwardState, rowLine, saveForward, writeForwardState } from '../lib/forward-store.ts';
+import { backlog, clampCursors, hearsLess, readForward, readForwardState, rowLine, saveForward, writeForwardState } from '../lib/forward-store.ts';
 import { sendLines, type SendResult } from '../lib/forward-send.ts';
 import { runForward } from '../lib/forward-run.ts';
 import { forwardFinding } from '../lib/notify/forward-rule.ts';
@@ -393,4 +393,10 @@ test('udp: one datagram per message, without a length in front; a closed port is
   assert.deepEqual(got, LINES);
   await new Promise<void>((r) => s.close(() => r()));
   assert.deepEqual(await sendLines(cfg({ transport: 'udp', port }), LINES, local), { ok: false, category: 'connection' });
+});
+
+test('last word: also when kinds are switched off and the receiver would not read about it', () => {
+  const all = { bans: true, waf: true, signins: true, actions: true };
+  const less = (a: Partial<typeof all>, b: Partial<typeof all>) => hearsLess(cfg({ kinds: { ...all, ...a } }), cfg({ kinds: { ...all, ...b } }));
+  assert.deepEqual([less({}, { actions: false }), less({ actions: false }, { actions: false, bans: false }), less({}, { bans: false }), less({ actions: false }, { actions: false }), less({ bans: false }, {})], [true, true, false, false, false]);
 });

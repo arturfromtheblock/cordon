@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { renderSite } from '../sites.mjs';
+import { dataBodies, renderSite } from '../sites.mjs';
 
 const FALLBACK = readFileSync(new URL('../../../nginx/templates-fallback/site-env.conf.template', import.meta.url), 'utf8');
 const ENTRYPOINT = readFileSync(new URL('../../../nginx/entrypoint/90-cordon.sh', import.meta.url), 'utf8');
@@ -72,7 +72,8 @@ test('env fallback: only ${DOMAIN} and ${UPSTREAM} as placeholders, /api/health 
   const vars = new Set([...FALLBACK.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map((m) => m[1]));
   assert.deepEqual([...vars].sort(), ['DOMAIN', 'UPSTREAM']);
   const hidden = parse(envRender({ domain: 'app.example.com', upstream: 'app:3000' })).find((x) => x.d === 'server').b.filter((x) => x.b && x.b.length === 1 && x.b[0].d === 'return 404');
-  assert.deepEqual(hidden.map((x) => x.d), ['location ~* "^/api(;[^/]*)?/health(/|;|$)"', 'location ~* "^/api(;[^/]*)?/ingest(/|;|$)"']);
+  const data = dataBodies('/api/health').concat(dataBodies('/api/ingest'));
+  assert.deepEqual(hidden.map((x) => x.d), ['location ~* "^/api(;[^/]*)?/health(/|;|$)"', 'location ~* "^/api(;[^/]*)?/ingest(/|;|$)"', `location ~* "^/(${data.join('|')})(/|;|\\.json|$)"`]);
   const re = /^\/api(;[^/]*)?\/ingest(\/|;|$)/i;
   for (const p of ['/api/ingest', '/API/ingest/v1/batches', '/Api/Ingest', '/api/ingest;x', '/api;x/ingest/v1']) assert.ok(re.test(p), p);
 });

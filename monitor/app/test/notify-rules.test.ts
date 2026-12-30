@@ -247,3 +247,9 @@ test('updateFinding: new base images, once per distinct set; a failed or missing
   assert.deepEqual(updateFinding(im({ nginx: 'new' }, { failedAt: iso(NOW) })), []);
   assert.deepEqual(updateFinding(im({ nginx: 'new' }, { checkedAt: null })), []);
 });
+
+test('modeFinding: with many switches the last ones are told', () => {
+  const d = freshDb();
+  for (let i = 0; i < 30; i++) d.prepare('INSERT INTO audit(ts, actor, action, target, ok) VALUES (?,?,?,?,1)').run(NOW + i, 'a@example.com', 'Mode: x', `m${i}`);
+  assert.deepEqual(modeFinding(d, NOW).map((f) => f.data.mode), Array.from({ length: 20 }, (_, i) => `m${i + 10}`));
+});

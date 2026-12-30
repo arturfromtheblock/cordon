@@ -10,9 +10,13 @@ import { savedLabel } from './local-nets-file.ts';
 import { monitorSettings } from './settings-store';
 import { isHosted } from './hosted.ts';
 import { isDemo } from './demo-flag.ts';
+import { capped } from './capped.ts';
 import { demoCountry } from './demo-data.ts';
 
 const FILE = path.join(DATA_DIR, 'geo', 'dbip-country-lite.mmdb');
+
+/** the download is about 4 MB, unpacked twice that: whatever answers there cannot fill the memory */
+const MAX_BYTES = 32 * 1024 * 1024;
 
 type G = { __cordonGeo?: Reader<CountryResponse> | null; __cordonGeoCache?: Map<string, string | null> };
 const g = globalThis as G;
@@ -60,7 +64,7 @@ export async function updateGeoDb(): Promise<void> {
       const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
       const res = await fetch(`https://download.db-ip.com/free/dbip-country-lite-${ym}.mmdb.gz`, { signal: AbortSignal.timeout(120000) });
       if (!res.ok) continue;
-      const buf = zlib.gunzipSync(Buffer.from(await res.arrayBuffer()));
+      const buf = zlib.gunzipSync(await capped(res, MAX_BYTES), { maxOutputLength: 4 * MAX_BYTES });
       new Reader<CountryResponse>(buf); // validate before replacing the old file
       fs.writeFileSync(`${FILE}.tmp`, buf);
       fs.renameSync(`${FILE}.tmp`, FILE);

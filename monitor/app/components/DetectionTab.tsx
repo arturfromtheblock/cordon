@@ -9,7 +9,8 @@ import { BOT_GROUPS } from '@/lib/detect-limits';
 import { readSitesFile } from '@/lib/sites-view';
 import { DetectAdmin, DetectReset } from './DetectAdmin';
 
-export async function DetectionTab({ canEdit }: { canEdit: boolean }) {
+/** canLog: who changed something is part of the action log, which needs its own permission */
+export async function DetectionTab({ canEdit, canLog }: { canEdit: boolean; canLog: boolean }) {
   const { t, f } = await getT();
   const v = await readDetect(agent);
   const head = <div className="page-head"><div><h2 style={{ fontSize: 20 }}>{t('dt.title')}</h2><p className="lead">{t('dt.lead')}</p></div></div>;
@@ -39,10 +40,10 @@ export async function DetectionTab({ canEdit }: { canEdit: boolean }) {
         names={set.decoyNames.map((name) => ({ name, hits: stats.names.get(name) ?? 0 }))} namesNote={namesNote}
         tripwires={set.tripwires.map((w) => {
           const hit = stats.wires.get(w.name);
-          return { name: w.name, note: w.note, used: hit ? t('dt.wire.used', { n: f.n(hit.n), when: f.when(hit.last) }) : null, added: [w.by, day(w.at)].filter(Boolean).join(' · ') };
+          return { name: w.name, note: w.note, used: hit ? t('dt.wire.used', { n: f.n(hit.n), when: f.when(hit.last) }) : null, added: [canLog ? w.by : '', day(w.at)].filter(Boolean).join(' · ') };
         })}
         watch={set.watch} watchNote={[t('dt.watch.count', { n: f.n(stats.watch) }), wafOff.length ? t('dt.watch.wafOff', { sites: list(wafOff) }) : ''].filter(Boolean).join(' · ')} />
-      {changed ? <p className="small faint">{v.updatedBy ? t('dt.changedBy', { when: changed, by: v.updatedBy }) : t('dt.changed', { when: changed })}</p> : null}
+      {changed ? <p className="small faint">{v.updatedBy && canLog ? t('dt.changedBy', { when: changed, by: v.updatedBy }) : t('dt.changed', { when: changed })}</p> : null}
       {canEdit ? null : <p className="note">{t('bans.noRole')}</p>}
     </>
   );

@@ -91,10 +91,13 @@ export async function checkImport(x: X, file: SettingsFile, sections: readonly S
   return { sections: out, unknown: Object.keys(file.sections).filter((k) => !sections.some((s) => s.id === k)).slice(0, 50).map((k) => line(k, 60)) };
 }
 
-/** for the export dialog: until when the secrets are released on the server */
-export async function releasedUntil(x: X): Promise<string | null> {
-  const r = await x.agent('GET', '/secrets', undefined, 15000), until = isObj(r.data) ? r.data.until : null;
-  return r.ok && typeof until === 'string' ? until : null;
+export interface Release { until: string; passkeys: [number, string][] }
+/** the release on the server: until when, and the admins' passkeys it was given for; null = not released */
+export async function readRelease(x: X): Promise<Release | null> {
+  const r = await x.agent('GET', '/secrets', undefined, 15000), d = isObj(r.data) ? r.data : {};
+  if (!r.ok || typeof d.until !== 'string') return null;
+  const list = Array.isArray(d.passkeys) ? d.passkeys : [];
+  return { until: d.until, passkeys: list.filter((p): p is [number, string] => Array.isArray(p) && typeof p[0] === 'number' && typeof p[1] === 'string') };
 }
 
 export interface ImportResult extends SectionView { problems: string[] }

@@ -7,7 +7,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { requireActiveAdmin } from './admin-rules.ts';
 import { RULE_DECOY_NAME, RULE_TRIPWIRE } from './detect-limits.ts';
 import { emailOk } from './email.ts';
-import { DEFAULT_FORWARD, checkForward, maskSegment, pathOnly, sourcesOf, type Entry, type ForwardConfig, type ForwardError, type ForwardKind, type ForwardSource } from './forward.ts';
+import { DEFAULT_FORWARD, FORWARD_KINDS, checkForward, maskSegment, pathOnly, sourcesOf, type Entry, type ForwardConfig, type ForwardError, type ForwardKind, type ForwardSource } from './forward.ts';
 import { immediate } from './tx.ts';
 
 const CONFIG_KEY = 'forward:config', STATE_KEY = 'forward:state';
@@ -44,6 +44,9 @@ export function readForwardState(d: DatabaseSync): ForwardState {
 export const writeForwardState = (d: DatabaseSync, s: ForwardState): void => { put(d, STATE_KEY, JSON.stringify(s)); };
 
 const maxId = (d: DatabaseSync, s: ForwardSource) => (d.prepare(`SELECT COALESCE(MAX(id), 0) AS n FROM ${TABLE[s]}`).get() as { n: number }).n;
+
+/** something is no longer sent, and with the action log off the receiver does not read about it either */
+export const hearsLess = (a: ForwardConfig, b: ForwardConfig): boolean => !b.kinds.actions && FORWARD_KINDS.some((k) => a.kinds[k] && !b.kinds[k]);
 
 /** true when the lines go somewhere else than before */
 export const movedTarget = (a: ForwardConfig, b: ForwardConfig) => a.host !== b.host || a.port !== b.port || a.transport !== b.transport || a.ca !== b.ca;

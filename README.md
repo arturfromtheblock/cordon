@@ -385,7 +385,7 @@ settings:
 | Login paths | up to 10 prefixes with a strict rate limit for POST, PUT, PATCH and DELETE |
 | Failed sign-in | which answers to a POST, PUT, PATCH or DELETE on a login path count as a failed sign-in (400, 401, 403, 422; default 401 and 403). nginx marks them in the access log (`login=1`), Fail2Ban's jail `cordon-auth` bans on the mark – on every site |
 | Local network only | the site answers only addresses from the [local networks](#local-networks), the same ones lockdown and maintenance let through. Every other connection is closed without an answer (444), the allowlist included; webhook paths too. The certificate is issued via DNS-01 and stays valid. An ingest host of the site keeps its own access rules. Default off; the Sites list marks such a site `LAN only` |
-| Hidden paths | up to 20 prefixes that answer 404 from outside (e.g. `/api/health`) |
+| Hidden paths | up to 20 prefixes that answer 404 from outside (e.g. `/api/health`), for Next.js also the data files of these pages. Only these addresses: a page the application also serves under another one (`/index.php/…`, `/admin.json`, a Next.js server action called from an open page) has to be protected in the application or with the [sign-in](#sign-in-in-front-of-a-site) |
 | Health path | the path the once-a-minute target probe requests, default `/`. Any answer below 500 counts as reachable; no answer or 5xx counts as a failed probe, and the target is reported down after 3 in a row. Not part of the nginx configuration |
 | WAF exceptions | for this site only: bundles for Next.js and better-auth, parameters with free text (the command-injection rules skip them), paths whose request the WAF does not read. Rendered into the site's server block – nothing an application needs applies to the other sites |
 | Single exceptions | false positives taken out on the Firewall page ("Exclude" on a hit, permission `sites` and the password): one rule of the Core Rule Set stops checking one path of this site – only the parameter, cookie or header the hit names when there is one. Up to 30 per site, listed and removable in the site form. The blocking rules (949110, 959100) and the proxy's own rules cannot be excluded |
@@ -920,9 +920,10 @@ ruleset(name="cordon") { action(type="omfile" file="/var/log/cordon.log" templat
   again; banning, unbanning and threat lists do not.
 - A role can be set to "sign in only with a passkey" (Settings › Roles). The password then opens no session, not even a
   correct one, and the answer does not reveal which of the two was the case. A person of that role without a passkey signs
-  in once with the password and sees nothing but the dialog to create one. The last passkey of such a person cannot be
-  removed, and an admin can switch the rule on for their own role only from a session opened with a passkey. Way back in when
-  every passkey is lost: `sudo ./cordon.sh passkey-rule off` on the server.
+  in once with the password and sees nothing but the dialog to create one. A passkey for either address of the dashboard
+  counts: whoever has only the one for its own domain needs a password reset to get in under the usual address. The last
+  passkey of such a person cannot be removed, and an admin can switch the rule on for their own role only from a session
+  opened with a passkey. Way back in when every passkey is lost: `sudo ./cordon.sh passkey-rule off` on the server.
 - Updates are installed only from signed versions, see [Updating and rollback](#updating-and-rollback).
 - The WAF log holds no request headers and no bodies. Where a rule quotes what it matched, the values of cookies, sign-in headers,
   password and token fields are replaced before a hit is stored in the dashboard; the raw file in `data/logs` can hold such a quote
@@ -951,7 +952,7 @@ ruleset(name="cordon") { action(type="omfile" file="/var/log/cordon.log" templat
 - Log forwarding: only an admin can change it, with the password again. Text in log fields is chosen by attackers, so control characters and line
   breaks are removed, values are quoted and cut, and the length stands in front of each message: no content can forge a second
   entry (over UDP every entry is its own packet). The receiver's address is checked at every connection like that of a notification.
-- The target probe runs in the control agent: one `wget` with a fixed argument array inside the nginx container, built
+- The target probe runs in the control agent: one `curl` (redirects are not followed) with a fixed argument array inside the nginx container, built
   only from a validated site, no shell string. The agent has no new network, the dashboard no new route to the apps.
 - Headers that only the proxy may set (`X-Forwarded-*`, `X-Ingest-*`) are overwritten or cleared before a request
   reaches an app, so a client cannot forge them.
@@ -1190,6 +1191,10 @@ A complete export asks for more than any other action, and the server checks all
    sudo ./cordon.sh secrets
    ```
 
+   The command lists the admins with their passkeys and asks whether the list is right. The export works only for these
+   accounts, and only while passkeys and password are the ones of that moment: changing them in the dashboard takes no more than
+   the password. Whoever wants more than that switches on "sign in only with a passkey" for the role.
+
 Every complete export and every refused attempt is in the action log; an export also raises the notification "Access data exported",
 which does not wait for quiet hours.
 
@@ -1346,8 +1351,8 @@ Was Cordon tut:
   (`sudo ./backup.sh --approve`).
 - Einstellungen exportieren und importieren (Einstellungen › Backup): ohne Zugangsdaten als lesbare Datei, oder vollständig mit
   Passwörtern, Tokens und Schlüsseln und dann immer mit einem eigenen Passwort verschlüsselt. Der vollständige Export braucht
-  zusätzlich den Passkey, falls vorhanden, und eine Freigabe auf dem Server (`sudo ./cordon.sh secrets`). Der Import zeigt zuerst, was
-  sich ändert, und löscht nichts. Personen, Passkeys, Zertifikate der Sites und Bans enthält nur das verschlüsselte Backup.
+  zusätzlich den Passkey, falls vorhanden, und eine Freigabe auf dem Server (`sudo ./cordon.sh secrets`, dort
+  auch die Liste der Passkeys bestätigen). Der Import zeigt zuerst, was sich ändert, und löscht nichts. Personen, Passkeys, Zertifikate der Sites und Bans enthält nur das verschlüsselte Backup.
 
 ### Installation
 

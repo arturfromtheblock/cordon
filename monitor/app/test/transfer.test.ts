@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { makeT } from '../lib/i18n/index.ts';
 import { checkFile, checkLeft, diff, FILE_FORMAT, FILE_KIND, merge, same, secretUrl, stillMissing, type Obj, type SettingsFile } from '../lib/transfer.ts';
 import { openFile, sealFile } from '../lib/transfer-crypt.ts';
@@ -177,7 +177,8 @@ test('merge: known fields only, lists by their key, other entries stay, a refuse
 });
 test('addresses that carry a key are recognised, the suggested lists are not', () => {
   for (const p of PRESETS) assert.equal(secretUrl(p.url), false, p.url);
-  for (const u of ['https://hooks.example.com/services/T01/B02/abcdEFGH1234abcdEFGH1234', 'https://user:pw@example.com/', 'https://example.com/x?token=abc', 'https://example.com/list?k=0123456789abcdef01', 'not a url']) assert.equal(secretUrl(u), true, u);
+  for (const u of ['https://hooks.example.com/services/T01/B02/abcdEFGH1234abcdEFGH1234', 'https://user:pw@example.com/', 'https://example.com/x?token=abc', 'https://example.com/list?k=0123456789abcdef01', 'not a url',
+    'https://example.com/hook/a8f3Kd02', 'https://example.com/webhooks/9f8e7d6c5b4a', 'https://example.com/x?v=abcd1234']) assert.equal(secretUrl(u), true, u);
   for (const u of ['https://example.com/hook', 'https://example.com/cordon-alerts?format=text']) assert.equal(secretUrl(u), false, u);
 });
 
@@ -400,7 +401,18 @@ test('complete: whoever has a passkey needs it, and under another address the pa
   assert.equal(await ask({ challenge: 'x', user_id: 1 }, undefined), 'err.passkey.unknown');
   assert.equal(await ask({ challenge: 'x', user_id: 1 }, { id: 'other' }), 'err.passkey.unknown');
   assert.equal(await ask({ challenge: 'x', user_id: 1 }, { id: 'pk1', rawId: 'pk1', type: 'public-key', response: {} }), 'err.passkey.verify');
+  // the release names the passkeys root has seen: one more, one less or another one, and nothing is given out
+  const mark = `.${createHash('sha256').update('x').digest('hex').slice(0, 16)}`;
+  const same = (l: [number, string][]) => pc.samePasskeys(d, 1, [[1, mark], ...l]);
+  assert.deepEqual([pc.samePasskeys(d, 1, [[1, 'pk1']]), pc.samePasskeys(d, 1, [[1, '.0000000000000000'], [1, 'pk1']]), pc.samePasskeys(d, 77, [])], [false, false, false], 'another password, an account that is not listed');
+  assert.deepEqual([same([[1, 'pk1']]), same([[1, 'pk1'], [2, 'pk9']]), same([]), same([[2, 'pk1']]), same([[1, 'pk1'], [1, 'pk2']]), same([[1, 'pk2']])], [true, true, false, false, false, false]);
   d.prepare('DELETE FROM passkeys').run();
+  assert.deepEqual([same([]), same([[1, 'pk1']])], [true, false], 'removing the passkey does not leave the password alone');
+});
+test('release on the server: until when and for which passkeys; an answer without the list counts as none', async () => {
+  const rel = async (data: object, ok = true) => R.readRelease(mk(complete(), { agent: async () => ({ ok, status: 200, data }) as any }).x);
+  assert.deepEqual(await rel({ until: 'T', passkeys: [[1, 'a'], ['x', 'b'], 3] }), { until: 'T', passkeys: [[1, 'a']] });
+  assert.deepEqual([await rel({ until: 'T' }), await rel({ until: null }), await rel({ until: 'T' }, false)], [{ until: 'T', passkeys: [] }, null, null]);
 });
 test('complete: raises a notification, the readable export and a refused attempt do not', async () => {
   const { secretsFinding } = await import('../lib/notify/rules.ts'), d = dbm.db();

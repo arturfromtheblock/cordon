@@ -12,29 +12,38 @@ cd "$(dirname "$0")"
 L() { if [ "$LANG_UI" = de ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }   # English German
 
 if [ ! -f .env ]; then
-  cp .env.example .env
+  # secrets are written into it below: nobody else may read it, not even for a moment
+  (umask 077; cp .env.example .env)
+  chmod 600 .env
   echo "== .env created from .env.example – adjust MONITOR_* and ADMIN_EMAIL, then run setup.sh again"
   NEW_ENV=1
 fi
+# writes NAME=value into .env (the first line of that name, else at the end). The value never becomes an argument of a command:
+# every account of the server can read those while the command runs
+put() {
+  _new=$(umask 077; mktemp ./.env.XXXXXX); _done=0
+  while IFS= read -r _l || [ -n "$_l" ]; do
+    case $_l in "$1="*) [ "$_done" = 1 ] || printf '%s=%s\n' "$1" "$2"; _done=1 ;; *) printf '%s\n' "$_l" ;; esac
+  done < .env > "$_new"
+  [ "$_done" = 1 ] || printf '\n%s=%s\n' "$1" "$2" >> "$_new"
+  chmod 600 .env; cat "$_new" > .env; rm -f "$_new"   # in place: the owner stays
+}
 if ! grep -q '^CONTROL_TOKEN=..*' .env; then
   token=$(openssl rand -hex 32)
-  if grep -q '^CONTROL_TOKEN=' .env; then sed -i "s/^CONTROL_TOKEN=.*/CONTROL_TOKEN=${token}/" .env
-  else printf '\nCONTROL_TOKEN=%s\n' "$token" >> .env; fi
+  put CONTROL_TOKEN "$token"
   L "== key for the control agent generated" "== Schlüssel für den Control-Agent erzeugt"
 fi
 # key that seals stored secrets (SMTP password) – 32 random bytes, base64
 if ! grep -q '^MONITOR_SECRET=..*' .env; then
   secret=$(openssl rand -base64 32)
-  if grep -q '^MONITOR_SECRET=' .env; then sed -i "s|^MONITOR_SECRET=.*|MONITOR_SECRET=${secret}|" .env
-  else printf '\nMONITOR_SECRET=%s\n' "$secret" >> .env; fi
+  put MONITOR_SECRET "$secret"
   L "== key for stored secrets generated" "== Schlüssel für gespeicherte Geheimnisse erzeugt"
 fi
 # initial dashboard password: random per install (a known default would belong to whoever signs in first)
 cur=$(grep '^ADMIN_INITIAL_PASSWORD=' .env | cut -d= -f2-)
 if [ "${#cur}" -lt 16 ] || [ "$cur" = "123456" ]; then
   pw=$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-20)
-  if grep -q '^ADMIN_INITIAL_PASSWORD=' .env; then sed -i "s/^ADMIN_INITIAL_PASSWORD=.*/ADMIN_INITIAL_PASSWORD=${pw}/" .env
-  else printf '\nADMIN_INITIAL_PASSWORD=%s\n' "$pw" >> .env; fi
+  put ADMIN_INITIAL_PASSWORD "$pw"
   L "== initial dashboard password generated: ${pw}" "== Startpasswort des Dashboards erzeugt: ${pw}"
   L "   (only used when the user database is empty – you choose your own password at the first sign-in)" "   (gilt nur, solange es kein Konto gibt – bei der ersten Anmeldung wird ein eigenes Passwort gesetzt)"
 fi

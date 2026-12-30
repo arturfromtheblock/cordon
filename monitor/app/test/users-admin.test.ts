@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { migrate, ROLE_ADMIN, ROLE_OPERATOR, ROLE_VIEWER } from '../lib/schema.ts';
 import { SCHEMA } from '../lib/db.ts';
 import { createInvite, createReset, peekToken } from '../lib/tokens.ts';
+import { createAccessLink, peekAccessLink } from '../lib/access.ts';
 import { sessionIdOf } from '../lib/auth-db.ts';
 import {
   activity, AdminRuleError, disableUser, enableUser, isSessionPrefix, listInvites, listPeople, ownSessions, removeUser, sessionsOf,
@@ -405,4 +406,12 @@ test('adminSignOut needs an actor who is still an active admin; the own-account 
   assert.throws(() => adminSignOut(d, a, b), rule('not_admin'));
   assert.equal(n('SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?', b), 1);
   assert.throws(() => adminSignOut(d, a, b, 'not-a-prefix'), rule('not_found'));
+});
+
+test('locking a person ends their open passkey links too', () => {
+  const boss = addUser(d, 'boss@example.com', ROLE_ADMIN), ben = addUser(d, 'ben-link@example.com', ROLE_VIEWER);
+  const { token } = createAccessLink(d, { userId: ben, host: 'cordon.example.com' });
+  assert.ok(peekAccessLink(d, token, 'cordon.example.com'));
+  disableUser(d, boss, ben); enableUser(d, boss, ben);
+  assert.equal(peekAccessLink(d, token, 'cordon.example.com'), null);
 });

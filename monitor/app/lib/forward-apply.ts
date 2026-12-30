@@ -3,7 +3,7 @@
 import { audit } from './audit';
 import { db } from './db';
 import { FORWARD_KINDS, type ForwardConfig } from './forward';
-import { movedTarget, readForward, saveForward } from './forward-store';
+import { hearsLess, movedTarget, readForward, saveForward } from './forward-store';
 import { forwardNow, sendOne } from './forward-tick';
 
 export const SAVE = 'Log forwarding changed';
@@ -20,8 +20,9 @@ export function applyForward(u: { id: number; email: string }, config: ForwardCo
   saveForward(db(), u.id, config);
   const detail = changes(before, config);
   audit(u.email, SAVE, forwardTarget(config), null, true, detail);
-  // the last word to a receiver that hears nothing more: whoever switches this off cannot do it unnoticed
-  if (before.enabled && (!config.enabled || movedTarget(before, config))) {
+  // the last word to a receiver that hears nothing more, or no longer everything: whoever switches this off cannot do it unnoticed
+  // (with the action log still on, the entry above reaches it anyway)
+  if (before.enabled && (!config.enabled || hearsLess(before, config) || movedTarget(before, config))) {
     void sendOne(before, { sev: 4, msgid: 'ACTION', p: { actor: u.email, action: SAVE, result: 'ok', detail }, msg: `${SAVE} by ${u.email}: ${detail}` }).catch(() => { /* best effort */ });
   }
   if (config.enabled) void forwardNow();

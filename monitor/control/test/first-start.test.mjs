@@ -172,3 +172,14 @@ test('--defaults: LANG_UI for texts, errors and the dashboard; a wrong one stops
   const r = defaults({ LANG_UI: 'de' }); assert.equal(r.code, 0, r.out); assert.match(r.out, /Einrichtung fertig/); assert.match(read('monitor/.env'), /^LANG_UI=de$/m);
   assert.match(defaults({ LANG_UI: 'de' }).out, /\.env gibt es schon/);
 });
+
+test('setup.sh put: writes a value into .env in place, whatever is in it, readable for the owner only', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'cordon-put-'));
+  const fn = /^put\(\) \{[^]*?^\}/m.exec(fs.readFileSync(new URL('../../setup.sh', import.meta.url), 'utf8'))[0];
+  const file = path.join(d, '.env'); fs.writeFileSync(file, '# A=1\nA=old\nAB=keep \\n &\nA=twice\nlast=1', { mode: 0o644 });
+  const ino = fs.statSync(file).ino;
+  execFileSync('sh', ['-c', `set -e; ${fn}\nput A "$1"; put NEW "$1"`, 'sh', 'x/|&\\+=y'], { cwd: d });
+  assert.equal(fs.readFileSync(file, 'utf8'), '# A=1\nA=x/|&\\+=y\nAB=keep \\n &\nlast=1\n\nNEW=x/|&\\+=y\n');
+  assert.deepEqual([fs.statSync(file).mode & 0o777, fs.statSync(file).ino, fs.readdirSync(d)], [0o600, ino, ['.env']]);
+  fs.rmSync(d, { recursive: true });
+});

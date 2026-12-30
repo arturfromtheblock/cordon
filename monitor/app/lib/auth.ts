@@ -16,6 +16,8 @@ import { originOk } from './origin';
 import { passkeyCount, passwordSignInAllowed, sessionGate, type SignInMethod } from './passkey-rule';
 import { noteDashboardSignIn } from './signins';
 import { isLocale, localeKey } from './i18n';
+import { viaTunnel } from './hosted';
+import { isPrivate } from './ip-private';
 import { firstStart } from './setup-state';
 import { accountFailures, accountPaused, MAX_FAILS_ACCOUNT } from './login-limit';
 
@@ -86,7 +88,8 @@ export function tooManyFailures(email: string | null, ip = '-'): boolean {
   const since = Date.now() - FAIL_WINDOW_MS;
   const e = email === null ? { n: 0 } : get<{ n: number }>('SELECT COUNT(*) AS n FROM login_failures WHERE ts > ? AND email = ? AND ip = ?', since, email.trim().toLowerCase(), ip)!;
   const i = ip === '-' ? { n: 0 } : get<{ n: number }>('SELECT COUNT(*) AS n FROM login_failures WHERE ts > ? AND ip = ?', since, ip)!;
-  return e.n >= MAX_FAILS || i.n >= MAX_FAILS_IP || (email !== null && accountPaused(db(), email, ip));
+  // through a tunnel everybody has the same address: there only the limits per account count
+  return e.n >= MAX_FAILS || (i.n >= MAX_FAILS_IP && !(viaTunnel() && isPrivate(ip))) || (email !== null && accountPaused(db(), email, ip));
 }
 /** After a failed password sign-in: true once, when this failure paused the account (for the audit log) */
 export function accountJustPaused(email: string): boolean {

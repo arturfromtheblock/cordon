@@ -5,6 +5,7 @@ import { audit } from '@/lib/audit';
 import { all, db } from '@/lib/db';
 import { getT } from '@/lib/i18n/server';
 import { addPasskey, removePasskey } from '@/lib/passkey-rule';
+import { signOutOthers } from '@/lib/users-admin';
 import { passkeyConfig, saveChallenge, takeChallenge, userHandle } from '@/lib/webauthn';
 
 const bad = (error: string, status = 400) => Response.json({ error }, { status });
@@ -68,6 +69,8 @@ export async function DELETE(req: Request) {
   const r = removePasskey(db(), u.id, typeof b.id === 'string' ? b.id : '');
   if (r === 'not_found') return bad(t('err.passkey.notFound'), 404);
   if (r === 'last') { audit(u.email, 'Passkey removed', null, null, false, 'last passkey, the role needs one'); return bad(t('err.passkey.last'), 409); }
+  // a passkey is removed when its device is gone: whoever signed in with it is out too, only this session stays
+  signOutOthers(db(), u.id, await currentSessionId());
   audit(u.email, 'Passkey removed', null, null, true);
   return Response.json({ ok: true });
 }

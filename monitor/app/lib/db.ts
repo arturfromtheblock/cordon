@@ -191,7 +191,9 @@ const g = globalThis as G;
 export function db(): DatabaseSync {
   if (g.__cordonDb) return g.__cordonDb;
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  const d = new DatabaseSync(path.join(DATA_DIR, 'monitor.db'));
+  const file = path.join(DATA_DIR, 'monitor.db'), d = new DatabaseSync(file);
+  // password hashes and the request log: for nobody else on the server (SQLite gives its side files the same mode)
+  for (const f of [file, `${file}-wal`, `${file}-shm`]) try { fs.chmodSync(f, 0o600); } catch { /* not there, or a file system without modes */ }
   d.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   d.exec(SCHEMA);
   migrate(d);

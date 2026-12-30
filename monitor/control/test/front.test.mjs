@@ -49,11 +49,11 @@ test('http part: header and networks per service, scripts of other customers onl
   const sites = [site({ domains: ['app.example.com', 'www.example.net'] }), site({ id: 'old', enabled: false, domains: ['old.example.org'] })];
   const cf = F.renderFront({ ...F.defaultFront(), enabled: true }, sites);
   assert.ok(cf.includes('real_ip_header CF-Connecting-IP;') && cf.includes('set_real_ip_from 2a06:98c0::/29;'));
-  assert.ok(cf.includes('"1:00:example.com" 0;') && cf.includes('"1:00:www.example.net" 0;') && !cf.includes('example.org') && !cf.includes('"1:00:com"'));
+  assert.ok(cf.includes('"1:000:example.com" 0;') && cf.includes('"1:001:www.example.net" 0;') && !cf.includes('example.org') && !cf.includes('"1:000:com"'));
   // an address nobody has on the internet is refused also where no local networks are listed (rented server)
-  for (const c of [cf, F.renderFront({ ...F.defaultFront(), enabled: true, provider: 'other', nets: ['192.0.2.0/24'] }, [])]) assert.ok(/geo \$cordon_front_local \{\n {4}default 0;\n[^}]* 10\.0\.0\.0\/8 1;/.test(c) && c.includes('"~^1:(?:1.|01):" 1;'));
+  for (const c of [cf, F.renderFront({ ...F.defaultFront(), enabled: true, provider: 'other', nets: ['192.0.2.0/24'] }, [])]) assert.ok(/geo \$cordon_front_local \{\n {4}default 0;\n[^}]* 10\.0\.0\.0\/8 1;/.test(c) && c.includes('"~^1:(?:1..|01.|001):" 1;'));
   const other = F.renderFront({ ...F.defaultFront(), enabled: true, provider: 'other', header: 'X-Forwarded-For', nets: ['203.0.113.0/24'] }, sites);
-  assert.ok(other.includes('real_ip_header X-Forwarded-For;') && other.includes('real_ip_recursive on;') && !other.includes("1:00:example.com") && !other.includes('173.245'));
+  assert.ok(other.includes('real_ip_header X-Forwarded-For;') && other.includes('real_ip_recursive on;') && !other.includes("1:000:example.com") && !other.includes('173.245'));
 });
 
 test('early drop: the networks of the service are never dropped', () => {

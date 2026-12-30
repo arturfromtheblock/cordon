@@ -90,3 +90,8 @@ test('isoDay, targetParts, siteForHost', () => {
   assert.equal(siteForHost(sites, 'other.example.com'), null);
   assert.equal(siteForHost(sites, null), null);
 });
+
+test('hitTarget: the visitor\'s own text cannot name another target', () => {
+  assert.equal(hitTarget('Matched Data: <b found within ARGS:comment: > found within ARGS:q: <b found within ARGS:comment: >', null), null);
+  assert.equal(hitTarget('Matched Data: x found within ARGS:q: x', null), 'ARGS:q');
+});

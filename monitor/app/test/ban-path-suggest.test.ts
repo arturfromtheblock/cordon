@@ -65,3 +65,8 @@ test('in one go: only hits on the path itself and tried paths nobody answered', 
   assert.ok(pathProbe('/.DS_Store', 444) && pathProbe('/x.php', 404));
   for (const [u, s] of [['/download?file=x', 404], ['/orders/1', 403], ['/a', 200]] as const) assert.equal(pathProbe(u, s), false, u);
 });
+
+test('a hit whose text names a place itself decides nothing', () => {
+  assert.equal(pathHit('Matched Data: x found within REQUEST_URI: y found within ARGS:q: x'), false);
+  assert.equal(pathHit('Matched Data: .env found within REQUEST_FILENAME: /.env'), true);
+});

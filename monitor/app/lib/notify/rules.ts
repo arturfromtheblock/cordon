@@ -164,17 +164,18 @@ export function spikeFinding(d: DatabaseSync, t: Thresholds, now: number): Findi
   ];
 }
 
-/** mode_changed: successful mode switches in the audit table since sinceTs (oldest first, at most 20) */
+/** mode_changed: successful mode switches in the audit table since sinceTs (oldest first; with more than 20 the newest ones, the last switch is
+ *  the one in force) */
 export function modeFinding(d: DatabaseSync, sinceTs: number): Finding[] {
   const rows = d.prepare(`SELECT id, actor, target, reason FROM audit WHERE ts >= ? AND ok = 1 AND action LIKE '${MODE_ACTION_LIKE}'
-    ORDER BY ts, id LIMIT 20`).all(sinceTs) as { id: number; actor: string; target: string | null; reason: string | null }[];
+    ORDER BY ts DESC, id DESC LIMIT 20`).all(sinceTs).reverse() as { id: number; actor: string; target: string | null; reason: string | null }[];
   return rows.map((r) => ({ event: 'mode_changed' as const, subject: String(r.id), active: true,
     data: { mode: r.target ?? '', actor: r.actor, reason: r.reason ?? '' } }));
 }
 
 /** secrets_exported: complete exports of the settings since sinceTs, from the action log like mode_changed */
 export function secretsFinding(d: DatabaseSync, sinceTs: number): Finding[] {
-  const rows = d.prepare("SELECT id, ts, actor FROM audit WHERE ts >= ? AND ok = 1 AND action = 'Settings exported with access data' ORDER BY ts, id LIMIT 20").all(sinceTs) as { id: number; ts: number; actor: string }[];
+  const rows = d.prepare("SELECT id, ts, actor FROM audit WHERE ts >= ? AND ok = 1 AND action = 'Settings exported with access data' ORDER BY ts DESC, id DESC LIMIT 20").all(sinceTs).reverse() as { id: number; ts: number; actor: string }[];
   return rows.map((r) => ({ event: 'secrets_exported' as const, subject: String(r.id), active: true, data: { actor: r.actor, at: r.ts } }));
 }
 
@@ -231,8 +232,9 @@ export const TRIPWIRE_SLACK_MS = 5 * MIN;
  *  number of tries. Only configured names and known site ids get in, nothing of the request. A hit no current tripwire
  *  explains (removed since) has subject null and an empty name. */
 export function tripwireFindings(d: DatabaseSync, wires: readonly { name: string; note: string }[], sites: readonly SiteRef[], sinceTs: number): Finding[] {
-  const rows = d.prepare('SELECT ts, ip, uri, data, matched FROM waf WHERE rule_id = ? AND ts >= ? ORDER BY ts DESC, id DESC LIMIT 500')
-    .all(RULE_TRIPWIRE, sinceTs - TRIPWIRE_SLACK_MS) as { ts: number; ip: string; uri: string | null; data: string | null; matched: string | null }[];
+  const rows = d.prepare('SELECT ts, ip, uri, data, matched FROM waf WHERE rule_id = ? AND ts >= ? ORDER BY ts DESC, id DESC')
+    // all of them, one after the other: many tries at one name must not hide a try at another
+    .iterate(RULE_TRIPWIRE, sinceTs - TRIPWIRE_SLACK_MS) as Iterable<{ ts: number; ip: string; uri: string | null; data: string | null; matched: string | null }>;
   // the audit log line has no host name: the access log line of the same address, path and moment does
   const host = d.prepare('SELECT host FROM requests WHERE ip = ? AND ts BETWEEN ? AND ? AND uri IS ? LIMIT 1');
   const out = new Map<string | null, Finding>();

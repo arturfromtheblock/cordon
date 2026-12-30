@@ -9,6 +9,9 @@ const MAX_PATH = 200;
 /** the variable a hit was found in ("ARGS:q"), when it is one an exception can name; else null.
  *  `data`: "Matched Data: … found within ARGS:q: …"; `matched`: "… against variable `ARGS:q' (Value: …" */
 export function hitTarget(data: string | null, matched: string | null): string | null {
+  // the text in front of "found within" is the visitor's own: a name counts only when nothing in the line names another one
+  const all = data ? [...data.matchAll(/\bfound within ([A-Z_]+(?::[^:\s]+)?)/g)].map((x) => x[1]) : [];
+  if (new Set(all).size > 1) return null;
   const m = (data ? /\bfound within ([A-Z_]+:[^:\s]+):/.exec(data) : null) ?? (matched ? /against variable `([A-Z_]+:[^'\s]+)'/.exec(matched) : null);
   return m && WAF_TARGET_RE.test(m[1]) ? m[1] : null;
 }

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import {
-  checkSite, checkSites, checkStack, checkStackValue, ingestSuffix, pathRegex, renderEnvAllow, renderIngest, renderSite, STACK_KEYS, CORDON_LOG_FORMAT, LEGACY_WAF, SITE_WAF_MARK, wafRules, BASE_HEADERS, MAX_WAF_EXCEPTIONS, WAF_EXCEPTION_ID, WAF_RULE_RE, EXTRA_METHODS, METHODS_ID,
+  checkSite, forbiddenTarget, checkSites, checkStack, checkStackValue, ingestSuffix, pathRegex, renderEnvAllow, renderIngest, renderSite, STACK_KEYS, CORDON_LOG_FORMAT, LEGACY_WAF, SITE_WAF_MARK, wafRules, BASE_HEADERS, MAX_WAF_EXCEPTIONS, WAF_EXCEPTION_ID, WAF_RULE_RE, EXTRA_METHODS, METHODS_ID,
   MODSEC_TOKEN_MAX, RAW_BODY_MORE_ID, MAX_WAF_ARGS, MAX_WAF_PATHS, MAX_PATH, MAX_BOT_SKIP, MAX_HIDDEN_PATHS, MAX_AUTH_PATHS, MAX_SPECIAL, MAX_INGEST_PATHS, modsecTokens, ruleGroups,
 } from '../sites.mjs';
 
@@ -329,11 +329,12 @@ test('migrated main site renders the same directives as the v0.7.1 application s
   assert.equal(srvAll.b.filter((x) => x.d === 'access_log /var/log/nginx/cordon.access.log cordon_site_main').length, 1);
   assert.equal(srvAll.b.filter((x) => x.d === 'if ($cordon_uar_main = 1)').length, 1);
   for (const d of TRAP) assert.equal(srvAll.b.filter((x) => x.d === d).length, 1, d);
-  const rendered = all.filter((x) => x.d === 'server').map((srv) => ({ ...srv, b: srv.b.filter((x) => !x.d.startsWith('modsecurity_rules ') && x.d !== 'if ($cordon_uar_main = 1)' && !TRAP.includes(x.d))
+  const rendered = all.filter((x) => x.d === 'server').map((srv) => ({ ...srv, b: srv.b.filter((x) => !x.d.startsWith('modsecurity_rules ') && x.d !== 'if ($cordon_uar_main = 1)' && !TRAP.includes(x.d) && !x.d.includes('_next/data'))
     .map((x) => (x.d === 'access_log /var/log/nginx/cordon.access.log cordon_site_main' ? { d: 'access_log /var/log/nginx/cordon.access.log cordon' } : x))
     .map((x) => (x.d.startsWith('location ~* "^/(login|') ? { ...x, b: x.b.filter((y) => y.d !== mark.d) } : x)) }));
   // the site's rules may stand in several directives (nginx reads a parameter into 4096 bytes) – see the split tests
   assert.ok(srvAll.b.filter((x) => x.d.startsWith('modsecurity_rules ')).length >= 1);
+  assert.equal(srvAll.b.filter((x) => x.d.includes('_next/data')).length, 1); // hidden paths as data files, see their own test
   assert.ok(srvAll.b.find((x) => x.d.startsWith('location ~* "^/(login|')).b.some((y) => y.d === mark.d));
   assert.equal(rendered.length, 1);
   assert.equal(rendered[0].d, 'server');
@@ -528,7 +529,7 @@ test('wafRules: text parameters skip only the command-injection lists; raw-body 
   const [args] = wafRules(checkSite(build({ ...NO_WAF_X, wafTextArgs: ['term', 'user.name'] })));
   assert.equal(args, 'SecAction "id:11011,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=attack-rce;ARGS:term,ctl:ruleRemoveTargetByTag=attack-rce;ARGS:user.name"');
   const [body] = wafRules(checkSite(build({ ...NO_WAF_X, wafRawBodyPaths: ['/upload/*/raw', '/a.b'] })));
-  assert.equal(body, 'SecRule REQUEST_FILENAME "@rx (?:^/upload/[^/]+/raw$|^/a\\.b$)" "id:11001,phase:1,pass,nolog,ctl:requestBodyAccess=Off"');
+  assert.equal(body, 'SecRule REQUEST_FILENAME "@rx (?:\\A/upload/[^/]+/raw\\z|\\A/a\\.b\\z)" "id:11001,phase:1,pass,nolog,ctl:requestBodyAccess=Off"');
   const re = /^\/upload\/[^/]+\/raw$|^\/a\.b$/;
   for (const yes of ['/upload/7/raw', '/a.b']) assert.ok(re.test(yes), yes);
   for (const no of ['/upload/7/raw/x', '/upload//raw', '/x/upload/7/raw', '/axb']) assert.ok(!re.test(no), no);
@@ -687,9 +688,9 @@ const EXC = (x = {}) => ({ rule: '942100', path: '/api/c/*/notes', target: 'ARGS
 test('wafRules: one rule per exception – by target where there is one, else the rule on that path; ids from 11100', () => {
   const s = checkSite(build({ ...NO_WAF_X, wafExceptions: [EXC(), EXC({ rule: '920420', path: '/', target: null }), EXC({ target: 'REQUEST_COOKIES:sid', path: '/a.b' })] }));
   assert.deepEqual(wafRules(s), [
-    'SecRule REQUEST_FILENAME "@rx ^/api/c/[^/]+/notes$" "id:11100,phase:1,pass,nolog,ctl:ruleRemoveTargetById=942100;ARGS:q"',
-    'SecRule REQUEST_FILENAME "@rx ^/$" "id:11101,phase:1,pass,nolog,ctl:ruleRemoveById=920420"',
-    'SecRule REQUEST_FILENAME "@rx ^/a\\.b$" "id:11102,phase:1,pass,nolog,ctl:ruleRemoveTargetById=942100;REQUEST_COOKIES:sid"',
+    'SecRule REQUEST_FILENAME "@rx \\A/api/c/[^/]+/notes\\z" "id:11100,phase:1,pass,nolog,ctl:ruleRemoveTargetById=942100;ARGS:q"',
+    'SecRule REQUEST_FILENAME "@rx \\A/\\z" "id:11101,phase:1,pass,nolog,ctl:ruleRemoveById=920420"',
+    'SecRule REQUEST_FILENAME "@rx \\A/a\\.b\\z" "id:11102,phase:1,pass,nolog,ctl:ruleRemoveTargetById=942100;REQUEST_COOKIES:sid"',
   ]);
   // display fields never reach the file
   const withText = wafRules(checkSite(build({ ...NO_WAF_X, wafExceptions: [EXC({ msg: 'SQL Injection Attack', by: 'admin@example.com', at: '2026-11-11T09:00:00.000Z' })] })));
@@ -1041,7 +1042,7 @@ test('wafRules: long raw-body path lists go on in rules 11040…, each path in e
   assert.ok(rules.length > 1);
   assert.deepEqual(ids(rules), [11001, ...Array.from({ length: rules.length - 1 }, (_, i) => RAW_BODY_MORE_ID + i)]);
   const res = rules.map((r) => /"@rx \(\?:(.*)\)" "id:/.exec(r)[1]).join('|').split('|');
-  assert.deepEqual(res, paths.map((p) => pathRegex(p, true)));
+  assert.deepEqual(res, paths.map((p) => `\\A${pathRegex(p, true).slice(1, -1)}\\z`));
   for (const r of rules) assert.ok(r.endsWith(',phase:1,pass,nolog,ctl:requestBodyAccess=Off"'));
   // the most raw-body rules a site can have stay below the exception ids
   assert.ok(RAW_BODY_MORE_ID + MAX_WAF_PATHS - 2 < WAF_EXCEPTION_ID);
@@ -1054,4 +1055,19 @@ test('fallback template: the rules of a nextjs site saved before v0.11.0, split 
   const got = [...fb.matchAll(/^    modsecurity_rules ('(?:[^'\\]|\\[\s\S])*');$/gm)].map((m) => m[1]);
   assert.deepEqual(got, want);
   assert.ok(longestToken(fb) <= MODSEC_TOKEN_MAX);
+});
+
+test('hidden paths of a Next.js site: the data files of the same pages are hidden too, those of other pages are not', () => {
+  const conf = renderSite(checkSite(build({ profile: 'nextjs', hiddenPaths: ['/admin', '/app/internal/x', '/a/*/b'] })));
+  const res = [...conf.matchAll(/location ~\* "([^"]*_next\/data[^"]*)" \{ return 404; \}/g)].map((m) => new RegExp(m[1], 'i'));
+  const hit = (p) => res.some((r) => r.test(p));
+  for (const p of ['/_next/data/B1/admin.json', '/_next/data/B1/de/admin.json', '/_next/data/B1/en-US/ADMIN/users.json', '/_next/data/B1/admin/x.json', '/app/_next/data/B1/internal/x.json',
+    '/app/internal/_next/data/B1/x.json', '/_next/data/B1/app/internal/x.json', '/_next/data/B1/a/1/b.json']) assert.ok(hit(p), p);
+  for (const p of ['/_next/data/B1/administration.json', '/_next/data/B1/shop/admin.json', '/_next/data/B1/internal/x.json', '/_next/data/B1/x.json', '/_next/data/B1/a/b.json', '/_next/static/admin.json']) assert.ok(!hit(p), p);
+  assert.ok(!renderSite(checkSite(build({ profile: 'generic', hiddenPaths: ['/admin'] }))).includes('_next/data'));
+});
+
+test('forbiddenTarget: this host, link-local, multicast – also written as an IPv6 address', () => {
+  for (const ip of ['127.0.0.1', '0.0.0.0', '169.254.169.254', '224.0.0.1', '255.255.255.255', '::1', '::', 'fe80::1', 'ff02::1', '::ffff:169.254.169.254', '::ffff:7f00:1', 'fd00:ec2::254']) assert.ok(forbiddenTarget(ip), ip);
+  for (const ip of ['10.0.0.5', '172.18.0.3', '192.168.1.9', '198.51.100.4', '2001:db8::1', 'fd12::5']) assert.ok(!forbiddenTarget(ip), ip);
 });

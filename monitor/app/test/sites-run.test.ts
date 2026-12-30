@@ -483,3 +483,9 @@ test('system: local networks – checked, password, admin right now, change in t
   assert.deepEqual((await run({ nets: [] }, refused.deps)).json, { ok: false, error: en('nets.err.old') });
   assert.equal(refused.audits.at(-1)![4], false);
 });
+
+test('wafException: the dashboard\'s own site only for someone who may change it', async () => {
+  const m = mk({ sites: [{ ...validSite(), kind: 'dashboard' }] });
+  const r = await runSitesAction({ ...EXC }, U, m.deps);
+  assert.deepEqual([r.status, r.json.error, m.posts().length], [403, en('siteErr.dashElsewhere'), 0]);
+});

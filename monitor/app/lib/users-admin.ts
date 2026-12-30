@@ -56,7 +56,7 @@ export function setRole(d: DatabaseSync, actorId: number, userId: number, roleId
   });
 }
 
-/** Sets disabled_at (keeps an earlier one), ends all sessions, invalidates open reset links for the person and the
+/** Sets disabled_at (keeps an earlier one), ends all sessions, invalidates open reset and passkey links for the person and the
  *  invitation and reset links the person created */
 export function disableUser(d: DatabaseSync, actorId: number, userId: number, now: number = Date.now()): void {
   immediate(d, () => {
@@ -65,6 +65,7 @@ export function disableUser(d: DatabaseSync, actorId: number, userId: number, no
     d.prepare('UPDATE users SET disabled_at = COALESCE(disabled_at, ?), updated_at = ? WHERE id = ?').run(now, now, userId);
     d.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
     revokeResets(d, userId);
+    d.prepare('DELETE FROM access_links WHERE user_id = ?').run(userId);
     revokeIssuedBy(d, t.email);
   });
 }

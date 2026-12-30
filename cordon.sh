@@ -9,7 +9,8 @@
 #   sudo ./cordon.sh mode [normal|lockdown|maintenance]   show / set the operating mode (same as Cordon)
 #   sudo ./cordon.sh passkey-rule [off]  which roles may sign in only with a passkey / switch it off for all of them
 #                                        (way back into the dashboard when every passkey is lost)
-#   sudo ./cordon.sh secrets             releases one complete export of the settings with all access data (15 minutes)
+#   sudo ./cordon.sh secrets             shows the admins' passkeys and releases one complete export of the settings with all
+#                                        access data (15 minutes)
 #   sudo ./cordon.sh test                check the nginx configuration
 #   sudo ./cordon.sh logs                live nginx log
 # ─────────────────────────────────────────────────────────────
@@ -119,8 +120,33 @@ JS
   secrets)
     # read by the control agent (POST /secrets/read), which removes it after one reading. data/agent belongs to root alone
     [ -d data/agent ] && [ ! -L data/agent ] || { echo "data/agent is missing – run setup.sh first"; exit 1; }
+    # a password alone can add or remove passkeys in the dashboard. So the release names the ones that count: those shown
+    # here and confirmed now. Whoever's passkeys or password differ when the export is made gets nothing, nor does a new admin.
+    [ "$(docker inspect -f '{{.State.Running}}' cordon-monitor 2>/dev/null)" = "true" ] || { echo "The dashboard (cordon-monitor) is not running – start it first: cd monitor && docker compose up -d"; exit 1; }
+    keys=$(docker exec -i cordon-monitor node --no-warnings - <<'JS'
+const { DatabaseSync } = require('node:sqlite');
+const d = new DatabaseSync(`${process.env.DATA_DIR || '/data'}/monitor.db`, { readOnly: true });
+const mark = (s) => '.' + require('node:crypto').createHash('sha256').update(s).digest('hex').slice(0, 16);
+const plain = (s) => String(s ?? '').replace(/[^\p{L}\p{N}\p{P}\p{S} ]/gu, ' ').slice(0, 80);
+for (const u of d.prepare('SELECT id, email, pw_hash FROM users WHERE role_id = 1 AND disabled_at IS NULL ORDER BY email').all()) {
+  const list = d.prepare('SELECT id, name, created_at, rp FROM passkeys WHERE user_id = ? ORDER BY created_at').all(u.id);
+  console.log(`# ${plain(u.email)}${list.length ? '' : ': no passkey, the password is enough'}`);
+  console.log(`${u.id} ${mark(u.pw_hash)}`); // an account or a password that is newer than this list gets nothing either
+  for (const p of list) {
+    if (!/^[A-Za-z0-9_-]{1,1400}$/.test(p.id)) throw new Error('unexpected passkey id');
+    console.log(`#   passkey "${plain(p.name)}", added ${new Date(p.created_at).toISOString().slice(0, 16).replace('T', ' ')} UTC${p.rp ? `, for ${plain(p.rp)}` : ''}`);
+    console.log(`${u.id} ${p.id}`);
+  }
+}
+JS
+    ) || { echo "The passkeys of the admins could not be read – nothing released"; exit 1; }
+    echo "Admins and their passkeys:"
+    printf '%s\n' "$keys" | sed -n 's/^#/ /p'
+    printf 'Is this list right, with nothing added or missing? Type "yes" to release the export: '
+    read -r answer || answer=
+    [ "$answer" = yes ] || { echo "Not released."; exit 1; }
     new=$(umask 077; mktemp data/agent/.secrets-open.XXXXXX)
-    echo $(( $(date +%s) + 900 )) > "$new"
+    { echo $(( $(date +%s) + 900 )); printf '%s\n' "$keys" | grep -v '^#' || true; } > "$new"
     mv -f "$new" data/agent/secrets-open
     echo "Released for 15 minutes and one export: Settings › Backup › Export, \"Complete\"."
     ;;

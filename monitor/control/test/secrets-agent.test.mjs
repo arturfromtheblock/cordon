@@ -2,7 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -38,9 +40,21 @@ test('released by root for 15 minutes and one reading; nothing is logged', async
 
   // the real script writes the release
   fs.copyFileSync(new URL('../../../cordon.sh', import.meta.url), p('cordon.sh')); fs.writeFileSync(p('.env'), '');
-  execFileSync('sh', [p('cordon.sh'), 'secrets']);
+  // the script asks the dashboard's database who has which passkeys (docker: a stand-in that runs the command here)
+  fs.mkdirSync(p('bin')); fs.writeFileSync(p('bin/docker'), '#!/bin/sh\nif [ "$1" = inspect ]; then echo "${RUNS:-true}"; exit 0; fi\nshift 3; exec "$@"\n', { mode: 0o755 });
+  const db = new DatabaseSync(p('monitor.db'));
+  db.exec(`CREATE TABLE users(id INTEGER, email TEXT, role_id INTEGER, disabled_at INTEGER, pw_hash TEXT DEFAULT 'x'); CREATE TABLE passkeys(id TEXT, user_id INTEGER, name TEXT, created_at INTEGER, rp TEXT);
+    INSERT INTO users(id, email, role_id, disabled_at) VALUES (1, 'admin@example.com', 1, NULL), (2, 'two@example.com', 1, NULL), (3, 'gone@example.com', 1, 5), (4, 'viewer@example.com', 3, NULL);
+    INSERT INTO passkeys VALUES ('key-A_1', 1, 'Phone' || char(27) || '[2J', 1767225600000, NULL), ('key-B', 1, 'Laptop', 1767225600000, 'cordon.example.com'), ('key-C', 4, 'x', 1, NULL)`);
+  db.close();
+  const script = (input, env = {}) => spawnSync('sh', [p('cordon.sh'), 'secrets'], { input, encoding: 'utf8', env: { ...process.env, PATH: `${p('bin')}:${process.env.PATH}`, DATA_DIR: dir, ...env } });
+  for (const [input, env] of [['no\n'], [''], ['yes\n', { RUNS: 'false' }], ['yes\n', { DATA_DIR: p('nowhere') }]]) { assert.equal(script(input, env).status, 1); assert.ok(!fs.existsSync(file)); }
+  const said = script('yes\n'); assert.equal(said.status, 0, said.stderr);
+  assert.match(said.stdout, /admin@example\.com\n +passkey "Phone \[2J", added 2026-01-01 00:00 UTC\n +passkey "Laptop", .*for cordon\.example\.com\n +two@example\.com: no passkey/);
+  assert.doesNotMatch(said.stdout, /gone@|viewer@|key-/);
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-  assert.ok((await call('/secrets')).until);
+  const open = await call('/secrets'); assert.ok(open.until); const mark = `.${createHash('sha256').update('x').digest('hex').slice(0, 16)}`;
+  assert.deepEqual(open.passkeys, [[1, mark], [1, 'key-A_1'], [1, 'key-B'], [2, mark]]);
   const r = await call('/secrets/read', { by: 'admin@example.com' });
   assert.deepEqual([r.status, r.dns, r.desecToken, r.ingest], [200, { provider: 'ionos', access: ACCESS }, 'desec-value-0123456789', {}]);
   assert.deepEqual([(await call('/secrets/read', {})).status, (await call('/secrets')).until, fs.existsSync(file)], [403, null, false], 'once');

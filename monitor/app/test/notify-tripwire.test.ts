@@ -73,3 +73,11 @@ test('the message names tripwire, note and site, high priority, nothing of the r
   assert.equal(detailText({ event: 'tripwire_hit', subject: 'svc-4f9a2c7e' }, makeT('en').t, ctx), 'svc-4f9a2c7e');
   assert.equal(detailText({ event: 'tripwire_hit', subject: null }, makeT('en').t, ctx), '–');
 });
+
+test('many tries at one name do not hide a try at another', () => {
+  const { d } = fresh(), add = d.prepare('INSERT INTO waf(ts, ip, uri, rule_id, data) VALUES (?,?,?,?,?)');
+  add.run(NOW - 2000, '198.51.100.2', '/login', '12101', 'svc-4f9a2c7e');
+  for (let i = 0; i < 700; i++) add.run(NOW - 1000, '198.51.100.1', '/login', '12101', 'other-name-1');
+  const f = tripwireFindings(d, [{ name: 'svc-4f9a2c7e', note: '' }, { name: 'other-name-1', note: '' }], SITES, NOW - MIN);
+  assert.deepEqual(f.map((x) => [x.subject, x.data.count]).sort(), [['other-name-1', 700], ['svc-4f9a2c7e', 1]]);
+});

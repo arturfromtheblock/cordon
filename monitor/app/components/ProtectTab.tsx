@@ -11,7 +11,8 @@ import { busiestMinute, requestsLastMinute } from '@/lib/protect-traffic';
 import { readSitesFile } from '@/lib/sites-view';
 import { ProtectAdmin } from './ProtectAdmin';
 
-export async function ProtectTab({ canEdit }: { canEdit: boolean }) {
+/** canLog: who changed something is part of the action log, which needs its own permission */
+export async function ProtectTab({ canEdit, canLog }: { canEdit: boolean; canLog: boolean }) {
   const { t, f } = await getT();
   const now = Date.now();
   const [got, front] = await Promise.all([readProtect(agent, now), readFront(agent)]);
@@ -33,7 +34,7 @@ export async function ProtectTab({ canEdit }: { canEdit: boolean }) {
         attack={a ? {
           auto: a.auto,
           text: [a.until ? t('prot.mode.sinceUntil', { since: when(a.since), until: f.until(Date.parse(a.until)) }) : t('prot.mode.since', { since: when(a.since) }),
-            a.auto ? t('prot.mode.byAuto') : a.by ? t('prot.mode.by', { by: a.by }) : ''].filter(Boolean).join(' '),
+            a.auto ? t('prot.mode.byAuto') : a.by && canLog ? t('prot.mode.by', { by: a.by }) : ''].filter(Boolean).join(' '),
         } : null}
         traffic={[t('prot.auto.now', { n: f.n(requestsLastMinute(db(), now)) }), top ? t('prot.auto.busiest', { n: f.n(top.n), when: f.when(top.at) }) : t('prot.auto.none')].join(' ')}
         busiest={top?.n ?? 0} paused={v.set.auto && v.pausedUntil ? t('prot.auto.paused', { when: when(v.pausedUntil) }) : null}
@@ -43,7 +44,7 @@ export async function ProtectTab({ canEdit }: { canEdit: boolean }) {
         <p className="muted small dt-lead">{t('prot.limits.text')}</p>
         {typeof front !== 'string' && front.set.enabled ? <p className="note"><span>{t('front.protNote')} <Link href="/settings?tab=system#front-service">{t('front.protLink')}</Link></span></p> : null}
       </section>
-      {changed ? <p className="small faint">{v.updatedBy ? t('prot.changedBy', { when: changed, by: v.updatedBy }) : t('prot.changed', { when: changed })}</p> : null}
+      {changed ? <p className="small faint">{v.updatedBy && canLog ? t('prot.changedBy', { when: changed, by: v.updatedBy }) : t('prot.changed', { when: changed })}</p> : null}
       {canEdit ? null : <p className="note">{t('bans.noRole')}</p>}
     </>
   );

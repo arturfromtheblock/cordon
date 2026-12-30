@@ -23,7 +23,7 @@ const run = (script, args = [], o = {}) => { const r = spawnSync('sh', [path.joi
 const conf = (t = target, r = pub) => put('data/agent/backup.env', `RECIPIENT=${r}\nTARGET=${t}\nSINCE=2026-01-01T00:00:00Z\n`);
 const files = (d = target) => fs.readdirSync(d).sort();
 const state = (n) => { try { return JSON.parse(read('data/agent', n)); } catch { return null; } };
-const SCRIPTS = ['backup.sh', 'restore.sh', 'monitor/db-export.mjs', 'monitor/db-check.mjs', 'monitor/login-export.mjs', 'fail2ban/db-export.py', 'fail2ban/jail.d/cordon.local', 'monitor/control/backup-store.sh', 'monitor/control/Dockerfile'];
+const SCRIPTS = ['.env.example', 'monitor/.env.example', 'backup.sh', 'restore.sh', 'monitor/db-export.mjs', 'monitor/db-check.mjs', 'monitor/login-export.mjs', 'fail2ban/db-export.py', 'fail2ban/jail.d/cordon.local', 'monitor/control/backup-store.sh', 'monitor/control/Dockerfile'];
 const fresh = (name) => { const d = path.join(base, name); for (const f of SCRIPTS) { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.copyFileSync(path.join(ROOT, f), path.join(d, f)); } return d; };
 
 before(() => {
@@ -208,7 +208,7 @@ test('wrong key, damaged file, another file: refused with the reason, nothing ch
   const linked = fresh('linked'), l = run('restore.sh', [`${bad}.3`], { dir: linked, env: { FRESH: '1' }, input: `${key}\nyes\n` });
   assert.equal(l.code, 0, l.out); assert.equal(fs.readFileSync(path.join(linked, 'data/certs/a.pem'), 'utf8'), 'A');
   assert.ok(!fs.lstatSync(path.join(linked, 'data/certs/b.pem'), { throwIfNoEntry: false })?.isSymbolicLink());
-  assert.deepEqual(fs.readdirSync(dir).sort(), ['backup.sh', 'data', 'fail2ban', 'monitor', 'restore.sh']);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['.env.example', 'backup.sh', 'data', 'fail2ban', 'monitor', 'restore.sh']);
   assert.deepEqual(fs.readdirSync(path.join(dir, 'data/.cordon-work')), []);
 });
 
@@ -277,6 +277,45 @@ test('restore: .env lines that are more than a value, missing parts and odd text
   r = check(make('less', (d) => fs.rmSync(path.join(d, 'data/control'), { recursive: true })));
   assert.equal(r.code, 1); assert.match(r.out, /incomplete, missing: data\/control/);
   r = check(make('esc', (d) => fs.writeFileSync(path.join(d, 'x\u001b[2Jy'), ''))); assert.equal(r.code, 1); assert.ok(!r.out.includes('\u001b'));
+});
+
+test('restore: names, folders and acme.sh files Cordon does not write are named or refused', { skip }, () => {
+  let n = 0;
+  const make = (edit) => {
+    const d = path.join(base, `odd${n++}`), k = path.join(base, 'k2.txt'); fs.mkdirSync(d); fs.writeFileSync(k, key);
+    execFileSync('sh', ['-c', `age -d -i "${k}" "${path.join(target, files().at(-1))}" | tar -xf - -C "${d}"`]);
+    fs.writeFileSync(path.join(d, '.env'), 'TZ=UTC\n'); fs.writeFileSync(path.join(d, 'monitor/.env'), '');
+    edit(d);
+    execFileSync('sh', ['-c', `cd "${d}" && tar -cf - .env * | age -r ${pub} -o "${d}.age"`]); return `${d}.age`;
+  };
+  const check = (f) => run('restore.sh', ['--check', f], { input: `${key}\n` });
+  const env2 = (text) => (d) => fs.appendFileSync(path.join(d, '.env'), text);
+  assert.doesNotMatch(check(make(() => {})).out, /\.env|data\/acme/);
+  assert.doesNotMatch(check(make(env2('COMPOSE_FILE=docker-compose.yml:docker-compose.hosted.yml\n'))).out, /\.env/);
+  assert.match(check(make(env2('PATH=/tmp/x\nCOMPOSE_FILE=evil.yml\nPAGES_DIR=/etc\n'))).out, /commands as root[^]*  \.env: PATH COMPOSE_FILE PAGES_DIR/);
+  assert.match(check(make((d) => fs.appendFileSync(path.join(d, 'monitor/.env'), 'CORDON_DATA_DIR=/\n'))).out, /monitor\/\.env: CORDON_DATA_DIR/);
+  const acme = (text, f = 'x_ecc/x.conf') => (d) => { const p2 = path.join(d, 'data/acme', f); fs.mkdirSync(path.dirname(p2), { recursive: true }); fs.writeFileSync(p2, text); };
+  const reload = (c) => `Le_PreHook=''\nLe_ReloadCmd='__ACME_BASE64__START_${Buffer.from(c).toString('base64')}__ACME_BASE64__END_'\n`;
+  const own = [...fs.readFileSync(path.join(ROOT, 'cert.sh'), 'utf8').matchAll(/--reloadcmd "((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replace(/\\(.)/g, '$1'));
+  assert.equal(own.length, 2);
+  for (const c of [...own, 'chown 101:101 /certs/x/privkey.pem /certs/x/fullchain.pem; chmod 600 /certs/x/privkey.pem; chmod 644 /certs/x/fullchain.pem']) assert.doesNotMatch(check(make(acme(reload(c)))).out, /data\/acme/, c);
+  for (const bad of [reload('chmod 600 /certs/a; id'), reload('echo $(id)'), "Le_PreHook='id'\n", 'A=$(id)\n']) assert.match(check(make(acme(bad))).out, /commands as root[^]*data\/acme\/x_ecc\/x\.conf/, bad);
+  assert.match(check(make(acme('id\n', 'dnsapi/x.sh'))).out, /data\/acme\/dnsapi\/x\.sh/);
+  const jail = (text) => (d) => fs.writeFileSync(path.join(d, 'fail2ban/jail.d/zz-x.local'), text);
+  assert.doesNotMatch(check(make(jail('[DEFAULT]\nbantime = 5m\nignoreip = 192.0.2.1\n'))).out, /jail\.d/);
+  for (const bad of ['[a]\nignorecommand = id\n', '[a]\n  action = x\n', '[a]\nbanaction: x\n', '[INCLUDES]\nbefore = /tmp/x\n']) assert.match(check(make(jail(bad))).out, /commands as root[^]*  fail2ban\/jail\.d\/zz-x\.local/, bad);
+  // later backups stay readable for the owner of this key only
+  assert.doesNotMatch(check(make(() => {})).out, /another key/);
+  const other = execFileSync('age-keygen', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).match(/age1\S+/)[0];
+  const envFile = (d) => path.join(d, 'data/agent/backup.env');
+  for (const f of [(s) => s.replace(pub, other), (s) => `${s}RECIPIENT=${other}\n`]) assert.match(check(make((d) => fs.writeFileSync(envFile(d), f(fs.readFileSync(envFile(d), 'utf8'))))).out, /backup\.env: later backups would open with another key/);
+  // own error pages: a folder of the operator, never a file and never something the fresh copy has
+  const pages = (name, dir) => (d) => { const m = path.join(d, 'cordon-backup/manifest'); fs.writeFileSync(m, `${fs.readFileSync(m, 'utf8').replace(/^(?:pages .*|has own pages.*)\n/gm, '')}pages ${name}\n`);
+    fs.rmSync(path.join(d, 'own pages'), { recursive: true }); if (dir) { fs.mkdirSync(path.join(d, name)); fs.writeFileSync(path.join(d, name, 'x'), 'x'); } else fs.writeFileSync(path.join(d, name), 'x'); };
+  assert.match(check(make(pages('setup.sh', false))).out, /unexpected folder \(setup\.sh\)/);
+  const there = fresh('there'); fs.mkdirSync(path.join(there, 'modsecurity'));
+  const r = run('restore.sh', [make(pages('modsecurity', true))], { dir: there, env: { FRESH: '1' }, input: `${key}\nyes\n` });
+  assert.equal(r.code, 1); assert.match(r.out, /unexpected folder \(modsecurity\)/);
 });
 
 test('unencrypted leftovers of a killed run are removed', { skip }, () => {

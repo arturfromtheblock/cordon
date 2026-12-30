@@ -123,9 +123,10 @@ fi
 # v0.7.1: key that seals the stored SMTP password (setup.sh creates it on new installs)
 if [ -f monitor/.env ] && ! grep -q '^MONITOR_SECRET=..*' monitor/.env; then
   secret=$(openssl rand -base64 32)
-  if grep -q '^MONITOR_SECRET=' monitor/.env; then sed -i "s|^MONITOR_SECRET=.*|MONITOR_SECRET=${secret}|" monitor/.env
-  else printf '\nMONITOR_SECRET=%s\n' "$secret" >> monitor/.env; fi
-  chmod 600 monitor/.env
+  # the value never becomes an argument of a command: every account of the server can read those while it runs
+  new=$(umask 077; mktemp monitor/.env.XXXXXX)
+  { grep -v '^MONITOR_SECRET=' monitor/.env; printf '\nMONITOR_SECRET=%s\n' "$secret"; } > "$new"
+  chmod 600 monitor/.env; cat "$new" > monitor/.env; rm -f "$new"   # in place: the owner stays
   echo "migrate: MONITOR_SECRET added to monitor/.env"
 fi
 exit 0

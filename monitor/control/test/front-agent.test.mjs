@@ -87,7 +87,7 @@ test('off after a start; on: one test and one reload; off again: everything as b
   assert.deepEqual([read('sites/app.conf').includes('front_direct'), read('sites/api.conf').includes('front_direct'), read('sites/api.conf').includes('front_bad')], [true, false, true]);
   // a new site is part of it at once
   assert.equal((await call('POST', '/sites/save', { site: site('new', { domains: ['new.example.net'] }) })).status, 200);
-  assert.ok(read('sites/new.conf').includes('front_bad') && read('sites/_front.conf').includes('"1:00:example.net" 0;'));
+  assert.ok(read('sites/new.conf').includes('front_bad') && read('sites/_front.conf').includes('"1:000:example.net" 0;'));
   assert.equal((await call('POST', '/front', set({ enabled: false }))).status, 200);
   assert.deepEqual([read('sites/app.conf') === before, has('sites/_front.conf')], [true, false]);
 });

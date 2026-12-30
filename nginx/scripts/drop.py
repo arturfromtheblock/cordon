@@ -34,6 +34,7 @@ MAX_ROUTES = 200000
 MAX_CONN = 300  # a large office behind one address stays far below: a browser needs one to six per site
 BUSY_S = 600
 BUSY_MAX = 5000
+PORTS = ('0050', '01BB')  # nginx's own, 80 and 443, as /proc/net/tcp writes them
 MAX_BYTES = 32 * 1024 * 1024
 PROTO = 186  # marks our routes ("ip route" shows "proto 186"): only these are ever removed
 
@@ -99,11 +100,13 @@ def plan(lists, keep):
 
 
 def peers(text, v6):
-    """remote addresses of the connections in /proc/net/tcp (established or half-open), counted"""
+    """remote addresses of the visitors' connections in /proc/net/tcp, counted. Only established ones: a half-open one does not
+    prove that the address is real, anybody could have another address dropped. Only those to nginx's own ports: its
+    connections to the applications are not visitors"""
     out = {}
     for line in text.split('\n')[1:]:
         f = line.split()
-        if len(f) < 4 or f[3] not in ('01', '03'):
+        if len(f) < 4 or f[3] != '01' or f[1].rsplit(':', 1)[-1] not in PORTS:
             continue
         h = f[2].split(':')[0]
         out[h] = out.get(h, 0) + 1

@@ -52,15 +52,17 @@ test('one-time link: gone for a locked person, after a new password and after a 
   assert.deepEqual(d.prepare('SELECT id FROM passkeys').all().map((r) => r.id), ['lan']);
 });
 
-test('passkeys of the domain never count for the usual address: rule per role, sign-in with password, last passkey', () => {
+test('a passkey of the domain opens nothing under the usual address, and the password alone replaces none', () => {
   for (const u of [anna, ben]) addPasskey(d, { ...key(`dom${u}`), userId: u, rp: HOST }, '');
-  assert.equal(passkeyCount(d, anna), 0); assert.throws(() => setPasskeyRule(d, anna, ROLE_ADMIN, { on: true, available: true, viaPasskey: true }), (e: unknown) => e instanceof RoleError && e.code === 'passkey_missing');
+  assert.equal(passkeyCount(d, anna), 1); assert.throws(() => setPasskeyRule(d, anna, ROLE_ADMIN, { on: true, available: true, viaPasskey: true }), (e: unknown) => e instanceof RoleError && e.code === 'passkey_missing');
   for (const u of [anna, ben]) addPasskey(d, { ...key(`lan${u}`), userId: u }, '');
   setPasskeyRule(d, anna, ROLE_ADMIN, { on: true, available: true, viaPasskey: true }); assert.equal(passwordSignInAllowed(d, anna), false);
   assert.equal(removePasskey(d, anna, `lan${anna}`), 'last'); assert.equal(removePasskey(d, anna, `dom${anna}`), 'removed', 'the one of the domain may go');
-  d.prepare('DELETE FROM passkeys WHERE id = ?').run(`lan${ben}`); assert.equal(passwordSignInAllowed(d, ben), true, 'the way back in');
+  d.prepare('DELETE FROM passkeys WHERE id = ?').run(`lan${ben}`); assert.equal(passwordSignInAllowed(d, ben), false, 'only a reset leads back in');
+  assert.equal(removePasskey(d, ben, `dom${ben}`), 'last', 'without any the password would open the way to a new one');
   d.prepare("INSERT INTO sessions(id, user_id, created_at, expires_at, method) VALUES ('pw',?,1,9e15,'password')").run(ben);
   addPasskey(d, { ...key('dom-new'), userId: ben, rp: HOST }, 'pw'); assert.equal(d.prepare("SELECT method FROM sessions WHERE id = 'pw'").get()!.method, 'password', 'a passkey of the domain proves nothing here');
+  assert.throws(() => addPasskey(d, { ...key('lan-new'), userId: ben }, 'pw'), /passkey/);
 });
 
 test('links to other people: the domain an admin is on, on a rented server the one there is, else the usual address', () => {

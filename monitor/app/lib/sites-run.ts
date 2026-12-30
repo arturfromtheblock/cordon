@@ -186,6 +186,7 @@ async function sitesAction(action: (typeof SITE_ACTIONS)[number], b: Record<stri
     if (!list.ok) return failed(list);
     const cur = list.data.sites.find((s) => s.id === id);
     if (!cur) return bad(t('siteErr.unknownSite'), 'id', 404);
+    if (!d.dashboard && cur.kind === 'dashboard') return bad(t('siteErr.dashElsewhere'), undefined, 403);
     if (cur.waf === 'off') return bad(t('siteErr.wafExceptionOff'), 'wafExceptions');
     // the rule's message is for display only: one line, control characters and overlong text dropped rather than refused
     const msg = typeof b.msg === 'string' ? b.msg.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim().slice(0, 200) || null : null;

@@ -6,8 +6,9 @@
 //     create the first passkey. That turns it into a full session.
 //   - the last passkey cannot be removed; an admin's reset removes all of them (lib/tokens.ts), so a lost device leaves a
 //     way in: new password by link, then a new passkey
-// Only passkeys for the dashboard's usual address count (rp IS NULL). Those made for its own domain (Settings › Access) open
-// nothing else, and that domain lets nobody in without one anyway.
+// A passkey belongs to one address: those for the dashboard's usual one have rp NULL, those made for its own domain
+// (Settings › Access) open only that one. "Without any passkey" means none for either address: whoever has one signs in with
+// it, and the password alone creates none. Somebody who has only the one for the domain needs a reset for the usual address.
 // Nobody can lock everybody out from the dashboard: switching on needs HTTPS, a passkey for every active person of the
 // role and – for the own role – a session opened with a passkey. Way out on the server: sudo ./cordon.sh passkey-rule off
 import type { DatabaseSync } from 'node:sqlite';
@@ -26,9 +27,13 @@ export function sessionGate(s: { rule: boolean; passkeys: number; method: string
   return s.method === 'passkey' ? 'ok' : 'ended';
 }
 
+/** passkeys of this person, for whatever address */
 export function passkeyCount(d: DatabaseSync, userId: number): number {
-  return (d.prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ? AND rp IS NULL').get(userId) as { n: number }).n;
+  return (d.prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?').get(userId) as { n: number }).n;
 }
+/** those for the dashboard's usual address */
+const usualCount = (d: DatabaseSync, userId: number): number =>
+  (d.prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ? AND rp IS NULL').get(userId) as { n: number }).n;
 
 const hasRule = (d: DatabaseSync, userId: number): boolean =>
   !!d.prepare('SELECT 1 FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = ? AND r.passkey_only = 1').get(userId);
@@ -65,7 +70,7 @@ export function removePasskey(d: DatabaseSync, userId: number, id: string): 'rem
   return immediate(d, () => {
     const p = d.prepare('SELECT rp FROM passkeys WHERE id = ? AND user_id = ?').get(id, userId) as { rp: string | null } | undefined;
     if (!p) return 'not_found';
-    if (p.rp === null && hasRule(d, userId) && passkeyCount(d, userId) <= 1) return 'last';
+    if (hasRule(d, userId) && (passkeyCount(d, userId) <= 1 || (p.rp === null && usualCount(d, userId) <= 1))) return 'last';
     d.prepare('DELETE FROM passkeys WHERE id = ? AND user_id = ?').run(id, userId);
     return 'removed';
   });

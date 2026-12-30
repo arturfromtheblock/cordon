@@ -129,6 +129,12 @@ function v4parts(s) {
 }
 function v4num(p) { return ((p[0] << 24) >>> 0) + (p[1] << 16) + (p[2] << 8) + p[3]; }
 
+/** an address no target may have: this host, link-local, multicast and reserved */
+export function forbiddenTarget(ip) {
+  const p = v4parts(ip.replace(/^::ffff:(?=\d+\.)/i, ''));
+  return p ? p[0] === 0 || p[0] === 127 || (p[0] === 169 && p[1] === 254) || p[0] >= 224 : /^(?:::1?$|::ffff:|fe[89ab]|ff|fd00:ec2::254$)/i.test(ip);
+}
+
 /** upstream "host:port" → normalised string; host = DNS name (one label allowed) or IPv4, never loopback/stack */
 export function normUpstream(v, ctx = {}) {
   const bad = () => siteErr('upstream', 'Target must be host:port (DNS name or IPv4 address, port 1–65535)');
@@ -140,7 +146,7 @@ export function normUpstream(v, ctx = {}) {
   const p = v4parts(hostRaw);
   let host;
   if (p) {
-    if (p[0] === 0 || p[0] === 127 || (p[0] === 169 && p[1] === 254) || p[0] >= 224)
+    if (forbiddenTarget(hostRaw))
       throw siteErr('upstream', 'This target address is not allowed');
     host = hostRaw;
   } else {
@@ -190,6 +196,13 @@ function paramBody(pattern) {
  *  ";" path-parameter forms. The prefix form contains ";", so it is always written in double quotes. */
 export function pathRegex(pattern, exact) {
   return exact ? `^/${regexBody(pattern)}$` : `^/${paramBody(pattern)}(/|;|$)`;
+}
+
+/** Next.js hands out the content of a page a second time as a data file: /admin/x → /_next/data/<build>/[<language>/]admin/x.json,
+ *  with a base path in front of "_next". Regex bodies (without the leading "/") for every place the base path can end. */
+export function dataBodies(pattern) {
+  const segs = pathSegments(pattern).map(reSeg);
+  return segs.map((_, i) => `${[...segs.slice(0, i), '_next', 'data', '[^/]+'].join('/')}/([a-z]{2,3}(-[a-z0-9]{2,8})*/)?${segs.slice(i).join('/')}`);
 }
 
 /** true when the exact path `path` can fall under the prefix `prefix` ("*" matches any segment on either side) */
@@ -400,8 +413,10 @@ function checkBotCheck(v, profile) {
 
 /** first rule id of the single exceptions: 11100 + position (at most MAX_WAF_EXCEPTIONS) */
 export const WAF_EXCEPTION_ID = 11100;
-/** regex of an exception path: like pathRegex(…, true), plus "/" alone */
-const exceptionPathRegex = (p) => (p === '/' ? '^/$' : pathRegex(p, true));
+/** regex of an exception path: like ruleRegex, plus "/" alone */
+const exceptionPathRegex = (p) => (p === '/' ? '\\A/\\z' : ruleRegex(p));
+/** an exact path in a ModSecurity rule: \A…\z, because "^" and "$" there also match at a line break in the path */
+const ruleRegex = (p) => `\\A${pathRegex(p, true).slice(1, -1)}\\z`;
 
 /**
  * ModSecurity rules of one site, one rule per line (chains: consecutive lines). They run in the site's server block
@@ -414,7 +429,7 @@ export function wafRules(s) {
   if (s.wafRawBodyPaths.length) {
     // matched on REQUEST_FILENAME (path only): REQUEST_URI includes the query string. One rule as long as the
     // expressions fit into ALT_MAX; longer lists go on in rules 11040… (nginx reads each part as one token)
-    altGroups(s.wafRawBodyPaths.map((p) => pathRegex(p, true))).forEach((g, i) => {
+    altGroups(s.wafRawBodyPaths.map(ruleRegex)).forEach((g, i) => {
       R.push(`SecRule REQUEST_FILENAME "@rx (?:${g.join('|')})" "id:${i ? RAW_BODY_MORE_ID + i - 1 : 11001},phase:1,pass,nolog,ctl:requestBodyAccess=Off"`);
     });
   }
@@ -1263,6 +1278,7 @@ export function renderSite(raw, { ownCert = false, detect = null, logins = [], d
   for (const l of [...(lg?.locations ?? []), ...(dash?.locations ?? [])]) L.push(`    ${l}`);
   // any case ("/API/health") and with path parameters ("/api/health;x")
   for (const p of s.hiddenPaths) L.push(`    location ~* "${pathRegex(p, false)}" { return 404; }`);
+  if (s.profile === 'nextjs') for (const g of altGroups(s.hiddenPaths.flatMap(dataBodies))) L.push(`    location ~* "^/(${g.join('|')})(/|;|\\.json|$)" { return 404; }`);
   L.push('    include /etc/nginx/cordon/block-probes.conf;');
   if (s.profile === 'nextjs') {
     L.push(

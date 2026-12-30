@@ -109,3 +109,12 @@ test('early drop: which addresses (drop.py plan)', (t) => {
   w('drop-keep.txt', '45.20.3.4\n');
   assert.deepEqual(plan(), ['2a00:1:2::/48', '2a00:1:3::5/128', '45.30.0.2/32']);
 });
+
+test('early drop: only established connections of visitors count (drop.py peers)', (t) => {
+  try { execFileSync('python3', ['-V']); } catch { t.skip('python3 missing'); return; }
+  const row = (local, remote, st) => `   0: ${local} ${remote} ${st} 00000000:00000000 00:00000000 00000000`;
+  const text = ['  sl  local_address rem_address   st', row('0B00000A:01BB', '0100002D:C350', '01'), row('0B00000A:0050', '0100002D:C351', '01'),
+    row('0B00000A:01BB', '0200002D:C350', '03'), row('0B00000A:C350', '0300002D:01BB', '01')].join('\n');
+  const code = "import importlib.util, sys; s = importlib.util.spec_from_file_location('d', sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print({str(k): v for k, v in m.peers(sys.argv[2], False).items()})";
+  assert.equal(execFileSync('python3', ['-c', code, new URL('nginx/scripts/drop.py', root).pathname, text], { env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } }).toString().trim(), "{'45.0.0.1': 2}");
+});

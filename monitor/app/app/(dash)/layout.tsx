@@ -148,7 +148,7 @@ export default async function DashLayout({ children }: { children: React.ReactNo
             <span className="txt">{status.error ? t('layout.agentDown') : down.length === 1 ? t('layout.oneDown', { names: down[0].name, state: down[0].text }) : down.length ? t('layout.manyDown', { names: down.map((d) => d.name).join(', ') }) : t('layout.allRunning')}</span>
           </Link>
           {!isDemo() && readProtectFile()?.attack ? <Link href={`/bans?tab=${PROTECT_TAB}`} className="pill lockdown pr-pill" title={t('prot.pillTitle')}>{t('prot.pill')}</Link> : null}
-          <span className={`pill ${mode.mode}`} title={mode.reason ? t('layout.modeReason', { reason: mode.reason }) : undefined}>{modeLabel}</span>
+          <span className={`pill ${mode.mode}`} title={mode.reason && user.perms.has('action_log') ? t('layout.modeReason', { reason: mode.reason }) : undefined}>{modeLabel}</span>
           <AppearanceMenu initial={appearance} />
           {mode.mode !== 'normal'
             ? <Link href="/control" className="btn sm lock-link">{t('nav.control')}</Link>
