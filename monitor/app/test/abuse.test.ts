@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { abuseSubject, abuseText, attackKinds, clean, EVIDENCE_HEAD, evidenceRows, maskSecrets, utc, type AbuseData } from '../lib/abuse-text.ts';
+import { abuseSubject, abuseText, attackFamilies, attackKinds, clean, EVIDENCE_HEAD, evidenceRows, maskSecrets, utc, type AbuseData } from '../lib/abuse-text.ts';
 import { parseRdapAbuse } from '../lib/rdap.ts';
 
 const base: AbuseData = {
@@ -104,6 +104,7 @@ test('extended report: details, kinds of attack, days, paths, block lists, log l
     '  - the address is on a public block list: Example list', '  - HTTP methods: GET × 2, POST × 1', '  2026-10-21  1,200 requests, 1,100 rejected or blocked',
     '       2 ×  /wp-config.php', '  2026-10-09 17:16:31  GET www.example.org/wp-config.php  444']) assert.ok(t.split('\n').includes(x), x);
   assert.deepEqual(attackKinds([]), []);
+  assert.deepEqual(attackFamilies([{ rule_id: '942100', n: 2 }, { rule_id: '930120', n: 5 }, { rule_id: '942190', n: 1 }, { rule_id: '1000', n: 9 }]), [{ family: 930, n: 5 }, { family: 942, n: 3 }]);
 });
 
 test('secrets in logged addresses are masked in the text and in the evidence file', () => {

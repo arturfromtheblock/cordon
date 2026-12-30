@@ -69,9 +69,9 @@ and lets you change it: sites, certificates, bans, country filter, operating mod
   marks host names that belong to no site ("foreign host") and the proxy's own public addresses ("own line", e.g. a
   scanner calling the main or failover connection by its IP), set under Settings › System › Monitor.
 - An IP page per address: timeline, paths it tried, clients, WAF hits, bans, network and abuse contact (RDAP).
-  **Full report** shows everything stored about the address on one page for a chosen period, to print or save as PDF.
-  The abuse report is ready to send: kinds of attack, activity per day and log lines in UTC, with values that look like
-  secrets masked, and the evidence as a CSV file to attach.
+  **Full report** shows everything stored about the address on one page for a chosen period, with charts, to print or
+  save as PDF. The abuse report is ready to send: kinds of attack, activity per day and log lines in UTC, with values
+  that look like secrets masked, a report with charts as PDF and the evidence as a CSV file to attach.
 - Long lists are tables with 10 to 200 rows per page.
 - Time ranges 1 h, 24 h, 7 days, 30 days. Light, dark or following the system.
 - Fully usable on a phone, with four navigation styles to choose from.

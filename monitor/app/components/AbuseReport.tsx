@@ -106,6 +106,7 @@ export function AbuseReport({ ip, buttonClass = 'btn' }: { ip: string; buttonCla
               </>
             ) : null}
             <div className="actions">
+              {report && !busy && !report.empty ? <a className="btn" href={`/ip/${encodeURIComponent(ip)}/abuse?p=${period}&l=${lines}`} target="_blank" rel="noopener">{t('abuse.pdf')}</a> : null}
               {report && !busy && !report.empty ? <a className="btn" href={`/api/abuse?ip=${encodeURIComponent(ip)}&p=${period}`} download>{t('abuse.csv')}</a> : null}
               {report && !busy && to ? <a className="btn" href={`mailto:${report.contact!.emails.map(encodeURIComponent).join(',')}?subject=${encodeURIComponent(report.subject)}`}>{t('abuse.openMail')}</a> : null}
               <button type="button" className="btn" onClick={() => setOpen(false)}>{t('ui.close')}</button>

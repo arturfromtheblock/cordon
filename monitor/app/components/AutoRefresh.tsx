@@ -11,8 +11,8 @@ export function AutoRefresh({ seconds: initial = 5 }: { seconds?: number }) {
   const { t } = useT();
   const [paused, setPaused] = useState(false);
   const [seconds, setSeconds] = useState(initial);
-  // the report of an address is a snapshot with its time on it, and reading it again every few seconds would be heavy
-  const still = /^\/ip\/[^/]+\/report$/.test(usePathname());
+  // the reports of an address are snapshots with their time on them, and reading them again every few seconds would be heavy
+  const still = /^\/ip\/[^/]+\/(?:report|abuse)$/.test(usePathname());
   // the setting changes at once, without a reload
   useEffect(() => {
     const on = (e: Event) => { const r = (e as CustomEvent<Appearance>).detail?.refresh; if (isRefresh(r)) setSeconds(r); };

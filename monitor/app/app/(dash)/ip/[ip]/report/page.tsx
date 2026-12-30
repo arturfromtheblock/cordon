@@ -2,6 +2,7 @@
 // it as PDF) shows every row. Reads only; the action log is part of it only for people who may read the action log.
 import net from 'node:net';
 import Link from 'next/link';
+import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { db } from '@/lib/db';
@@ -26,10 +27,22 @@ import { Seg } from '@/components/Seg';
 import { AllowFlags } from '@/components/AllowFlags';
 import { PagedTable, type Col } from '@/components/ListPager';
 import { PrintButton } from '@/components/PrintButton';
+import { BarList, ColumnChart, ReportHead } from '@/components/ReportParts';
+import { attackFamilies, type AttackFamily } from '@/lib/abuse-text';
+import { byHourOfDay, chartSeries } from '@/lib/report-series';
 
 export const dynamic = 'force-dynamic';
 
+/** names of the kinds of attack (rep.k.…) by rule family */
+const KIND = { 913: 'scanner', 920: 'malformed', 921: 'protocol', 922: 'multipart', 930: 'files', 931: 'remoteFile', 932: 'commands', 933: 'php', 934: 'code', 941: 'xss', 942: 'sql', 943: 'session', 944: 'java' } as const satisfies Record<AttackFamily, string>;
 const EXPORT = { day: '24h', week: '7d', month: '30d', all: '30d' } as const;
+
+/** the browser takes the title as the name of the PDF file */
+export async function generateMetadata({ params }: { params: Promise<{ ip: string }> }): Promise<Metadata> {
+  let ip = '';
+  try { ip = decodeURIComponent((await params).ip); } catch { /* the page answers 404 */ }
+  return net.isIP(ip) ? { title: `Cordon ${ip}` } : {};
+}
 
 export default async function IpReportPage({ params, searchParams }: { params: Promise<{ ip: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const me = await pageUser();
@@ -50,7 +63,11 @@ export default async function IpReportPage({ params, searchParams }: { params: P
   const entry = allow === 'unavailable' ? null : allow.entries.find((e) => { const x = parseNet(e.cidr); return !!x && !!self && overlaps(x, self) && !isExpired(e, new Date(now)); });
   const lists = threatListsWith(ip);
   const days = byDay(r.hours, (ms) => f.date(ms));
-  const most = Math.max(1, ...days.map((d) => d.n));
+  const chart = chartSeries(r.hours, f);
+  const clock = byHourOfDay(r.hours, (ms) => Number(f.hm(ms).slice(0, 2)));
+  const kinds = attackFamilies(r.rules);
+  const stopped = r.rejected + r.blocked;
+  const share = r.total ? (stopped === r.total ? 100 : Math.min(99, Math.round((stopped / r.total) * 100))) : 0; // 100 only when it is all of them
   const label = (p: ReportPeriod) => (p === 'all' ? t('rep.all') : t(`range.${p}`));
   const path = `/ip/${encodeURIComponent(ip)}`;
   const code = (s: number | null) => (s === null ? '–' : <span className={`badge ${statusTone(s)}`}>{s}</span>);
@@ -80,6 +97,7 @@ export default async function IpReportPage({ params, searchParams }: { params: P
   return (
     <div className="rep">
       <Link href={path} className="small no-print">{t('rep.back', { ip })}</Link>
+      <ReportHead kind={t('rep.kind')} date={f.date(now)} />
       <div className="page-head">
         <div>
           <h1>{t('rep.title', { ip })}</h1>
@@ -92,26 +110,48 @@ export default async function IpReportPage({ params, searchParams }: { params: P
         </div>
       </div>
 
+      {r.total && r.first && r.last ? (
+        <p className="rep-sum">{r.total === 1 ? t('rep.summary.one', { first: f.full(r.first) }) : t('rep.summary', { first: f.full(r.first), last: f.full(r.last), n: n(r.total), stopped: n(stopped), pct: share })}{kinds.length ? ` ${t('rep.topKind', { kind: t(`rep.k.${KIND[kinds[0].family]}`) })}` : ''}</p>
+      ) : null}
+
       <section className="kpis sm" aria-label={t('bview.keyFigures')}>
         <div className="kpi"><span className="value">{n(r.total)}</span><span className="label">{t('ip.kpiRequests')}</span></div>
-        <div className="kpi"><span className="value c-warn">{n(r.rejected + r.blocked)}</span><span className="label">{t('rep.kpiStopped')}</span></div>
+        <div className="kpi"><span className="value c-warn">{n(stopped)}</span><span className="label">{t('rep.kpiStopped')}</span></div>
         <div className="kpi"><span className="value">{n(r.passed)}</span><span className="label">{t('rep.kpiPassed')}</span></div>
         <div className="kpi"><span className="value">{n(r.errors)}</span><span className="label">{t('rep.kpiErrors')}</span></div>
         <div className="kpi"><span className="value">{n(r.wafTotal)}</span><span className="label">{t('ip.kpiWaf')}</span></div>
         <div className="kpi"><span className="value">{n(r.banned)}</span><span className="label">{t('ip.kpiBans')}</span></div>
       </section>
 
+      {r.total ? (
+        <section className="card rep-fig">
+          <h2>{t('rep.activity')} <span className="faint">{t(`rep.per.${chart.unit}`)}</span></h2>
+          <ColumnChart bars={chart.bars} label={t('rep.activity')} stopped={t('rep.kpiStopped')} rest={t('rep.other')} n={n} />
+        </section>
+      ) : null}
+      {r.total ? (
+        <div className="row rep-pair">
+          <section className="card"><h2>{t('rep.kinds')}</h2>{kinds.length ? <BarList n={n} rows={kinds.slice(0, 8).map((k) => ({ key: String(k.family), label: t(`rep.k.${KIND[k.family]}`), n: k.n }))} /> : <p className="empty">{t('rep.noKinds')}</p>}</section>
+          <section className="card"><h2>{t('rep.hourOfDay')}</h2><ColumnChart bars={clock} every={4} label={t('rep.hourOfDay')} stopped={t('rep.kpiStopped')} rest={t('rep.other')} n={n} /></section>
+        </div>
+      ) : null}
       <div className="row rep-pair">
         <section className="card"><h2>{t('rep.address')}</h2><Facts rows={facts} /></section>
         <section className="card"><h2>{t('rep.targets')}</h2><Facts rows={groups} /></section>
       </div>
+      {r.total ? (
+        <>
+          <section className="card rep-fig"><h2>{t('rep.topPaths')}</h2><BarList n={n} rows={r.paths.slice(0, 10).map((p) => ({ key: `${p.status} ${p.uri}`, label: <>{p.uri} {code(p.status)}</>, n: p.n }))} /></section>
+          <h2 className="rep-part">{t('rep.details')}</h2>
+        </>
+      ) : null}
       {!r.total && !r.wafTotal && !r.banTotal ? <section className="card"><p className="empty">{t('rep.empty')}</p></section> : null}
 
       {days.length ? (
         <section className="card">
           <h2>{t('rep.days')}</h2>
-          <PagedTable label={t('rep.days')} cols={[{ label: t('rep.colDay'), cls: 'nowrap' }, { label: '', cls: 'rep-bar' }, { label: t('ip.colCount'), ...num }, { label: t('rep.colStopped'), cls: 'right nowrap m-hide' }]}
-            rows={days.map((d) => ({ key: d.day, cells: [d.day, <span key="b" className="meter" aria-hidden="true"><span style={{ width: `${Math.max(1, Math.round((d.n / most) * 100))}%` }} /></span>, n(d.n), n(d.stopped)] }))} />
+          <PagedTable label={t('rep.days')} cols={[{ label: t('rep.colDay'), cls: 'nowrap' }, { label: t('ip.colCount'), ...num }, { label: t('rep.colStopped'), cls: 'right nowrap m-hide' }]}
+            rows={days.map((d) => ({ key: d.day, cells: [d.day, n(d.n), n(d.stopped)] }))} />
         </section>
       ) : null}
       {r.paths.length ? (

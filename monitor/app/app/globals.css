@@ -2121,12 +2121,41 @@ table.t td.any { overflow-wrap: anywhere; line-height: 1.45; }
 table.t.ip-t td, table.t.rep-t td { height: auto; padding-block: 10px; vertical-align: top; }
 table.t.dt-names td { height: auto; padding-block: 7px; }
 table.t.dt-names td:last-child { width: 1%; }
-html .rep-bar .meter:not(.stacked) > span { background: var(--text) !important; animation: none; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-table.t.rep-t td.rep-bar { width: 50%; vertical-align: middle; }
 .only-phone { display: none; }
 .rep { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
 .rep-acts { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .rep-pair > .card { flex: 1 1 420px; }
+/* letterhead and charts of the reports: one ink and one grey, so a black-and-white print stays readable */
+.rep-doc { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+.rep-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 14px; border-bottom: 2px solid var(--text); }
+.rep-brand { display: inline-flex; align-items: center; gap: 12px; font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
+.rep-kind { display: flex; flex-direction: column; align-items: flex-end; font-size: 13px; text-align: right; }
+.rep-sum { max-width: 760px; margin-top: 8px; color: var(--muted); text-wrap: pretty; }
+.rep > .rep-sum { margin-top: 0; }
+.rep-part { margin-top: 12px; font-size: 20px; }
+html .rep h2 .faint { font-weight: 400; color: var(--faint); }
+.rep .k-stop { background: var(--text); }
+.rep .k-rest { background: var(--bar-quiet); }
+.rep-chart { margin: 0; min-width: 0; }
+.rep-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--muted); }
+.rep-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.rep-legend i { width: 10px; height: 10px; border-radius: 2px; }
+.rep-plot { position: relative; height: 170px; margin: 16px 0 24px 44px; }
+.rep-tick { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
+.rep-tick > span { position: absolute; right: 100%; top: -9px; padding-right: 8px; font-size: 11px; line-height: 18px; color: var(--faint); white-space: nowrap; }
+.rep-cols { position: absolute; inset: 0; display: flex; gap: 4px; }
+.rep-cols.tight { gap: 1px; }
+.rep-col { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; }
+.rep-col > i { width: 100%; max-width: 44px; min-height: 1px; }
+.rep-col > i:first-child { border-radius: 3px 3px 0 0; }
+.rep-x { position: absolute; top: 100%; padding-top: 6px; font-size: 11px; line-height: 14px; color: var(--faint); white-space: nowrap; }
+.rep-bars, .rep-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.rep-list { gap: 6px; font-size: 13px; overflow-wrap: anywhere; }
+.rep-bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 16px; font-size: 14px; }
+.rep-name { overflow-wrap: anywhere; }
+.rep-n { font-weight: 600; }
+.rep-track { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.rep-track > i { display: block; height: 100%; border-radius: 3px; }
 .rep-facts dt { flex: 0 1 150px; }
 .rep-facts dd { flex: 1 1 200px; }
 .rep-codes { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -2135,18 +2164,37 @@ table.t.rep-t td.rep-bar { width: 50%; vertical-align: middle; }
 @media screen and (max-width: 900px) {
   .only-phone { display: inline; }
   table.t.stack.rep-t td { padding: 0; }
-  table.t.stack.rep-t td.rep-bar { flex: 1 1 40px; width: auto; }
 }
-@page { size: A4 landscape; margin: 12mm; }
+/* page number of the printed report: plain text, no background */
+@page { size: A4; margin: 14mm 14mm 16mm; @bottom-right { content: counter(page) ' / ' counter(pages); font: 600 12px Inter, Arial, sans-serif; color: #262626; } @bottom-left { content: 'Cordon'; font: 12px Inter, Arial, sans-serif; color: #737373; } }
 @media print {
   .top-wrap, .mnav, .hubseg, .foot, .pager, .no-print { display: none !important; }
   html, body, .main { background: #fff !important; }
   .main { padding: 0 !important; max-width: none !important; }
   .rep .card, .rep .kpi { break-inside: auto; box-shadow: none; border: 1px solid var(--line); }
   .rep .kpi, .rep-pair > .card, .rep tr { break-inside: avoid; }
-  .rep .kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  /* no frame around long tables: a card cut by the end of a page left an empty box there */
+  html .rep > .card, html .rep-doc > .card { border: 0; box-shadow: none; padding: 0; }
+  .rep .kpis { grid-template-columns: repeat(auto-fit, minmax(98px, 1fr)); gap: 8px; }
+  .rep .kpis > .kpi { grid-column: auto; padding: 10px 12px; }
+  .rep .kpi .value { font-size: 20px; line-height: 26px; }
+  .rep .kpi .label { font-size: 11px; }
+  html .rep > .card.rep-fig, html .rep-doc > .card.rep-fig { break-inside: avoid; border: 1px solid var(--line); padding: 16px 18px; }
+  html .rep .rep-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  html .rep-pair > .card { padding: 16px 18px; }
+  .rep-pair > .card:only-child { grid-column: 1 / -1; }
+  /* blocks below each other: a flex column drew the edge of the next card at the end of a page */
+  .rep, .rep-doc { display: block; }
+  .rep > *, .rep-doc > * { margin-bottom: 14px; }
+  .rep-plot { height: 130px; }
+  .rep-col > i { max-width: 28px; }
+  .rep-bars { gap: 8px; }
+  .rep-bars li, .rep-facts > div { font-size: 12px; }
+  .rep-part { break-before: page; margin-top: 0; }
+  .rep .k-stop, .rep .k-rest, .rep-track, .rep-head svg { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .rep h2 { break-after: avoid; }
   .rep .badge { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .rep thead { display: table-header-group; }
-  table.t.rep-t td { padding-block: 5px; font-size: 11px; }
+  table.t.rep-t td, table.t.rep-t td .sub { font-size: 11px; }
+  table.t.rep-t td { padding-block: 5px; }
 }

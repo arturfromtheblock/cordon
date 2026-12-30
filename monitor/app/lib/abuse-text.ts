@@ -36,6 +36,8 @@ export interface AbuseData {
   methods?: { method: string; n: number }[];
   /** requests per day (UTC), newest first */
   days?: { day: string; n: number; stopped: number }[];
+  /** requests per hour, oldest first: for the charts of the report */
+  hours?: { ts: number; n: number; stopped: number }[];
   /** requests rejected or blocked in the period, counted like `days` */
   stopped?: number;
   /** requests refused by the rate limit (429) */
@@ -71,18 +73,23 @@ export function maskSecrets(s: string): string {
   }).join('').replace(PATH_TOKEN, (x) => (/\d/.test(x) && (/[a-z0-9]{20,}/i.test(x) || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x)) ? '***' : x));
 }
 /** a logged path or match for the text: one line, secrets masked before it is cut */
-const line = (s: string | null | undefined, max: number) => clean(maskSecrets(s ?? ''), max);
+export const line = (s: string | null | undefined, max: number) => clean(maskSecrets(s ?? ''), max);
 
 /** kinds of attack by the rule families of the OWASP Core Rule Set */
-const KINDS: Record<string, string> = {
+export const KINDS = {
   913: 'scanner detection', 920: 'malformed HTTP requests', 921: 'HTTP protocol attack', 922: 'multipart attack', 930: 'access to protected files / path traversal', 931: 'remote file inclusion',
   932: 'remote command execution', 933: 'PHP code injection', 934: 'code injection', 941: 'cross-site scripting (XSS)', 942: 'SQL injection', 943: 'session fixation', 944: 'Java / Log4j attack',
-};
-export function attackKinds(rules: { rule_id: string; n: number }[]): { kind: string; n: number }[] {
-  const by = new Map<string, number>();
-  for (const r of rules) { const k = KINDS[r.rule_id.slice(0, 3)]; if (k && r.rule_id.length === 6) by.set(k, (by.get(k) ?? 0) + r.n); }
-  return [...by].map(([kind, n]) => ({ kind, n })).sort((a, b) => b.n - a.n || a.kind.localeCompare(b.kind));
+} as const;
+export type AttackFamily = keyof typeof KINDS;
+export function attackFamilies(rules: { rule_id: string; n: number }[]): { family: AttackFamily; n: number }[] {
+  const by = new Map<AttackFamily, number>();
+  for (const r of rules) {
+    const k = Number(r.rule_id.slice(0, 3)) as AttackFamily;
+    if (r.rule_id.length === 6 && Object.hasOwn(KINDS, k)) by.set(k, (by.get(k) ?? 0) + r.n);
+  }
+  return [...by].map(([family, n]) => ({ family, n })).sort((a, b) => b.n - a.n || KINDS[a.family].localeCompare(KINDS[b.family]));
 }
+export const attackKinds = (rules: { rule_id: string; n: number }[]) => attackFamilies(rules).map((x) => ({ kind: KINDS[x.family] as string, n: x.n }));
 
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
 

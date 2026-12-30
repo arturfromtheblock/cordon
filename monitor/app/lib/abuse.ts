@@ -39,8 +39,8 @@ const wafHits = (ip: string, from: number, limit: number) => all<AbuseWafHit>(
 const requests = (ip: string, from: number, limit: number) => all<AbuseRequest>(
   'SELECT ts, method, uri, status, ua, host FROM requests WHERE ip = ? AND ts >= ? ORDER BY ts DESC LIMIT ?', ip, from, limit);
 
-/** The report (subject and text) is always English, whatever the dashboard language: it is e-mailed to the abuse desk of another network. */
-export async function abuseReport(ip: string, opts: { period: ReportPeriod; lines: AbuseLines }) {
+/** everything the report is made of: the text for the e-mail and the page with charts (/ip/<ip>/abuse) */
+export async function abuseData(ip: string, opts: { period: ReportPeriod; lines: AbuseLines }): Promise<AbuseData> {
   const now = Date.now(), from = periodStart(opts.period, now);
   const s = get<{ total: number; first: number | null; last: number | null; rejected: number | null; stopped: number | null; limited: number | null; cc: string | null }>(
     `SELECT COUNT(*) AS total, MIN(ts) AS first, MAX(ts) AS last, SUM(${REJECTED}) AS rejected, SUM(${REJECTED} OR ${BLOCKED_403}) AS stopped, SUM(status = 429) AS limited, MAX(cc) AS cc FROM requests WHERE ip = ? AND ts >= ?`, ip, from)!;
@@ -50,7 +50,9 @@ export async function abuseReport(ip: string, opts: { period: ReportPeriod; line
   const ban = activeBans().find((b) => b.ip === ip);
   const top = <R>(col: string, limit: number) => all<R>(`SELECT ${col}, COUNT(*) AS n FROM requests WHERE ip = ? AND ts >= ? AND ${col} IS NOT NULL AND ${col} <> '' GROUP BY ${col} ORDER BY n DESC LIMIT ${limit}`, ip, from);
   const [contact, rdns] = await Promise.all([abuseContact(ip, isPrivate), reverseDns(ip)]);
-  const data: AbuseData = {
+  const hours = all<{ ts: number; n: number; stopped: number }>(
+    `SELECT CAST(ts / 3600000 AS INTEGER) * 3600000 AS ts, COUNT(*) AS n, SUM(${REJECTED} OR ${BLOCKED_403}) AS stopped FROM requests WHERE ip = ? AND ts >= ? GROUP BY 1 ORDER BY 1`, ip, from);
+  return {
     ip,
     country: cc && cc !== 'LAN' && cc !== 'VPN' ? `${countryName(cc, 'en')} (${cc})` : null,
     hosts: top<{ host: string }>('host', 10).map((h) => h.host),
@@ -64,9 +66,7 @@ export async function abuseReport(ip: string, opts: { period: ReportPeriod; line
     methods: top<{ method: string; n: number }>('method', 10),
     paths: top<{ uri: string; n: number }>('uri', 25),
     uas: top<{ ua: string }>('ua', 5).map((u) => u.ua),
-    days: byDay(all<{ ts: number; n: number; stopped: number }>(
-      `SELECT CAST(ts / 86400000 AS INTEGER) * 86400000 AS ts, COUNT(*) AS n, SUM(${REJECTED} OR ${BLOCKED_403}) AS stopped FROM requests WHERE ip = ? AND ts >= ? GROUP BY 1 ORDER BY 1`, ip, from),
-      (ms) => new Date(ms).toISOString().slice(0, 10)),
+    hours, days: byDay(hours, (ms) => new Date(ms).toISOString().slice(0, 10)),
     // all WAF reports of the address (upper bound only against runaway mails)
     waf: wafHits(ip, from, 3000),
     wafTotal: wafFirst.n,
@@ -77,7 +77,15 @@ export async function abuseReport(ip: string, opts: { period: ReportPeriod; line
     requests: requests(ip, from, opts.lines),
     contact, rdns, lists: threatListsWith(ip), created: now,
   };
-  return { subject: abuseSubject(data), text: abuseText(data, { maxRequests: opts.lines }), contact, empty: !data.total && !data.wafTotal && !data.bans.length };
+}
+
+/** nothing in the period that could be reported */
+export const abuseEmpty = (d: AbuseData) => !d.total && !d.wafTotal && !d.bans.length;
+
+/** The report (subject and text) is always English, whatever the dashboard language: it is e-mailed to the abuse desk of another network. */
+export async function abuseReport(ip: string, opts: { period: ReportPeriod; lines: AbuseLines }) {
+  const data = await abuseData(ip, opts);
+  return { subject: abuseSubject(data), text: abuseText(data, { maxRequests: opts.lines }), contact: data.contact, empty: abuseEmpty(data) };
 }
 
 /** rows of the evidence file (head first) */
