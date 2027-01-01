@@ -298,5 +298,5 @@ test('GET /software on the running agent: token needed, unreadable sites are an 
   const r = await get(auth);
   assert.equal(r.status, 200);
   const j = await r.json();
-  assert.deepEqual(j.apps, [{ upstream: null, self: true, sites: [], container: 'cordon-monitor', status: 'ok', reason: null, node: '22.14.0', packages: [{ name: 'next', version: '15.0.3' }], indirect: [], missing: [], lock: null, skipped: 0, excluded: 0, partial: false }]);
+  assert.deepEqual(j.apps, [{ upstream: null, self: true, sites: [], container: 'cordon-monitor', status: 'ok', reason: null, node: '22.14.0', packages: [{ name: 'next', version: '15.0.3' }], indirect: [], missing: [], lock: null, skipped: 0, excluded: 0, partial: false, os: null }]);
 });

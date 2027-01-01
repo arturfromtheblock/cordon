@@ -15,6 +15,8 @@ export const BATCH = 500;
 const MAX_PAGES = 20;
 /** entries of one check; a real app has some dozens */
 export const MAX_IDS = 3000;
+/** a full image of a distribution that nobody updates has thousands */
+export const MAX_OS_IDS = 8000;
 const PARALLEL = 6;
 
 export type Fetch = (url: string, opts: { body?: unknown; maxBytes: number }) => Promise<{ status: number; json: unknown }>;
@@ -68,9 +70,9 @@ export async function queryAll(fetch: Fetch, queries: readonly Query[]): Promise
 
 /** The details of `refs`; known ones come from `cached` (same id and same change date), new ones are handed to `store` at
  *  once, so a run that fails half way goes on from there next time. An entry OSV lists but cannot show is kept by its id. */
-export async function loadEntries(fetch: Fetch, refs: readonly Ref[], cached: (r: Ref) => Entry | null, store: (r: Ref, e: Entry) => void): Promise<Map<string, Entry>> {
+export async function loadEntries(fetch: Fetch, refs: readonly Ref[], cached: (r: Ref) => Entry | null, store: (r: Ref, e: Entry) => void, max = MAX_IDS): Promise<Map<string, Entry>> {
   const unique = [...new Map(refs.map((r) => [r.id, r])).values()];
-  if (unique.length > MAX_IDS) throw bad('OSV entries');
+  if (unique.length > max) throw bad('OSV entries');
   const out = new Map<string, Entry>();
   const todo = unique.filter((r) => { const e = cached(r); if (e) out.set(r.id, e); return !e; });
   let failed: unknown = null;

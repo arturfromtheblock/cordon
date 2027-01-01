@@ -4,7 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { PRESETS } from './threat-presets.ts';
 import { ROLLUP_SCHEMA } from './rollup.ts';
 import { hideSecretValues } from './waf-redact.ts';
-import { addLockColumns, VULN_SCHEMA } from './vulns-store.ts';
+import { addLockColumns, addOsTables, VULN_SCHEMA } from './vulns-store.ts';
 import { UPLOAD_SCHEMA } from './vulns-upload.ts';
 import { WATCH_SCHEMA } from './waf-watch.ts';
 
@@ -272,6 +272,8 @@ CREATE INDEX IF NOT EXISTS site_signins_ts ON site_signins(ts);`);
     for (const c of list) if (Array.isArray(c?.events) && c.events.includes('login_failures') && !c.events.includes('secrets_exported')) c.events.push('secrets_exported');
     d.prepare("UPDATE settings SET value = ? WHERE key = 'notify_channels'").run(JSON.stringify(list));
   },
+  // 21: packages of the operating system for the vulnerability check (lib/vulns-store.ts). v1.2.6 ignores the column and the table.
+  (d) => addOsTables(d),
 ];
 
 const OLD_JAILS = ['probe', 'notfound', 'limit', 'auth', 'modsec', 'trap', 'recidive'].map((j) => `'edge-${j}'`).join(', ');

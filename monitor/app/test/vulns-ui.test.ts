@@ -35,7 +35,11 @@ test('found: grouped, with fix, age and links to osv.dev', () => {
   assert.equal(v.title, '3 known vulnerabilities');
   assert.match(v.scope!, /Node\.js 22\.14\.0, 1 package · 2 not readable · last check/);
   assert.deepEqual(v.badge && [v.badge.text, v.badge.tone], ['actively exploited', 'bad']);
-  assert.deepEqual(v.groups.map((g) => [g.package, g.fix, g.exploited]), [['next', 'all fixed in 15.2.6', true], [NODE_PACKAGE, 'no fixed version known', false]]);
+  assert.deepEqual(v.groups.map((g) => [g.package, g.fix, g.exploited]), [['next', '15.2.6', true], [NODE_PACKAGE, 'no fix yet', false]]);
+  assert.deepEqual(v.groups.map((g) => [g.installed, g.fixed, g.fixNote]), [['15.2.2', true, null], ['22.14.0', false, null]]);
+  assert.deepEqual(v.groups[0].items.map((i) => i.fix), [null, 'fixed in 15.2.3'], 'only where it differs from the package');
+  assert.deepEqual(v.mix.map((m) => m.text), ['1 critical', '1 high', '1 low']);
+  assert.deepEqual([v.app, v.clean], [true, false]);
   assert.deepEqual([v.groups[0].items[0].name, v.groups[0].items[0].url], ['CVE-2025-1111', 'https://osv.dev/vulnerability/GHSA-1x']);
   assert.deepEqual(v.notes, []);
 });
@@ -101,8 +105,9 @@ test('demo: every state on the pages, seeding again changes nothing, targets bel
   seedDemoVulns(d, NOW);
   assert.equal(JSON.stringify(readApps(d).map((a) => a.findings)), first);
   const states = Object.fromEntries(readApps(d).map((a) => [a.app, softwareView(a, readState(d), readKev(d)!.at, T, NOW)]));
-  assert.deepEqual(Object.fromEntries(Object.entries(states).map(([k, v]) => [k, v.state])), { 'app:3000': 'found', 'shop:8080': 'none', 'api:8000': 'unknown', [SELF_APP]: 'none' });
+  assert.deepEqual(Object.fromEntries(Object.entries(states).map(([k, v]) => [k, v.state])), { 'app:3000': 'found', 'shop:8080': 'none', 'api:8000': 'found', [SELF_APP]: 'none' });
   assert.equal(states['app:3000'].counts.exploited, 2);
+  assert.deepEqual([states['api:8000'].counts.total, states['api:8000'].os!.groups.length, states['api:8000'].os!.open!.text], [4, 2, 'perl (3), tar (1), util-linux (1)']);
   const sites = demoSites(NOW) as { id: string; upstream: string }[];
   for (const a of readApps(d)) for (const s of a.sites) assert.ok(JSON.stringify(sites.find((x) => x.id === s)).includes(a.app), `${s} → ${a.app}`);
 });

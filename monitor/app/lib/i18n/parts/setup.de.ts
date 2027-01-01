@@ -123,7 +123,7 @@ export const deSetup: Record<keyof typeof enSetup, string> = {
   'setup.f.updates.title': 'Nach neuen Versionen sehen',
   'setup.f.updates.text': 'Alle drei Stunden fragt Cordon bei GitHub und Docker Hub, ob es etwas Neueres gibt. Es zeigt das nur an und installiert nichts.',
   'setup.f.vulns.title': 'Apps auf bekannte Schwachstellen prüfen',
-  'setup.f.vulns.text': 'Vergleicht die Pakete von Node.js-Apps alle sechs Stunden mit der öffentlichen Datenbank OSV.dev. Paketnamen und Versionen werden dorthin übertragen.',
+  'setup.f.vulns.text': 'Vergleicht die Pakete von Node.js-Apps und die Systempakete der Container alle sechs Stunden mit der öffentlichen Datenbank OSV.dev. Paketnamen und Versionen werden dorthin übertragen.',
   'setup.l.notify.title': 'Benachrichtigungen',
   'setup.l.notify.text': 'Eine Meldung per E-Mail oder Chat, wenn eine Site ausfällt oder ein Angriff läuft.',
   'setup.l.filter.title': 'Länderfilter',

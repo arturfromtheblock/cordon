@@ -16,6 +16,8 @@ RUN npx next build
 
 FROM ${NODE_IMAGE}
 ARG APP_VERSION=dev
+# the Node image is not rebuilt for every fix of Alpine: bring its packages up to date with each version of Cordon
+RUN apk upgrade --no-cache
 WORKDIR /app
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \

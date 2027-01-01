@@ -4,7 +4,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { requireActiveAdmin } from './admin-rules.ts';
 import { immediate } from './tx.ts';
-import { bySeverity, nameOk, parseLockInfo, REASONS, SEVERITIES, type AppSoftware, type Entry, type Finding, type LockInfo, type Reason, type Severity, type UploadInfo } from './vulns.ts';
+import { bySeverity, nameOk, parseLockInfo, parseOsInfo, REASONS, SEVERITIES, type AppSoftware, type Entry, type Finding, type LockInfo, type OsInfo, type OsSoftware, type Reason, type Severity, type UploadInfo } from './vulns.ts';
 
 /** created by schema step 13; safe to run twice, unknown to older versions */
 export const VULN_SCHEMA = `
@@ -65,6 +65,19 @@ DROP TABLE vuln_findings;
 ALTER TABLE vuln_findings_new RENAME TO vuln_findings;`);
 }
 
+/** Schema step 21: the operating system in the container. Its findings have a table of their own, which an older version does
+ *  not know: it would announce them as packages of the app. */
+export function addOsTables(d: DatabaseSync): void {
+  if (!(d.prepare('PRAGMA table_info(vuln_apps)').all() as { name: string }[]).some((c) => c.name === 'os')) d.exec(`
+ALTER TABLE vuln_apps ADD COLUMN os TEXT;                               -- JSON: OsRow; NULL = none`);
+  d.exec(`
+CREATE TABLE IF NOT EXISTS vuln_os (
+  app TEXT NOT NULL, package TEXT NOT NULL, vuln TEXT NOT NULL, version TEXT NOT NULL, fixed TEXT, safe TEXT, severity TEXT NOT NULL,
+  exploited INTEGER NOT NULL, cve TEXT, summary TEXT NOT NULL, first_seen INTEGER NOT NULL,
+  PRIMARY KEY (app, package, vuln, version)
+);`);
+}
+
 const DAY = 86400000;
 export const STATE_KEY = 'vulns:state';
 export const KEV_KEY = 'vulns:kev';
@@ -88,6 +101,15 @@ export const vulnCheckOn = (d: DatabaseSync): boolean => get(d, VULN_ENABLED_KEY
 export function saveVulnCheck(d: DatabaseSync, actorId: number, on: boolean): void {
   immediate(d, () => { requireActiveAdmin(d, actorId); put(d, VULN_ENABLED_KEY, on ? '1' : '0'); });
 }
+
+/** the system of an app: how many packages were compared and when (null = not yet); the last comparison's values while a newer
+ *  state of the app was not compared */
+export interface OsRow extends OsInfo { packages: number; at: number | null }
+function parseOsRow(v: unknown): OsRow | null {
+  const o = parseOsInfo(v), r = v as { packages?: unknown; at?: unknown };
+  return o ? { ...o, packages: typeof r.packages === 'number' ? r.packages : 0, at: time(r.at) } : null;
+}
+const json = (v: unknown): unknown => { try { return JSON.parse(String(v)); } catch { return null; } };
 
 const time = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
@@ -136,7 +158,9 @@ export function pruneEntries(d: DatabaseSync, used: Iterable<string>, now: numbe
 export function saveInventory(d: DatabaseSync, apps: readonly AppSoftware[], now: number): void {
   immediate(d, () => {
     const keep = new Set(apps.map((a) => a.app));
-    const drop = d.prepare('DELETE FROM vuln_findings WHERE app = ?');
+    const drop = d.prepare('DELETE FROM vuln_findings WHERE app = ?'), dropOs = d.prepare('DELETE FROM vuln_os WHERE app = ?');
+    // also what an older version left behind when it dropped an app
+    for (const { app } of d.prepare('SELECT DISTINCT app FROM vuln_os').all() as { app: string }[]) if (!keep.has(app)) dropOs.run(app);
     const old = new Map((d.prepare('SELECT app, checked_at FROM vuln_apps').all() as { app: string; checked_at: number | null }[]).map((r) => [r.app, r.checked_at]));
     for (const app of old.keys()) if (!keep.has(app)) { drop.run(app); d.prepare('DELETE FROM vuln_apps WHERE app = ?').run(app); }
     const save = d.prepare(`INSERT INTO vuln_apps(app, sites, container, status, reason, node, packages, skipped, excluded, partial, checked_at, lock, upload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
@@ -147,7 +171,31 @@ export function saveInventory(d: DatabaseSync, apps: readonly AppSoftware[], now
         drop.run(a.app);
         d.prepare('UPDATE vuln_apps SET checked_at = NULL WHERE app = ?').run(a.app);
       }
+      const had = parseOsRow(json((d.prepare('SELECT os FROM vuln_apps WHERE app = ?').get(a.app) as { os: string | null }).os));
+      const os = nextOs(had, a.os, now);
+      if (os !== had) d.prepare('UPDATE vuln_apps SET os = ? WHERE app = ?').run(os ? JSON.stringify(os) : null, a.app);
+      if (os?.at == null) dropOs.run(a.app);
     }
+  });
+}
+
+/** the system after a new look at the app, before the comparison */
+function nextOs(had: OsRow | null, os: OsSoftware | null | undefined, now: number): OsRow | null {
+  if (os === undefined) return had && had.at !== null && had.at >= now - 7 * DAY ? had : null; // no answer: as for the app itself
+  if (os === null) return null;
+  if (os.state === 'ok' && had?.state === 'ok' && had.at !== null) return had;
+  return { id: os.id, version: os.version, name: os.name, state: os.state, packages: os.packages.length, at: null };
+}
+
+/** the outcome of a complete comparison of the system in an app's container */
+export function saveOsFindings(d: DatabaseSync, app: string, os: OsSoftware, findings: readonly Finding[], now: number): void {
+  immediate(d, () => {
+    const seen = new Map((d.prepare('SELECT package, vuln, first_seen FROM vuln_os WHERE app = ?').all(app) as { package: string; vuln: string; first_seen: number }[]).map((r) => [`${r.package}\n${r.vuln}`, r.first_seen]));
+    d.prepare('DELETE FROM vuln_os WHERE app = ?').run(app);
+    const add = d.prepare('INSERT OR IGNORE INTO vuln_os(app, package, vuln, version, fixed, safe, severity, exploited, cve, summary, first_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    for (const f of findings) add.run(app, f.package, f.id, f.version, f.fixed, f.safe, f.severity, f.exploited ? 1 : 0, f.cve, f.summary, seen.get(`${f.package}\n${f.id}`) ?? now);
+    const row: OsRow = { id: os.id, version: os.version, name: os.name, state: 'ok', packages: os.packages.length, at: now };
+    d.prepare('UPDATE vuln_apps SET os = ? WHERE app = ?').run(JSON.stringify(row), app);
   });
 }
 
@@ -168,21 +216,24 @@ export function saveFindings(d: DatabaseSync, app: string, findings: readonly Fi
 
 export interface AppRow { app: string; sites: string[]; container: string | null; status: 'ok' | 'unknown'; reason: Reason | null; node: string | null; packages: number; skipped: number; excluded: number; partial: boolean; checkedAt: number | null;
   indirect: number; missing: string[]; lock: LockInfo | null; upload: UploadInfo | null;
-  findings: (Finding & { firstSeen: number })[] }
+  findings: (Finding & { firstSeen: number })[]; os: OsRow | null; osFindings: (Finding & { firstSeen: number })[] }
 
 /** every app with its findings, worst first */
 export function readApps(d: DatabaseSync): AppRow[] {
-  const byApp = new Map<string, AppRow['findings']>();
-  for (const r of d.prepare('SELECT * FROM vuln_findings').all() as Record<string, string | number | null>[]) {
-    const f = {
-      id: String(r.vuln), cve: r.cve as string | null, package: String(r.package), version: String(r.version), fixed: r.fixed as string | null, safe: r.safe as string | null,
-      severity: SEVERITIES.find((s) => s === r.severity) ?? ('unknown' as Severity), exploited: r.exploited === 1, summary: String(r.summary), firstSeen: Number(r.first_seen), ...(typeof r.via === 'string' ? { via: r.via } : {}),
-    };
-    const l = byApp.get(String(r.app));
-    if (l) l.push(f); else byApp.set(String(r.app), [f]);
-  }
+  const load = (table: 'vuln_findings' | 'vuln_os') => {
+    const byApp = new Map<string, AppRow['findings']>();
+    for (const r of d.prepare(`SELECT * FROM ${table}`).all() as Record<string, string | number | null>[]) {
+      const f = {
+        id: String(r.vuln), cve: r.cve as string | null, package: String(r.package), version: String(r.version), fixed: r.fixed as string | null, safe: r.safe as string | null,
+        severity: SEVERITIES.find((s) => s === r.severity) ?? ('unknown' as Severity), exploited: r.exploited === 1, summary: String(r.summary), firstSeen: Number(r.first_seen), ...(typeof r.via === 'string' ? { via: r.via } : {}),
+      };
+      const l = byApp.get(String(r.app));
+      if (l) l.push(f); else byApp.set(String(r.app), [f]);
+    }
+    return byApp;
+  };
+  const byApp = load('vuln_findings'), byOs = load('vuln_os');
   return (d.prepare('SELECT * FROM vuln_apps ORDER BY app').all() as Record<string, string | number | null>[]).map((r) => {
-    const json = (v: unknown): unknown => { try { return JSON.parse(String(v)); } catch { return null; } };
     const sites = json(r.sites), missing = json(r.missing), up = json(r.upload) as UploadInfo | null;
     return {
       app: String(r.app), sites: Array.isArray(sites) ? sites.filter((s): s is string => typeof s === 'string') : [], container: r.container as string | null,
@@ -190,6 +241,7 @@ export function readApps(d: DatabaseSync): AppRow[] {
       packages: Number(r.packages), skipped: Number(r.skipped), excluded: Number(r.excluded), partial: r.partial === 1, checkedAt: r.checked_at as number | null,
       indirect: Number(r.indirect), missing: Array.isArray(missing) ? missing.filter(nameOk) : [], lock: parseLockInfo(json(r.lock)),
       upload: up && typeof up === 'object' && time(up.at) !== null ? up : null, findings: (byApp.get(String(r.app)) ?? []).sort(bySeverity),
+      os: parseOsRow(json(r.os)), osFindings: (byOs.get(String(r.app)) ?? []).sort(bySeverity),
     };
   });
 }

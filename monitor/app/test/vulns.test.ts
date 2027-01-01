@@ -62,7 +62,7 @@ test('CVSS 3 base score as in the specification; other versions and broken vecto
 const answer = (over: object = {}) => ({ apps: [{ upstream: 'shop:3000', self: false, sites: ['shop'], container: 'shop', status: 'ok', reason: null, node: '22.14.0', packages: [{ name: 'next', version: '15.2.2' }], skipped: 1, ...over }] });
 test('parseSoftware checks the agent’s answer again', () => {
   const [a] = parseSoftware(answer())!;
-  assert.deepEqual(a, { app: 'shop:3000', sites: ['shop'], container: 'shop', status: 'ok', reason: null, node: '22.14.0', packages: [{ name: 'next', version: '15.2.2' }], skipped: 1, excluded: 0, partial: false, indirect: [], missing: [], lock: null });
+  assert.deepEqual(a, { app: 'shop:3000', sites: ['shop'], container: 'shop', status: 'ok', reason: null, node: '22.14.0', packages: [{ name: 'next', version: '15.2.2' }], skipped: 1, excluded: 0, partial: false, indirect: [], missing: [], lock: null, os: undefined });
   assert.deepEqual(queriesOf(a), [q('node', '22.14.0', 'Bitnami'), q('next', '15.2.2')]);
   const bad = parseSoftware(answer({ packages: [{ name: '../x', version: '1.0.0' }, { name: 'a', version: '1 OR 1' }, { name: '__proto__', version: '1.0.0' }, null, 'x'], node: '22; rm', container: 'a b', sites: ['ok', 'NOT OK', 7] }))![0];
   assert.deepEqual([bad.packages, bad.node, bad.container, bad.sites], [[], null, null, ['ok']]);

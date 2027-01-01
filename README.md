@@ -119,8 +119,8 @@ Cordon also runs on a rented server that has only a public address, see [Rented 
 - Per site: the main certificate, or its own Let's Encrypt certificate requested and renewed from the dashboard.
 - The Sites page is a list with one line per site, or cards. A new site is added in a dialog with a step-by-step wizard; editing one
   opens an overview and one section per topic.
-- Known vulnerabilities in the Node.js apps behind the proxy: which package is affected, which version fixes it, and whether
-  attackers already use it, see [Known vulnerabilities in the apps](#known-vulnerabilities-in-the-apps).
+- Known vulnerabilities in the Node.js apps behind the proxy and in the system packages of their containers (Alpine, Debian,
+  Ubuntu): which package is affected, which version fixes it, and whether attackers already use it, see [Known vulnerabilities in the apps](#known-vulnerabilities-in-the-apps).
 
 **API ingest with client certificates**
 - An optional extra host name per site for machine clients (agents, connectors) that only accepts clients with a
@@ -438,8 +438,10 @@ Cordon compares the software of the apps behind it with public vulnerability dat
 
 - **What is read:** the app's `package.json`, the `package.json` of each package named there, and the Node.js version of the
   container. The control agent reads these files through Docker's archive interface. Nothing is started in the app's container.
-  A lockfile adds what is missing there, see [below](#lockfile-for-bundled-packages).
-- **What is sent:** package names and versions, and `node` with its version, to [OSV.dev](https://osv.dev) (run by Google). No site names, domains
+  A lockfile adds what is missing there, see [below](#lockfile-for-bundled-packages). From every container, also of apps that are
+  not Node.js, it reads the name and version of the operating system and the package manager's list of what is installed, see
+  [System packages](#system-packages).
+- **What is sent:** package names and versions, `node` with its version, and the system packages with the release of the system, to [OSV.dev](https://osv.dev) (run by Google). No site names, domains
   or addresses. Left out are packages from a file, a Git address, a workspace
   or another registry, and packages marked private or restricted. Cordon sees that from `package.json` and from npm's own list in
   `node_modules` or a lockfile. Without them, and with pnpm, whose lockfile usually does not name the registry: a package of your own that is written like one from npm and
@@ -449,9 +451,24 @@ Cordon compares the software of the apps behind it with public vulnerability dat
 - **When:** every 6 hours, and within about an hour after an app was updated. The dashboard needs internet access to `api.osv.dev` and
   `raw.githubusercontent.com`.
 - **When a check fails**, the last result stays with its date and the page says so. "No known vulnerabilities" appears
-  only after a check that worked, is at most 12 hours old and saw packages of the app.
+  only after a check that worked, is at most 12 hours old and saw packages of the app, and never for a system that no longer gets
+  security updates.
 - **Notification:** "Known vulnerability in an app" is sent once per app and vulnerability when it is critical, high or actively
   exploited, and again when a known one becomes actively exploited. New ones of the same app come in one message.
+
+### System packages
+
+The container of every app, and of Cordon's dashboard, is also checked for the packages of its operating system, such as OpenSSL or the C library. That
+works for releases of Alpine, Debian and Ubuntu, including small images without a package manager (distroless).
+
+- **What counts:** a vulnerability for which the distribution has a fixed version, or one that is actively exploited. Only these are in the number, the badge and the
+  notification (one line per app for the whole system). Distributions also list many that have no update yet. They are folded away, with the
+  names of the packages, and do not count, because there is nothing to install.
+- **What to do:** the fixed versions come with a newer image. Pull the app's current image, or rebuild your own with `docker build --pull`.
+- **Release without security updates:** the databases stop listing new vulnerabilities for it. Cordon says so and does not report "none known".
+- **Left out:** the kernel, which is the host's, and entries the distribution calls unimportant for its package. Rolling releases (Alpine edge,
+  Debian testing) have no database.
+- **Names:** compared are source packages (`openssl` for `libssl3`). Packages you built yourself are asked for by their name as well.
 
 ### Lockfile for bundled packages
 
@@ -480,8 +497,8 @@ notification covers critical, high and actively exploited ones, like for direct 
 If a vulnerability is already being exploited and the app cannot be updated at once, limit the site to the local network or switch it off in its
 settings, or use maintenance mode. Cordon does not update the apps.
 
-Limits: only Node.js apps. Without an uploaded lockfile the app has to run in a container on the same host, found by the site's target (container name,
-alias or address in Cordon's Docker networks). Packages of the operating system in the image are not checked. Without a lockfile only direct dependencies are
+Limits: of the apps themselves only Node.js ones are checked; programs copied into an image without a package manager are not seen. Without an uploaded lockfile the app has to run in a container on the same host, found by the site's target (container name,
+alias or address in Cordon's Docker networks). Entries rated only with CVSS 4 are shown as "not rated". Without a lockfile only direct dependencies are
 checked, and one the build has bundled only when `package.json` names its version exactly.
 
 ## Access to the dashboard
@@ -1330,9 +1347,10 @@ Was Cordon tut:
   „DNS failover“).
 - Lokale Netze: Eine Tabelle unter Einstellungen › System legt fest, welche Adressen als eigenes Netz oder VPN gelten. Bis
   zum ersten Speichern bleibt alles wie bisher; danach gilt nur noch die Tabelle.
-- Bekannte Schwachstellen in den Node.js-Apps hinter Cordon: Alle 6 Stunden werden Paketnamen und Versionen mit OSV.dev verglichen;
+- Bekannte Schwachstellen in den Node.js-Apps hinter Cordon und in den Systempaketen ihrer Container (Alpine, Debian, Ubuntu): Alle 6 Stunden werden Paketnamen und Versionen mit OSV.dev verglichen;
   die Seite Sites zeigt betroffene Pakete, die Version mit der Behebung und ob Angreifer die Lücke bereits ausnutzen, auf Wunsch mit
-  Benachrichtigung. Geprüft werden nur direkte Abhängigkeiten von Apps in Containern auf demselben Host. Schalter: Einstellungen ›
+  Benachrichtigung. Systempakete zählen nur mit, wenn es eine korrigierte Version gibt. Die Apps laufen dafür in
+  Containern auf demselben Host. Schalter: Einstellungen ›
   System › Regelmäßige Prüfungen, bei einer neuen Installation anfangs aus.
 - Anmeldung aus neuem Land: Cordon merkt sich je Site und für das Dashboard die Länder erfolgreicher Anmeldungen und meldet ein Land,
   das dort 90 Tage lang nicht dabei war, mit Site, Land und Adresse. Die ersten 7 Tage je Site wird nur gelernt.

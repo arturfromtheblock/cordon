@@ -8,6 +8,7 @@
 // are semantic versions leave this module. An app that cannot be judged is "unknown" with a reason, never "nothing found".
 import path from 'node:path';
 import { exactVersion, fromNpm, nameOk, parsePackage, PUBLIC_REGISTRY, versionOk } from './package-rules.mjs';
+import { readOs } from './os-packages.mjs';
 import { LOCK_FILES, lockFits, MAX_LOCK, parseLock } from './lockfile.mjs';
 
 export { exactVersion, fromNpm, MAX_LOCK, nameOk, parsePackage, versionOk };
@@ -73,6 +74,28 @@ export function fileFromTar(buf, name, max = MAX_FILE) {
   throw fail('malformed');
 }
 
+/** The plain files of a tar answer for a whole folder, as { name, data }. Links, long names and anything else are passed
+ *  over; a broken or cut-off archive throws. */
+export function* filesFromTar(buf, max) {
+  let at = 0, skip = false;
+  for (let n = 0; n < max; n++) {
+    const h = buf.subarray(at, at + 512);
+    if (h.length < 512) throw fail('malformed');
+    if (h.every((b) => b === 0)) return; // end of the archive
+    const size = octal(h.subarray(124, 136));
+    if (size === null || at + 512 + size > buf.length) throw fail('malformed');
+    const type = String.fromCharCode(h[156]), end = at + 512 + Math.ceil(size / 512) * 512;
+    // after an extended header or a long name the next header does not tell the real name
+    if (type === 'x' || type === 'L') skip = true;
+    else if (type === '0' || type === '\0') {
+      if (!skip) yield { name: h.subarray(0, 100).toString('latin1').replace(/\0.*$/s, ''), data: buf.subarray(at + 512, at + 512 + size) };
+      skip = false;
+    } else skip = false;
+    at = end;
+  }
+  throw fail('too_large');
+}
+
 /** npm's list of a node_modules folder → may this package be named? false for links (workspaces) and other registries */
 export function lockAllows(lock, dep) {
   const e = isObj(lock?.packages) && Object.hasOwn(lock.packages, `node_modules/${dep}`) ? lock.packages[`node_modules/${dep}`] : null;
@@ -119,6 +142,18 @@ export async function readFile(docker, id, file, signal, max = MAX_FILE) {
   }
   return fileFromTar(buf, path.posix.basename(file), max);
 }
+/** a whole folder as the tar Docker answers with; null = not there */
+async function readFolder(docker, id, dir, signal, max) {
+  let buf;
+  try {
+    buf = await docker('GET', `/containers/${id}/archive?path=${encodeURIComponent(dir)}`, undefined, { raw: true, timeout: READ_MS, maxBytes: max, signal });
+  } catch (e) {
+    if (signal.aborted) throw fail('timeout');
+    if (e?.status === 404) return null;
+    throw fail(e?.status >= 400 && e.status < 500 ? 'unreadable' : 'docker');
+  }
+  return buf;
+}
 async function readPackage(docker, id, file, signal) {
   const buf = await readFile(docker, id, file, signal);
   if (!buf) return null;
@@ -152,6 +187,12 @@ async function readLock(docker, id, roots, app, lockOf, signal) {
   return null;
 }
 
+/** Docker answers 404 for a missing file and for a container that was replaced meanwhile: only a second look tells them apart */
+async function gone(docker, id) {
+  const now = await docker('GET', `/containers/${id}/json`, undefined, { timeout: READ_MS }).catch(() => null);
+  return !now || now.State?.Running === false;
+}
+
 /** What runs in one container (its inspect answer): Node version and the direct dependencies with their installed version.
  *  What a build has bundled (its folder is gone) comes from the lockfile, when the image has one that fits the packages read.
  *  indirect = what the direct ones bring along (from the lockfile), missing = names of direct ones without a version,
@@ -171,13 +212,8 @@ export async function readContainer(docker, c, limits = {}) {
       if (app) { dir = d; break; }
     }
   } catch (e) { return unknown(e.code === 'timeout' || e.code === 'docker' ? e.code : 'unreadable', container); }
-  // Docker answers 404 for a missing file and for a container that was replaced meanwhile: only the second look tells them apart
-  const gone = async () => {
-    const now = await docker('GET', `/containers/${id}/json`, undefined, { timeout: READ_MS }).catch(() => null);
-    return !now || now.State?.Running === false;
-  };
   if (!app) {
-    if (await gone()) return unknown('not_found', container);
+    if (await gone(docker, id)) return unknown('not_found', container);
     return node ? { container, status: 'ok', reason: null, node, ...nothing, partial: true } : unknown('not_node', container);
   }
 
@@ -228,7 +264,7 @@ export async function readContainer(docker, c, limits = {}) {
   }
   // an answer that is only half there would read as "nothing found": better none at all
   if (stop) return unknown(stop, container);
-  if (await gone()) return unknown('not_found', container);
+  if (await gone(docker, id)) return unknown('not_found', container);
   // a package.json alone does not make a Node app (build tools of a PHP or Python app have one too)
   if (!node && !installed) return unknown('not_node', container);
   const known = found.filter((p) => p && p !== 'excluded');
@@ -237,6 +273,21 @@ export async function readContainer(docker, c, limits = {}) {
   return { container, status: 'ok', reason: null, node, packages: [...packages.values()], indirect: indirect.filter((p) => !packages.has(`${p.name}@${p.version}`)),
     missing: app.deps.filter(([d], i) => nameOk(d) && !found[i]).map(([d]) => d).slice(0, MAX_PACKAGES), lock,
     skipped: app.deps.length - known.length - excluded, excluded, partial: app.deps.length > 0 && !packages.size };
+}
+
+/** readContainer and the packages of the operating system (os-packages.mjs). Those also say something about an app that is
+ *  no Node app. `os` is missing when there was no answer, null when the image has no system (see readOs). */
+export async function readSoftware(docker, c, limits = {}) {
+  const end = performance.now() + (limits.ms ?? APP_MS);
+  const r = await readContainer(docker, c, limits);
+  const left = Math.floor(end - performance.now()), id = String(c?.Id ?? '');
+  if (r.reason === 'not_found' || r.reason === 'docker' || r.reason === 'timeout' || left <= 0) return r;
+  const signal = AbortSignal.timeout(left);
+  try {
+    const os = await readOs({ read: (f, max) => readFile(docker, id, f, signal, max), readDir: (f, max) => readFolder(docker, id, f, signal, max), files: filesFromTar });
+    // missing files of a container that was replaced meanwhile say nothing
+    return os?.state !== 'ok' && await gone(docker, id) ? r : { ...r, os };
+  } catch { return r; }
 }
 
 /** the container a target name or address means: container name, alias or DNS name first, then host name, then address */
@@ -261,7 +312,7 @@ export function findContainer(host, containers, networks) {
  * `network`; `self`: the dashboard's container, reported with self: true (left out when null). `read` and `none` say what
  * is read from a container and what stands for one that cannot be judged (routes.mjs reads the routes the same way).
  */
-export async function softwareReport({ docker, sites, nginx, self, network = 'cordon', now = Date.now(), ms = REPORT_MS, read: readOne = readContainer, none = unknown }) {
+export async function softwareReport({ docker, sites, nginx, self, network = 'cordon', now = Date.now(), ms = REPORT_MS, read: readOne = readSoftware, none = unknown }) {
   const end = performance.now() + ms;
   const inspect = (id) => docker('GET', `/containers/${encodeURIComponent(id)}/json`, undefined, { timeout: READ_MS }).catch(() => null);
   const targets = new Map();

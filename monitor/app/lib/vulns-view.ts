@@ -1,18 +1,28 @@
 // What the Sites page and Control › Updates show of the vulnerability check: every text finished on the server (times are
 // never formatted in a client render). Pure apart from the clock passed in – test/vulns-ui.test.ts.
 import type { T, TKey } from './i18n/index.ts';
-import { countFindings, groupByPackage, isNotable, SELF_APP, SEVERITIES, type Counts, type Severity } from './vulns.ts';
+import { countFindings, groupByPackage, isFixable, isNotable, SELF_APP, SEVERITIES, type Counts, type Severity } from './vulns.ts';
+import { supportEnded } from './vulns-distro.ts';
 import { UPLOAD_OLD, type Upload } from './vulns-upload.ts';
 import type { AppRow, CheckState } from './vulns-store.ts';
 
-export interface VulnItem { id: string; url: string; name: string; severity: Severity; exploited: boolean; fix: string; summary: string; since: string }
-export interface VulnGroup { key: string; package: string; installed: string; fix: string; exploited: boolean;
+/** fix: only when it differs from the one of the whole package */
+export interface VulnItem { id: string; url: string; name: string; severity: Severity; exploited: boolean; fix: string | null; summary: string; since: string }
+export interface VulnGroup { key: string; package: string;
+  /** installed version · the one that fixes this (or why there is none), with what it leaves open */
+  installed: string; fix: string; fixed: boolean; fixNote: string | null; exploited: boolean;
   /** "indirect, through x"; null for a direct dependency */
   via: string | null;
-  /** indirect and neither critical, high nor exploited */
+  /** indirect or of the system, and neither critical, high nor exploited */
   minor: boolean;
   /** one badge per severity that occurs, worst first */
-  badges: { severity: Severity; text: string }[]; items: VulnItem[] }
+  badges: { severity: Severity; text: string }[]; items: VulnItem[];
+  /** how many entries are not listed (system packages only) */
+  more: string | null }
+/** the packages of the operating system in the container */
+export interface OsView { title: string; clean: boolean; scope: string | null; notes: string[]; groups: VulnGroup[]; minorText: string | null; fix: string | null;
+  /** vulnerabilities no update fixes yet: not counted */
+  open: { title: string; text: string } | null }
 export interface SoftwareView {
   state: 'found' | 'none' | 'pending' | 'unknown' | 'off';
   /** headline: number of findings, nothing found, not compared yet, not checkable */
@@ -24,9 +34,16 @@ export interface SoftwareView {
   /** hints below the headline: why not checkable, last check failed, list of exploited ones missing */
   notes: string[];
   counts: Counts; groups: VulnGroup[];
+  /** how the findings are spread, worst first; empty without any */
+  mix: { severity: Severity; n: number; text: string }[];
+  /** the packages of the app were compared and nothing is known */
+  clean: boolean;
+  /** the app itself was looked at (false: only the system of its container) */
+  app: boolean;
   badge: { text: string; title: string; tone: 'bad' | 'warn' } | null;
   /** the lockfile uploaded for the site; warn = it should be replaced */
   upload: { text: string; warn: boolean } | null;
+  os: OsView | null;
 }
 
 const DAY = 86400000;
@@ -36,6 +53,8 @@ const KEV_OLD = 3 * DAY;
 const RESULT_OLD = DAY / 2;
 /** names in a note: more than this are only counted */
 const MAX_NAMES = 12;
+/** a system nobody updates has hundreds of entries: the worst ones per package, and the names of packages without a fix */
+const MAX_OS_ITEMS = 20, MAX_OPEN = 60;
 
 function uploadView(u: Upload | undefined, a: AppRow | undefined, { t, f }: T, now: number): SoftwareView['upload'] {
   if (!u) return null;
@@ -50,11 +69,97 @@ function uploadView(u: Upload | undefined, a: AppRow | undefined, { t, f }: T, n
 
 const NOT_FOUND_KEY = { not_found: 'notFound', not_node: 'notNode', unreadable: 'unreadable', timeout: 'timeout', docker: 'docker' } as const;
 
+const badgeOf = (counts: Counts, t: T['t']): SoftwareView['badge'] =>
+  // one that attackers already use says so on the card itself; the numbers are in the title
+  (counts.notable ? { text: counts.exploited ? t('vuln.exploited') : t('vuln.badge', { n: counts.notable }), title: t('vuln.badgeTitle', { exploited: counts.exploited, critical: counts.critical, high: counts.high }),
+    tone: counts.exploited || counts.critical ? 'bad' : 'warn' } : null);
+
+const mixOf = (list: readonly { severity: Severity }[], t: T['t']): SoftwareView['mix'] => SEVERITIES.flatMap((severity) => {
+  const n = list.filter((x) => x.severity === severity).length;
+  return n ? [{ severity, n, text: t('vuln.count', { n, severity: t(`vuln.sev.${severity}`) }) }] : [];
+});
+
+function groupsOf(list: AppRow['findings'], at: number, { t, f }: T, os = false): VulnGroup[] {
+  const max = os ? MAX_OS_ITEMS : Infinity;
+  return groupByPackage(list).map((g): VulnGroup => ({
+    key: `${g.package}@${g.version}`, package: g.package, installed: g.version, exploited: g.counts.exploited > 0,
+    via: g.items[0].via === undefined ? null : g.items[0].via ? t('vuln.via', { name: g.items[0].via }) : t('vuln.viaPlain'),
+    minor: (os || g.items[0].via !== undefined) && !g.items.some(isNotable),
+    fix: g.fixed ?? t(g.open === g.items.length ? 'vuln.noFix' : 'vuln.eachFix'), fixed: g.fixed !== null, fixNote: g.open && g.open < g.items.length ? t('vuln.openSome', { n: g.open }) : null,
+    badges: SEVERITIES.flatMap((sev) => {
+      const n = g.items.filter((i) => i.severity === sev).length;
+      return n ? [{ severity: sev, text: g.items.length === 1 ? t(`vuln.sev.${sev}`) : t('vuln.count', { n, severity: t(`vuln.sev.${sev}`) }) }] : [];
+    }),
+    more: g.items.length > max ? t('vuln.os.more', { n: g.items.length - max }) : null,
+    items: g.items.slice(0, max).map((i) => ({
+      id: i.id, url: `https://osv.dev/vulnerability/${encodeURIComponent(i.id)}`, name: i.cve ?? i.id, severity: i.severity, exploited: i.exploited, summary: i.summary,
+      fix: g.open === g.items.length || (i.fixed !== null && i.fixed === g.fixed) ? null : i.fixed ? t('vuln.fixed', { version: i.fixed }) : t('vuln.noFix'),
+      since: t('vuln.since', { day: f.day((i as typeof i & { firstSeen?: number }).firstSeen ?? at) }),
+    })),
+  }));
+}
+
+/** the system of the container; `state`: what it means for the headline when nothing is found */
+function osView(a: AppRow, s: CheckState, T_: T, now: number): { view: OsView; counted: AppRow['findings']; state: 'ok' | 'ended' | 'failed' | 'old' | 'pending' | 'none' } | null {
+  const { t, f } = T_;
+  const o = a.os;
+  if (!o) return null;
+  const name = [o.name, o.version].filter(Boolean).join(' ');
+  const view: OsView = { title: t('vuln.os.title', { name }), clean: false, scope: null, notes: [], groups: [], minorText: null, fix: null, open: null };
+  if (o.state !== 'ok') return { view: { ...view, notes: [t(`vuln.os.${o.state}`, { name })] }, counted: [], state: 'none' };
+  const failed = s.error === 'source' && (o.at === null || o.at < (s.triedAt ?? 0));
+  if (o.at === null) return { view: { ...view, notes: [t(failed ? 'vuln.sourceFailedNever' : 'vuln.os.pending')] }, counted: [], state: failed ? 'failed' : 'pending' };
+  const ended = supportEnded(o.id, o.version, now), old = now - o.at > RESULT_OLD;
+  if (ended) view.notes.push(t('vuln.os.ended', { name }));
+  if (failed) view.notes.push(t('vuln.sourceFailed', { when: f.when(o.at) }));
+  else if (old && a.status === 'ok') view.notes.push(t('vuln.old', { when: f.when(o.at) }));
+  view.clean = !a.osFindings.some(isFixable) && !ended && !failed && !old;
+  // the time of the check once, when both were compared together
+  const ago = f.ago(o.at), same = a.checkedAt !== null && f.ago(a.checkedAt) === ago;
+  view.scope = [t('vuln.scope', { n: o.packages }), same ? '' : t('vuln.checked', { when: ago })].filter(Boolean).join(' · ');
+  const counted = a.osFindings.filter(isFixable), open = groupByPackage(a.osFindings.filter((x) => !isFixable(x)));
+  view.groups = groupsOf(counted, o.at, T_, true);
+  const minor = view.groups.filter((g) => g.minor).length;
+  if (minor) view.minorText = t('vuln.os.minor', { n: minor });
+  if (counted.some((x) => x.fixed !== null)) view.fix = t(a.app === SELF_APP ? 'vuln.selfFix' : 'vuln.os.fix');
+  if (open.length) {
+    const more = open.length - MAX_OPEN, n = open.reduce((x, g) => x + g.items.length, 0);
+    view.open = { title: t('vuln.os.open', { n }), text: open.slice(0, MAX_OPEN).map((g) => `${g.package} (${f.n(g.items.length)})`).join(', ') + (more > 0 ? ` … (+${more})` : '') };
+  }
+  return { view, counted, state: ended ? 'ended' : failed ? 'failed' : old ? 'old' : 'ok' };
+}
+
+/** the packages of the app, and with them those of the system it runs on */
 export function softwareView(a: AppRow | undefined, s: CheckState, kevAt: number | null, T_: T, now: number, on = true, uploaded?: Upload): SoftwareView {
+  const { t, f } = T_;
+  const v = appView(a, s, kevAt, T_, now, on, uploaded);
+  const os = a ? osView(a, s, T_, now) : null;
+  if (!a || !os || (v.state === 'off' && !os.counted.length)) return v;
+  const shown = [...(v.groups.length ? a.findings : []), ...os.counted], counts = countFindings(shown);
+  const onlyOs = a.status === 'unknown' && a.reason === 'not_node';
+  // why the app itself was not checked is no failure here, only the system counts
+  const notes = (onlyOs ? [...(on ? [] : [t('vuln.offHelp')]), t('vuln.os.only')] : [...v.notes]);
+  if (onlyOs && a.os?.at != null && (kevAt === null || now - kevAt > KEV_OLD)) notes.push(t('vuln.kevOld'));
+  if (onlyOs && s.error === 'agent') notes.push(a.os?.at == null ? t('vuln.agentFailedNever') : t('vuln.agentFailed', { when: f.when(a.os.at) }));
+  if (a.status === 'unknown' && !onlyOs && !v.groups.length && a.os?.at != null) notes.push(t('vuln.kept'));
+  const view = { ...os.view, notes: os.view.notes.filter((n) => !notes.includes(n)) };
+  const merged: SoftwareView = { ...v, counts, notes, mix: mixOf(shown, t), app: !onlyOs, os: view, badge: badgeOf(counts, t) };
+  const as = (state: SoftwareView['state'], title: string, short = title): SoftwareView => ({ ...merged, state, title, short });
+  if (counts.total) { const title = t('vuln.found', { n: f.n(counts.total) }); return as('found', title); }
+  if (!onlyOs && v.state !== 'none') return merged;
+  // nothing found: only an all-clear when the system was looked at as well, and a system without updates has none
+  if (os.state === 'ended') return as('unknown', t('vuln.os.endedShort'));
+  if (os.state === 'failed' || (onlyOs && s.error === 'agent')) return as('unknown', t('vuln.failed'));
+  if (os.state === 'old') return as('unknown', t('vuln.outdated'));
+  if (!onlyOs) return merged;
+  return os.state === 'ok' ? as('none', t('vuln.none'), t('vuln.noneShort')) : os.state === 'pending' ? as('pending', t('vuln.pending')) : as('unknown', t('vuln.unknown'));
+}
+
+function appView(a: AppRow | undefined, s: CheckState, kevAt: number | null, T_: T, now: number, on: boolean, uploaded: Upload | undefined): SoftwareView {
   const { t, f } = T_;
   const upload = uploadView(uploaded, a, T_, now);
   const counts = countFindings(a?.findings ?? []);
-  const base = { counts, groups: [] as VulnGroup[], badge: null, scope: null, notes: [] as string[], upload };
+  const base = { counts, groups: [] as VulnGroup[], badge: null, scope: null, notes: [] as string[], upload, os: null, mix: [], clean: false, app: true };
   const at = a?.checkedAt ?? null;
   const notes: string[] = on ? [] : [t('vuln.offHelp')];
   if (!on && (at === null || !a?.findings.length)) return { ...base, state: 'off', title: t('vuln.off'), short: t('vuln.off'), notes };
@@ -86,26 +191,10 @@ export function softwareView(a: AppRow | undefined, s: CheckState, kevAt: number
     const title = t(failed ? 'vuln.failed' : old ? 'vuln.outdated' : 'vuln.unknown');
     return { ...base, state: 'unknown', title, short: title, scope, notes };
   }
-  const groups = groupByPackage(a.findings).map((g): VulnGroup => ({
-    key: `${g.package}@${g.version}`, package: g.package, installed: t('vuln.installed', { version: g.version }), exploited: g.counts.exploited > 0,
-    via: g.items[0].via === undefined ? null : g.items[0].via ? t('vuln.via', { name: g.items[0].via }) : t('vuln.viaPlain'),
-    minor: g.items[0].via !== undefined && !g.items.some(isNotable),
-    fix: g.open === g.items.length ? t('vuln.notFixed') : g.fixed === null ? t('vuln.fixedEach') : g.open ? t('vuln.fixedSome', { open: g.open, version: g.fixed }) : t(g.items.length > 1 ? 'vuln.fixedAll' : 'vuln.fixed', { version: g.fixed }),
-    badges: SEVERITIES.flatMap((sev) => {
-      const n = g.items.filter((i) => i.severity === sev).length;
-      return n ? [{ severity: sev, text: g.items.length === 1 ? t(`vuln.sev.${sev}`) : t('vuln.count', { n, severity: t(`vuln.sev.${sev}`) }) }] : [];
-    }),
-    items: g.items.map((i) => ({
-      id: i.id, url: `https://osv.dev/vulnerability/${encodeURIComponent(i.id)}`, name: i.cve ?? i.id, severity: i.severity, exploited: i.exploited, summary: i.summary,
-      fix: i.fixed ? t('vuln.fixed', { version: i.fixed }) : t('vuln.notFixed'),
-      since: t('vuln.since', { day: f.day((i as typeof i & { firstSeen?: number }).firstSeen ?? at) }),
-    })),
-  }));
+  const groups = groupsOf(a.findings, at, T_);
   return {
     counts, groups, scope, notes, upload, state: counts.total ? 'found' : 'none', title: counts.total ? t('vuln.found', { n: f.n(counts.total) }) : t('vuln.none'),
     short: counts.total ? t('vuln.found', { n: f.n(counts.total) }) : [t('vuln.noneShort'), a.skipped ? t('vuln.skipped', { n: a.skipped }) : ''].filter(Boolean).join(' · '),
-    // one that attackers already use says so on the card itself; the numbers are in the title
-    badge: counts.notable ? { text: counts.exploited ? t('vuln.exploited') : t('vuln.badge', { n: counts.notable }), title: t('vuln.badgeTitle', { exploited: counts.exploited, critical: counts.critical, high: counts.high }),
-      tone: counts.exploited || counts.critical ? 'bad' : 'warn' } : null,
+    badge: badgeOf(counts, t), os: null, mix: mixOf(a.findings, t), clean: !counts.total, app: true,
   };
 }

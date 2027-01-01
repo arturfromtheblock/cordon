@@ -5,7 +5,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { TKey } from '../i18n/en.ts';
 import type { T } from '../i18n/index.ts';
-import { groupByPackage, isNotable, nameOk, NODE_PACKAGE, SELF_APP, versionOk, type Finding as Vuln } from '../vulns.ts';
+import { groupByPackage, isFixable, isNotable, nameOk, NODE_PACKAGE, SELF_APP, versionOk, type Finding as Vuln } from '../vulns.ts';
 import { readApps, type AppRow } from '../vulns-store.ts';
 import type { Finding } from './config.ts';
 import type { SiteRef } from './rules.ts';
@@ -27,10 +27,13 @@ export function vulnFindings(d: DatabaseSync, sites: readonly SiteRef[]): Findin
     const on = app === SELF_APP ? [SELF_APP] : [...new Set(rows.flatMap((a) => a.sites))].filter((s) => enabled.has(s)).sort();
     if (!on.length) { idle.add(app); continue; }
     const name = enabled.get(on[0]) ?? '', names = [...on.slice(0, MAX_SITES).map((s) => enabled.get(s) ?? ''), ...(on.length > MAX_SITES ? ['…'] : [])].join(', ');
-    for (const f of rows.flatMap((a) => a.findings)) {
+    // of the system only what a newer image fixes, or what is exploited (isFixable)
+    const all = rows.flatMap((a) => [...a.findings.map((f) => ({ f, os: '' })), ...a.osFindings.filter(isFixable).map((f) => ({ f, os: [a.os?.name, a.os?.version].filter(Boolean).join(' ') }))]);
+    for (const { f, os } of all) {
       if (!isNotable(f)) continue;
-      const data = { app, site: on[0], name, names, vuln: JSON.stringify(f) };
-      for (const subject of [`${app}|${f.package}|${f.id}`, ...(f.exploited ? [`${app}|${f.package}|${f.id}|exploited`] : [])]) {
+      const data = { app, site: on[0], name, names, vuln: JSON.stringify(f), ...(os ? { os } : {}) };
+      const key = `${app}|${os ? 'system:' : ''}${f.package}|${f.id}`;
+      for (const subject of [key, ...(f.exploited ? [`${key}|exploited`] : [])]) {
         if (active.has(subject)) continue;
         active.add(subject);
         out.push({ event: 'app_vulnerability', subject, active: true, data });
@@ -47,24 +50,28 @@ export function vulnFindings(d: DatabaseSync, sites: readonly SiteRef[]): Findin
 interface Line { p: string; v: string; f: string | null;
   /** single ones have a fix, but no version fixes all */
   e: number; n: number; c: number; x: number }
+/** the packages of the system together: k packages, f = 1 when a newer image fixes at least one */
+interface OsLine { os: string; k: number; f: number; n: number; c: number; x: number }
 
 /** the new vulnerabilities of one app → one transition (subject = site id, or the dashboard's key); others unchanged */
 export function bundleVulnerabilities(list: readonly Transition[]): Transition[] {
   const out: Transition[] = [];
-  const apps = new Map<string, { at: Transition; vulns: Map<string, Vuln> }>();
+  const apps = new Map<string, { at: Transition; vulns: Map<string, Vuln>; os: Map<string, Vuln>; osName: string }>();
   for (const tr of list) {
     if (tr.finding.event !== 'app_vulnerability') { out.push(tr); continue; }
     const app = String(tr.finding.data.app);
     let g = apps.get(app);
-    if (!g) { apps.set(app, g = { at: tr, vulns: new Map() }); }
+    if (!g) { apps.set(app, g = { at: tr, vulns: new Map(), os: new Map(), osName: '' }); }
     const v = JSON.parse(String(tr.finding.data.vuln)) as Vuln;
-    g.vulns.set(`${v.package}|${v.id}`, v);
+    if (tr.finding.data.os) g.osName = String(tr.finding.data.os);
+    (tr.finding.data.os ? g.os : g.vulns).set(`${v.package}|${v.id}`, v);
   }
-  for (const { at, vulns } of apps.values()) {
-    const all = [...vulns.values()];
-    const packages: Line[] = groupByPackage(all).map((g) => ({ p: g.package, v: g.version, f: g.fixed, e: g.fixed === null && g.open < g.items.length ? 1 : 0, n: g.counts.total, c: g.counts.critical, x: g.counts.exploited }));
+  for (const { at, vulns, os, osName } of apps.values()) {
+    const sys = [...os.values()], all = [...vulns.values(), ...sys];
+    const osLine: OsLine[] = sys.length ? [{ os: osName, k: new Set(sys.map((v) => v.package)).size, f: sys.some((v) => v.fixed !== null) ? 1 : 0, n: sys.length, c: sys.filter((v) => v.severity === 'critical').length, x: sys.filter((v) => v.exploited).length }] : [];
+    const packages: Line[] = groupByPackage([...vulns.values()]).map((g) => ({ p: g.package, v: g.version, f: g.fixed, e: g.fixed === null && g.open < g.items.length ? 1 : 0, n: g.counts.total, c: g.counts.critical, x: g.counts.exploited }));
     out.push({ kind: at.kind, finding: { event: 'app_vulnerability', subject: String(at.finding.data.site), active: true,
-      data: { name: at.finding.data.name, names: at.finding.data.names, count: all.length, exploited: all.some((v) => v.exploited) ? 1 : 0, packages: JSON.stringify(packages) } } });
+      data: { name: at.finding.data.name, names: at.finding.data.names, count: all.length, exploited: all.some((v) => v.exploited) ? 1 : 0, packages: JSON.stringify([...osLine, ...packages]) } } });
   }
   return out;
 }
@@ -76,6 +83,11 @@ export function packageLines(t: T['t'], raw: unknown): string {
   if (!Array.isArray(list)) return '';
   const key = (k: string) => k as TKey;
   const int = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : 0);
+  const system = (list as Partial<OsLine>[]).filter((l) => l && typeof l.os === 'string' && /^[A-Za-z0-9][A-Za-z0-9 ./()_-]{0,99}$/.test(l.os)).slice(0, 1).map((l) => [
+    t(key('notify.appVulnerability.os'), { name: l.os!, n: int(l.n), k: int(l.k) }),
+    int(l.x) ? t(key('notify.appVulnerability.exploited')) : '', int(l.c) ? t(key('notify.appVulnerability.critical'), { n: int(l.c) }) : '',
+    t(key(int(l.f) ? 'notify.appVulnerability.osFixed' : 'notify.appVulnerability.notFixed')),
+  ].filter(Boolean).join(', '));
   const ok = (list as Partial<Line>[]).filter((l) => l && (l.p === NODE_PACKAGE || nameOk(l.p)) && versionOk(l.v));
   const lines = ok.slice(0, MAX_LINES).map((l) => [
     t(key('notify.appVulnerability.line'), { package: l.p!, version: l.v!, n: int(l.n) }),
@@ -83,5 +95,5 @@ export function packageLines(t: T['t'], raw: unknown): string {
     versionOk(l.f) ? t(key('notify.appVulnerability.fixed'), { version: l.f }) : t(key(int(l.e) ? 'notify.appVulnerability.fixedEach' : 'notify.appVulnerability.notFixed')),
   ].filter(Boolean).join(', '));
   if (ok.length > MAX_LINES) lines.push(t(key('notify.appVulnerability.more'), { n: ok.length - MAX_LINES }));
-  return lines.join('\n');
+  return [...lines, ...system].join('\n');
 }

@@ -121,7 +121,7 @@ export const enSetup = {
   'setup.f.updates.title': 'Look for new versions',
   'setup.f.updates.text': 'Every three hours Cordon asks GitHub and Docker Hub whether something newer exists. It only shows it and installs nothing.',
   'setup.f.vulns.title': 'Check apps for known vulnerabilities',
-  'setup.f.vulns.text': 'Compares the packages of Node.js apps with the public database OSV.dev every six hours. Package names and versions are sent there.',
+  'setup.f.vulns.text': 'Compares the packages of Node.js apps and the system packages of the containers with the public database OSV.dev every six hours. Package names and versions are sent there.',
   'setup.l.notify.title': 'Notifications',
   'setup.l.notify.text': 'A message by e-mail or chat when a site is down or an attack is running.',
   'setup.l.filter.title': 'Country filter',

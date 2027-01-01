@@ -7,9 +7,9 @@
 import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { applyUploads, changedAt } from './vulns-upload.ts';
-import { findingsFor, queriesOf, queryKey, type AppSoftware, type Entry } from './vulns.ts';
-import { loadEntries, loadKev, queryAll, type Fetch } from './vulns-osv.ts';
-import { cachedEntry, pruneEntries, readKev, readState, saveFindings, saveInventory, storeEntry, writeKev, writeState, type CheckState } from './vulns-store.ts';
+import { findingsFor, osQueriesOf, queriesOf, queryKey, type AppSoftware, type Entry, type Finding, type OsSoftware, type Query } from './vulns.ts';
+import { loadEntries, loadKev, MAX_IDS, MAX_OS_IDS, queryAll, type Fetch } from './vulns-osv.ts';
+import { cachedEntry, pruneEntries, readKev, readState, saveFindings, saveInventory, saveOsFindings, storeEntry, writeKev, writeState, type CheckState } from './vulns-store.ts';
 
 const MIN = 60000, HOUR = 60 * MIN;
 export const INVENTORY_MS = HOUR;
@@ -33,6 +33,7 @@ export function compareDue(s: CheckState, hash: string, now: number): boolean {
 /** what is installed, as one value: apps that could not be read do not count */
 export function fingerprint(apps: readonly AppSoftware[]): string {
   const lines = apps.filter((a) => a.status === 'ok').map((a) => `${a.app}\t${a.skipped}\t${a.excluded}\t${a.partial}\t${(a.missing ?? []).join()}\t${queriesOf(a).map(queryKey).sort().join('\t')}`).sort();
+  for (const a of apps) if (a.os) lines.push(`${a.app}\tos\t${a.os.state}\t${osQueriesOf(a.os).map(queryKey).sort().join('\t')}`);
   return crypto.createHash('sha256').update(lines.join('\n')).digest('hex');
 }
 
@@ -70,18 +71,26 @@ export async function runCheck(deps: RunDeps, now: number): Promise<'idle' | 'ag
   }
   const exploited = new Set(ids);
   const used = new Set<string>();
+  const compare = async (queries: readonly Query[], max: number): Promise<Finding[]> => {
+    const refs = await queryAll(deps.fetch, queries);
+    const entries = await loadEntries(deps.fetch, refs.flat(), (r) => cachedEntry(d, r.id, r.modified), (r, e) => storeEntry(d, e, r.modified, now), max);
+    for (const id of entries.keys()) used.add(id);
+    return queries.flatMap((q, i) => findingsFor(q, refs[i].map((r) => entries.get(r.id)).filter((e): e is Entry => !!e), exploited));
+  };
+  const attempt = async (work: () => Promise<void>) => {
+    try { await work(); } catch (e) { failed++; deps.log(`[vulns] check failed: ${kind(e)}`); }
+  };
+  for (const a of apps) if (a.status === 'ok') await attempt(async () => saveFindings(d, a.app, await compare(queriesOf(a), MAX_IDS), now, a));
+  // the systems afterwards: their many entries must not keep the packages of the apps waiting. Apps often share a base image
+  const systems = new Map<string, { os: OsSoftware; apps: string[] }>();
   for (const a of apps) {
-    if (a.status !== 'ok') continue;
-    try {
-      const queries = queriesOf(a);
-      const refs = await queryAll(deps.fetch, queries);
-      const entries = await loadEntries(deps.fetch, refs.flat(), (r) => cachedEntry(d, r.id, r.modified), (r, e) => storeEntry(d, e, r.modified, now));
-      for (const id of entries.keys()) used.add(id);
-      saveFindings(d, a.app, queries.flatMap((q, i) => findingsFor(q, refs[i].map((r) => entries.get(r.id)).filter((e): e is Entry => !!e), exploited)), now, a);
-    } catch (e) {
-      failed++;
-      deps.log(`[vulns] check failed: ${kind(e)}`);
-    }
+    const queries = osQueriesOf(a.os);
+    if (!a.os || !queries.length) continue;
+    const key = queries.map(queryKey).join('\n'), known = systems.get(key);
+    if (known) known.apps.push(a.app); else systems.set(key, { os: a.os, apps: [a.app] });
+  }
+  for (const { os, apps: of } of systems.values()) {
+    await attempt(async () => { const found = await compare(osQueriesOf(os), MAX_OS_IDS); for (const app of of) saveOsFindings(d, app, os, found, now); });
   }
   pruneEntries(d, used, now);
   writeState(d, failed ? { ...seen, triedAt: now, error: 'source' } : { inventoryAt: now, okAt: now, triedAt: now, error: null, hash });
